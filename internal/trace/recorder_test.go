@@ -13,7 +13,7 @@ import (
 
 func recorder(t *testing.T, w io.Writer) *trace.Recorder {
 	t.Helper()
-	r, err := trace.NewRecorder(w, "run-001")
+	r, err := trace.NewRecorder(w)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestT001_OrderedJSONL(t *testing.T) {
 		if err := dec.Decode(&row); err != nil {
 			t.Fatal(err)
 		}
-		if row.Version != 1 || row.RunID != "run-001" || row.Sequence != i || row.Timestamp.IsZero() {
+		if row.Version != 1 || row.RunID != r.RunID() || len(row.RunID) != 32 || row.Sequence != i || row.Timestamp.IsZero() {
 			t.Fatalf("invalid envelope: %+v", row)
 		}
 	}
@@ -59,15 +59,17 @@ func TestT002_ToolCorrelation(t *testing.T) {
 	r := recorder(t, &out)
 	exit := 7
 	record(t, r, trace.Event{Type: trace.RunStarted},
-		trace.Event{Type: trace.ToolRequested, Turn: 1, CallID: "call-1"},
-		trace.Event{Type: trace.ToolCompleted, Turn: 1, CallID: "call-1", Status: trace.StatusFailed, ExitCode: &exit},
+		trace.Event{Type: trace.ModelStarted, Turn: 1},
+		trace.Event{Type: trace.ModelCompleted, Turn: 1},
+		trace.Event{Type: trace.ToolRequested, Turn: 1, CallID: "provider-raw-id"},
+		trace.Event{Type: trace.ToolCompleted, Turn: 1, CallID: "provider-raw-id", Status: trace.StatusFailed, ExitCode: &exit},
 		trace.Event{Type: trace.RunFailed})
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	var request, result trace.Record
-	if err := json.Unmarshal([]byte(lines[1]), &request); err != nil {
+	if err := json.Unmarshal([]byte(lines[3]), &request); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(lines[2]), &result); err != nil {
+	if err := json.Unmarshal([]byte(lines[4]), &result); err != nil {
 		t.Fatal(err)
 	}
 	if request.CallID != result.CallID || result.CallID != "call-1" ||
@@ -112,7 +114,11 @@ func TestT004_MetadataOnly(t *testing.T) {
 	if !errors.Is(err, trace.ErrInvalidEvent) || strings.Contains(err.Error(), secret) {
 		t.Fatalf("invalid event should be rejected without echoing payload")
 	}
-	record(t, r, trace.Event{Type: trace.ModelDelta, Turn: 1},
+	record(t, r, trace.Event{Type: trace.ModelStarted, Turn: 1},
+		trace.Event{Type: trace.ModelDelta, Turn: 1},
+		trace.Event{Type: trace.ModelCompleted, Turn: 1},
+		trace.Event{Type: trace.ToolRequested, Turn: 1, CallID: secret},
+		trace.Event{Type: trace.ToolCompleted, Turn: 1, CallID: secret, Status: trace.StatusSucceeded},
 		trace.Event{Type: trace.RunCompleted})
 	if strings.Contains(out.String(), secret) {
 		t.Fatal("unexpected secret in trace")
@@ -175,5 +181,47 @@ func TestT006_InvalidMetadata(t *testing.T) {
 	record(t, r, trace.Event{Type: trace.RunCompleted})
 	if strings.Count(out.String(), "\n") != 2 {
 		t.Fatal("invalid events should not be written")
+	}
+}
+
+func TestT007_NestedLifecycle(t *testing.T) {
+	var out bytes.Buffer
+	r := recorder(t, &out)
+	record(t, r, trace.Event{Type: trace.RunStarted})
+	reject := func(event trace.Event) {
+		t.Helper()
+		if err := r.Record(event); !errors.Is(err, trace.ErrLifecycle) {
+			t.Fatalf("expected lifecycle rejection, got %v", err)
+		}
+	}
+	reject(trace.Event{Type: trace.ModelDelta, Turn: 1})
+	reject(trace.Event{Type: trace.ModelStarted, Turn: 2})
+	record(t, r, trace.Event{Type: trace.ModelStarted, Turn: 1})
+	reject(trace.Event{Type: trace.ModelStarted, Turn: 2})
+	reject(trace.Event{Type: trace.ModelCompleted, Turn: 2})
+	reject(trace.Event{Type: trace.RunCompleted})
+	record(t, r, trace.Event{Type: trace.ModelCompleted, Turn: 1})
+	reject(trace.Event{Type: trace.ToolCompleted, Turn: 1, CallID: "a", Status: trace.StatusSucceeded})
+	record(t, r, trace.Event{Type: trace.ToolRequested, Turn: 1, CallID: "a"})
+	reject(trace.Event{Type: trace.ToolRequested, Turn: 1, CallID: "a"})
+	reject(trace.Event{Type: trace.ToolCompleted, Turn: 2, CallID: "a", Status: trace.StatusSucceeded})
+	reject(trace.Event{Type: trace.RunCompleted})
+	reject(trace.Event{Type: trace.ModelStarted, Turn: 2})
+	record(t, r, trace.Event{Type: trace.ToolCompleted, Turn: 1, CallID: "a", Status: trace.StatusSucceeded})
+	reject(trace.Event{Type: trace.ToolCompleted, Turn: 1, CallID: "a", Status: trace.StatusSucceeded})
+	record(t, r, trace.Event{Type: trace.ModelStarted, Turn: 2},
+		trace.Event{Type: trace.ModelCompleted, Turn: 2},
+		trace.Event{Type: trace.RunCompleted})
+}
+
+func TestT008_InterruptedRun(t *testing.T) {
+	for _, terminal := range []trace.EventType{trace.RunFailed, trace.RunCancelled, trace.RunLimitReached} {
+		t.Run(string(terminal), func(t *testing.T) {
+			var out bytes.Buffer
+			r := recorder(t, &out)
+			record(t, r, trace.Event{Type: trace.RunStarted},
+				trace.Event{Type: trace.ModelStarted, Turn: 1},
+				trace.Event{Type: terminal})
+		})
 	}
 }
