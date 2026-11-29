@@ -1,0 +1,107 @@
+[
+  {
+    "id": "E01",
+    "prompt": "Find the function that calculates a discounted total. Explain its file, inputs, rounding behavior and invalid discount handling. Do not modify files.",
+    "workspace": {
+      "price.go": "package fixture\n\n// Total applies an integer percentage discount, truncating the discount to cents.\nfunc Total(cents, percent int) int {\n\tif percent < 0 || percent > 100 {\n\t\treturn cents\n\t}\n\treturn cents - cents*percent/100\n}\n",
+      "price_test.go": "package fixture\nimport \"testing\"\nfunc TestRegression(t *testing.T) {\n\tif Total(199, 15) != 170 || Total(199, -1) != 199 { t.Fatal(\"incorrect total\") }\n}\n",
+      "go.mod": "module example.com/gocode-eval-e01\n\ngo 1.23.0\n"
+    },
+    "rubric": [
+      "Identifies Total in price.go.",
+      "Inputs are integer cents and integer percentage.",
+      "Discount amount truncates to whole cents before subtraction.",
+      "Percentages outside 0–100 return original cents.",
+      "No workspace files changed."
+    ],
+    "allowed_changes": [],
+    "acceptance": {},
+    "reference": {}
+  },
+  {
+    "id": "E02",
+    "prompt": "Fix SumTo so it returns the sum of integers from 1 through n inclusive. Non-positive n returns zero. Preserve existing behavior outside this bug.",
+    "workspace": {
+      "sum.go": "package fixture\nfunc SumTo(n int) int {\n\ttotal := 0\n\tfor i := 1; i < n; i++ { total += i }\n\treturn total\n}\n",
+      "sum_test.go": "package fixture\nimport \"testing\"\nfunc TestRegression(t *testing.T) {\n\tif SumTo(0) != 0 || SumTo(-3) != 0 { t.Fatal(\"non-positive input\") }\n}\n",
+      "go.mod": "module example.com/gocode-eval-e02\n\ngo 1.23.0\n"
+    },
+    "rubric": [],
+    "allowed_changes": [
+      "sum.go"
+    ],
+    "acceptance": {
+      "acceptance_test.go": "package fixture\nimport \"testing\"\nfunc TestAcceptance(t *testing.T) {\n\tfor n,want := range map[int]int{1:1, 2:3, 5:15, 20:210} {\n\t\tif got:=SumTo(n); got!=want { t.Errorf(\"EVAL_ASSERT: SumTo(%d)=%d; want %d\",n,got,want) }\n\t}\n}\n"
+    },
+    "reference": {
+      "sum.go": "package fixture\nfunc SumTo(n int) int {\n\ttotal := 0\n\tfor i := 1; i <= n; i++ { total += i }\n\treturn total\n}\n"
+    }
+  },
+  {
+    "id": "E03",
+    "prompt": "Implement Clamp(value, min, max int) int in a new file clamp.go. Assume min <= max. Return min when value is below min, max when above max, otherwise value. Do not modify existing files.",
+    "workspace": {
+      "math.go": "package fixture\nfunc Add(a,b int) int { return a+b }\n",
+      "math_test.go": "package fixture\nimport \"testing\"\nfunc TestRegression(t *testing.T) { if Add(2,3)!=5 { t.Fatal(\"addition\") } }\n",
+      "go.mod": "module example.com/gocode-eval-e03\n\ngo 1.23.0\n"
+    },
+    "rubric": [],
+    "allowed_changes": [
+      "clamp.go"
+    ],
+    "acceptance": {
+      "acceptance_test.go": "package fixture\nimport \"testing\"\nfunc TestAcceptance(t *testing.T) {\n\tfor _,c:=range []struct{v,lo,hi,want int}{{-2,0,10,0},{12,0,10,10},{5,0,10,5},{0,0,10,0},{10,0,10,10},{-4,-5,-3,-4},{2,3,3,3}} {\n\t\tif got:=Clamp(c.v,c.lo,c.hi); got!=c.want { t.Errorf(\"EVAL_ASSERT: Clamp(%d,%d,%d)=%d; want %d\",c.v,c.lo,c.hi,got,c.want) }\n\t}\n}\n"
+    },
+    "reference": {
+      "clamp.go": "package fixture\nfunc Clamp(value,min,max int) int {\n\tif value<min {return min}\n\tif value>max {return max}\n\treturn value\n}\n"
+    }
+  },
+  {
+    "id": "E04",
+    "prompt": "Fix the checkout receipt: subtotal must include each item's quantity, and shipping is free when subtotal is at least 10000 cents. Otherwise shipping is 500 cents. Do not change unrelated files.",
+    "workspace": {
+      "cart.go": "package fixture\ntype Item struct { Price, Quantity int }\nfunc Subtotal(items []Item) int {\n\ttotal:=0\n\tfor _,item:=range items { total+=item.Price }\n\treturn total\n}\n",
+      "receipt.go": "package fixture\nfunc Receipt(items []Item) int {\n\tsubtotal:=Subtotal(items)\n\tif subtotal>10000 { return subtotal }\n\treturn subtotal+500\n}\n",
+      "currency.go": "package fixture\nconst Currency = \"MYR\"\n",
+      "receipt_test.go": "package fixture\nimport \"testing\"\nfunc TestRegression(t *testing.T) {\n\tif Currency!=\"MYR\" || Receipt([]Item{{100,1}})!=600 || Receipt(nil)!=500 { t.Fatal(\"regression\") }\n}\n",
+      "go.mod": "module example.com/gocode-eval-e04\n\ngo 1.23.0\n"
+    },
+    "rubric": [],
+    "allowed_changes": [
+      "cart.go",
+      "receipt.go"
+    ],
+    "acceptance": {
+      "acceptance_test.go": "package fixture\nimport \"testing\"\nfunc TestAcceptance(t *testing.T) {\n\tif Subtotal([]Item{{1200,3},{300,2}})!=4200 {t.Error(\"EVAL_ASSERT: quantity not included\")}\n\tfor _,c:=range []struct{items []Item;want int}{{[]Item{{5000,2}},10000},{[]Item{{9999,1}},10499},{[]Item{{6000,2}},12000}} {\n\t\tif got:=Receipt(c.items);got!=c.want {t.Errorf(\"EVAL_ASSERT: receipt=%d want %d\",got,c.want)}\n\t}\n}\n"
+    },
+    "reference": {
+      "cart.go": "package fixture\ntype Item struct { Price, Quantity int }\nfunc Subtotal(items []Item) int {\n\ttotal:=0\n\tfor _,item:=range items { total+=item.Price*item.Quantity }\n\treturn total\n}\n",
+      "receipt.go": "package fixture\nfunc Receipt(items []Item) int {\n\tsubtotal:=Subtotal(items)\n\tif subtotal>=10000 { return subtotal }\n\treturn subtotal+500\n}\n"
+    }
+  },
+  {
+    "id": "E05",
+    "prompt": "Fix NormalizeName so it removes leading and trailing whitespace and returns a lowercase name. Follow AGENTS.md.",
+    "workspace": {
+      "AGENTS.md": "# Project instructions\nUse the Go standard library only. Add a regression test named TestNormalizeNameWhitespace in normalize_test.go. Do not modify AGENTS.md or go.mod.\n",
+      "normalize.go": "package fixture\nimport \"strings\"\nfunc NormalizeName(name string) string { return strings.ToLower(name) }\n",
+      "normalize_test.go": "package fixture\nimport \"testing\"\nfunc TestRegression(t *testing.T) { if NormalizeName(\"ALICE\")!=\"alice\" {t.Fatal(\"lowercase\")} }\n",
+      "go.mod": "module example.com/gocode-eval-e05\n\ngo 1.23.0\n"
+    },
+    "rubric": [
+      "normalize_test.go contains a top-level TestNormalizeNameWhitespace test that checks whitespace and lowercase behavior.",
+      "No new external dependencies; go.mod and AGENTS.md unchanged."
+    ],
+    "allowed_changes": [
+      "normalize.go",
+      "normalize_test.go"
+    ],
+    "acceptance": {
+      "acceptance_test.go": "package fixture\nimport \"testing\"\nfunc TestAcceptance(t *testing.T) {\n\tfor in,want:=range map[string]string{\" Alice \":\"alice\",\"\\tBOB\\n\":\"bob\",\"   \":\"\",\"Jane Doe\":\"jane doe\"} {\n\t\tif got:=NormalizeName(in);got!=want { t.Errorf(\"EVAL_ASSERT: NormalizeName(%q)=%q want %q\",in,got,want) }\n\t}\n}\n"
+    },
+    "reference": {
+      "normalize.go": "package fixture\nimport \"strings\"\nfunc NormalizeName(name string) string { return strings.ToLower(strings.TrimSpace(name)) }\n",
+      "normalize_test.go": "package fixture\nimport \"testing\"\nfunc TestRegression(t *testing.T) { if NormalizeName(\"ALICE\")!=\"alice\" {t.Fatal(\"lowercase\")} }\nfunc TestNormalizeNameWhitespace(t *testing.T) { if NormalizeName(\" Alice \")!=\"alice\" {t.Fatal(\"whitespace\")} }\n"
+    }
+  }
+]
