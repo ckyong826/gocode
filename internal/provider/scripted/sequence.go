@@ -4,30 +4,31 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/ckyong826/gocode/internal/provider"
 )
 
 var (
-	ErrRequestMismatch = errors.New("scripted request mismatch")
-	ErrUnexpectedCall = errors.New("unexpected scripted provider call")
+	ErrRequestMismatch  = errors.New("scripted request mismatch")
+	ErrUnexpectedCall   = errors.New("unexpected scripted provider call")
 	ErrUnconsumedTurns = errors.New("unconsumed scripted turns")
 )
 
 // Turn defines one expected model request and the corresponding response.
 type Turn struct {
-	Want provider.CompletionRequest
-	Events []provider.StreamEvent
+	Want    provider.CompletionRequest
+	Events  []provider.StreamEvent
 	OpenErr error
-	EndErr error
+	EndErr  error
 }
 
 // Sequence is a strict, single-consumer scripted provider for sequential agent
 // runs. Use a separate instance per test. It is not safe for concurrent use.
 type Sequence struct {
-	turns []Turn
-	next int
+	turns   []Turn
+	next    int
 	failure error
 }
 
@@ -51,7 +52,7 @@ func (s *Sequence) Stream(ctx context.Context, req provider.CompletionRequest) (
 		return nil, s.failure
 	}
 	turn := s.turns[s.next]
-	if req != turn.Want {
+	if !reflect.DeepEqual(req, turn.Want) {
 		// Do not expose raw prompts in error messages.
 		s.failure = fmt.Errorf("%w: turn %d", ErrRequestMismatch, s.next+1)
 		return nil, s.failure
