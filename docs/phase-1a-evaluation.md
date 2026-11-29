@@ -1,6 +1,6 @@
-# Phase 1A — Test and evaluation specification (draft)
+# Phase 1A — Test and evaluation specification
 
-Status: proposed, awaiting maintainer review. This document defines behavior before implementation. No test results are claimed.
+Status: testing foundation implemented; final review and CI required before merge. Issue #2 and PR #1 contain verification evidence. The full agent and live evaluation runner are not implemented.
 
 ## Goal and boundaries
 
@@ -17,7 +17,7 @@ Use standard Go testing first; no external evaluation framework. Test assertions
 
 ## A. Deterministic contract cases
 
-These are the initial backlog, not implemented tests. Every case has a stable ID.
+These are agent-level acceptance cases for Phase 1B and later. Phase 1A implements provider (P001–P013), fixture (F001–F005), trace (T001–T008) and dataset validation (E01–E05) tests, not the full D01–D12 integration suite.
 
 | ID | Scenario | Observable pass condition |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ These are the initial backlog, not implemented tests. Every case has a stable ID
 
 D01–D05, D08–D10 and D12 can initially use a scripted provider. File and shell tests also run independently of the agent. D06–D07 require the real permission implementation before they can pass.
 
-### Proposed scripted provider contract
+### Scripted provider contract
 
 - Accept normalized messages and tool definitions, emit ordered stream events from a script.
 - Assert expected tool-call IDs and returned tool results on subsequent requests.
@@ -46,7 +46,7 @@ D01–D05, D08–D10 and D12 can initially use a scripted provider. File and she
 
 ### Trace contract (minimum)
 
-Versioned JSONL with run ID, monotonic sequence, event type, timestamp, and tool call ID where relevant. Event types: run.started, model.started, model.delta, model.completed, tool.requested, tool.completed, run.completed / run.failed / run.cancelled / run.limit_reached. Exactly one terminal run event. Tool completion includes status and exit code when applicable. Diagnostic traces omit raw prompts, file contents, command output and secrets by default; richer local capture is an explicit future decision. Never treat a model's claim as test evidence.
+Versioned JSONL with run ID, monotonic sequence, event type, timestamp, and tool call ID where relevant. Event types: run.started, model.started, model.delta, model.completed, tool.requested, tool.completed, run.completed / run.failed / run.cancelled / run.limit_reached. Exactly one terminal run event is required from the agent; the recorder rejects additional terminal events, invalid model turn order and unmatched tool completions. Successful runs cannot end with active model calls or pending tools. Failed, cancelled and limit-reached runs may interrupt active work. Tool completion includes status and exit code when applicable. Run IDs are randomly generated locally; raw provider call IDs are remapped to local opaque IDs for the trace. Diagnostic traces omit raw prompts, file contents, command output and secrets by default; richer local capture is an explicit future decision. Never treat a model's claim as test evidence.
 
 ## B. First live eval dataset (proposed)
 
@@ -99,6 +99,13 @@ Phase 1A exit: approved spec; runnable offline test foundation, tested scripted 
 
 The maintainer selected iterator-based provider streaming. The agent consumes an ordered, pull-based stream; the UI may use asynchronous channels independently. No provider-side producer goroutine is required by the contract.
 
-Proposed API for review: Provider.Stream(ctx, request) (Stream, error); Stream.Next() bool, Event() StreamEvent, Err() error, Close() error.
+Agreed minimal API: Provider.Stream(ctx, request) (Stream, error); Stream.Next() bool, Event() StreamEvent, Err() error, Close() error.
 
-Proposed first test: emit three text deltas, consume in order, assert reconstructed text, clean termination and nil stream error. Subsequent cases cover mid-stream errors, cancellation while blocked, early close and incomplete tool calls. The exact API and event types remain subject to review before implementation.
+P001–P013 cover scripted streaming and sequential request verification. The iterator lifecycle contract is documented in provider.go. The real adapter must separately verify cancellation while blocked and incomplete tool calls in 1B. The core emits events through synchronous callbacks; client concurrency is separate. Request matching is structural; when adding messages/tools in 1B, also define request snapshot ownership and semantic comparison rules.
+
+## Final review boundaries
+
+- Normal CI runs the Go tests, vet, formatting check on both Windows and Linux, and race detection on Linux. Module downloads are disabled; CI setup may download the toolchain. No LLM credentials or paid calls.
+- Trace recorder protects persisted IDs and enforces sequential lifecycle; Phase 1B must wire truthful actual outcomes, terminal emission, and trace-writer error policy into the agent.
+- E01–E05 validate fixture baselines and known fixes; E05 additionally verifies the required reference regression test is present and executes. Actual candidate grading, change enforcement, E01 explanation rubric, isolation and live metrics remain 1D. The dataset is public and not a contamination-resistant benchmark.
+- Phase 1A is a testing foundation, not a working agent. No extra frameworks or external observability services are introduced.
