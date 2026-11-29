@@ -1,0 +1,179 @@
+package trace_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/ckyong826/gocode/internal/trace"
+)
+
+func recorder(t *testing.T, w io.Writer) *trace.Recorder {
+	t.Helper()
+	r, err := trace.NewRecorder(w, "run-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func record(t *testing.T, r *trace.Recorder, events ...trace.Event) {
+	t.Helper()
+	for _, event := range events {
+		if err := r.Record(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestT001_OrderedJSONL(t *testing.T) {
+	var out bytes.Buffer
+	r := recorder(t, &out)
+	record(t, r, trace.Event{Type: trace.RunStarted},
+		trace.Event{Type: trace.ModelStarted, Turn: 1},
+		trace.Event{Type: trace.ModelDelta, Turn: 1},
+		trace.Event{Type: trace.ModelCompleted, Turn: 1},
+		trace.Event{Type: trace.RunCompleted})
+
+	dec := json.NewDecoder(&out)
+	for i := uint64(1); i <= 5; i++ {
+		var row trace.Record
+		if err := dec.Decode(&row); err != nil {
+			t.Fatal(err)
+		}
+		if row.Version != 1 || row.RunID != "run-001" || row.Sequence != i || row.Timestamp.IsZero() {
+			t.Fatalf("invalid envelope: %+v", row)
+		}
+	}
+	var extra trace.Record
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected end of trace: %v", err)
+	}
+}
+
+func TestT002_ToolCorrelation(t *testing.T) {
+	var out bytes.Buffer
+	r := recorder(t, &out)
+	exit := 7
+	record(t, r, trace.Event{Type: trace.RunStarted},
+		trace.Event{Type: trace.ToolRequested, Turn: 1, CallID: "call-1"},
+		trace.Event{Type: trace.ToolCompleted, Turn: 1, CallID: "call-1", Status: trace.StatusFailed, ExitCode: &exit},
+		trace.Event{Type: trace.RunFailed})
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	var request, result trace.Record
+	if err := json.Unmarshal([]byte(lines[1]), &request); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(lines[2]), &result); err != nil {
+		t.Fatal(err)
+	}
+	if request.CallID != result.CallID || result.CallID != "call-1" ||
+		request.Turn != result.Turn || result.Status != trace.StatusFailed ||
+		result.ExitCode == nil || *result.ExitCode != 7 {
+		t.Fatalf("incorrect correlation: %+v %+v", request, result)
+	}
+}
+
+func TestT003_RunLifecycle(t *testing.T) {
+	for _, terminal := range []trace.EventType{trace.RunCompleted, trace.RunFailed, trace.RunCancelled, trace.RunLimitReached} {
+		t.Run(string(terminal), func(t *testing.T) {
+			var out bytes.Buffer
+			r := recorder(t, &out)
+			if err := r.Record(trace.Event{Type: terminal}); !errors.Is(err, trace.ErrLifecycle) {
+				t.Fatalf("terminal before start: %v", err)
+			}
+			record(t, r, trace.Event{Type: trace.RunStarted})
+			if err := r.Record(trace.Event{Type: trace.RunStarted}); !errors.Is(err, trace.ErrLifecycle) {
+				t.Fatalf("duplicate start: %v", err)
+			}
+			record(t, r, trace.Event{Type: terminal})
+			if err := r.Record(trace.Event{Type: terminal}); !errors.Is(err, trace.ErrLifecycle) {
+				t.Fatalf("duplicate terminal: %v", err)
+			}
+			if err := r.Record(trace.Event{Type: trace.ModelStarted, Turn: 1}); !errors.Is(err, trace.ErrLifecycle) {
+				t.Fatalf("event after terminal: %v", err)
+			}
+			if strings.Count(out.String(), "\n") != 2 {
+				t.Fatalf("expected exactly two records: %s", out.String())
+			}
+		})
+	}
+}
+
+func TestT004_MetadataOnly(t *testing.T) {
+	var out bytes.Buffer
+	r := recorder(t, &out)
+	record(t, r, trace.Event{Type: trace.RunStarted})
+	secret := "synthetic-secret-not-for-trace"
+	err := r.Record(trace.Event{Type: trace.EventType(secret)})
+	if !errors.Is(err, trace.ErrInvalidEvent) || strings.Contains(err.Error(), secret) {
+		t.Fatalf("invalid event should be rejected without echoing payload")
+	}
+	record(t, r, trace.Event{Type: trace.ModelDelta, Turn: 1},
+		trace.Event{Type: trace.RunCompleted})
+	if strings.Contains(out.String(), secret) {
+		t.Fatal("unexpected secret in trace")
+	}
+	dec := json.NewDecoder(&out)
+	for {
+		var row map[string]json.RawMessage
+		err := dec.Decode(&row)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key := range row {
+			switch key {
+			case "version", "run_id", "seq", "timestamp", "event", "turn", "call_id", "status", "exit_code":
+			default:
+				t.Fatalf("unexpected diagnostic field %q", key)
+			}
+		}
+	}
+}
+
+type brokenWriter struct{ calls int }
+
+func (w *brokenWriter) Write(p []byte) (int, error) {
+	w.calls++
+	return 0, io.ErrClosedPipe
+}
+
+func TestT005_WriterFailureIsSticky(t *testing.T) {
+	w := &brokenWriter{}
+	r := recorder(t, w)
+	for i := 0; i < 2; i++ {
+		if err := r.Record(trace.Event{Type: trace.RunStarted}); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("expected writer failure, got %v", err)
+		}
+	}
+	if w.calls != 1 {
+		t.Fatalf("unsafe retry of failed writer: %d writes", w.calls)
+	}
+}
+
+func TestT006_InvalidMetadata(t *testing.T) {
+	var out bytes.Buffer
+	r := recorder(t, &out)
+	record(t, r, trace.Event{Type: trace.RunStarted})
+	for _, event := range []trace.Event{
+		{Type: trace.ModelStarted},
+		{Type: trace.ToolRequested, Turn: 1},
+		{Type: trace.ToolCompleted, Turn: 1, CallID: "call-1"},
+		{Type: trace.ToolRequested, Turn: 1, CallID: "invalid id"},
+		{Type: trace.ModelDelta, Turn: 1, Status: trace.StatusFailed},
+	} {
+		if err := r.Record(event); !errors.Is(err, trace.ErrInvalidEvent) {
+			t.Fatalf("expected invalid metadata error, got %v", err)
+		}
+	}
+	record(t, r, trace.Event{Type: trace.RunCompleted})
+	if strings.Count(out.String(), "\n") != 2 {
+		t.Fatal("invalid events should not be written")
+	}
+}
