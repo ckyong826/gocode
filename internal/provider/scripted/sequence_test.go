@@ -115,3 +115,29 @@ func TestP013_ScriptedOpenErrorConsumesTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestP014_PreCanceledUnexpectedCall(t *testing.T) {
+	p := scripted.NewSequence()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s, err := p.Stream(ctx, provider.CompletionRequest{})
+	if s != nil || !errors.Is(err, scripted.ErrUnexpectedCall) {
+		t.Fatalf("stream=%v err=%v; want unexpected call", s, err)
+	}
+	if !errors.Is(p.Verify(), scripted.ErrUnexpectedCall) {
+		t.Fatal("verification must retain the extra call")
+	}
+}
+
+func TestP015_PreCanceledMismatchedCall(t *testing.T) {
+	p := scripted.NewSequence(turn("expected", "one"))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s, err := p.Stream(ctx, provider.CompletionRequest{Prompt: "wrong"})
+	if s != nil || !errors.Is(err, scripted.ErrRequestMismatch) {
+		t.Fatalf("stream=%v err=%v; want request mismatch", s, err)
+	}
+	if !errors.Is(p.Verify(), scripted.ErrRequestMismatch) {
+		t.Fatal("verification must retain the mismatch")
+	}
+}

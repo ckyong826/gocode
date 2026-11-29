@@ -10,7 +10,7 @@ import (
 	"github.com/ckyong826/gocode/internal/provider/scripted"
 )
 
-func TestStreamTextInOrder(t *testing.T) {
+func TestP001_StreamTextInOrder(t *testing.T) {
 	want := []provider.StreamEvent{
 		{Type: provider.EventTextDelta, Text: "Hello"},
 		{Type: provider.EventTextDelta, Text: " "},

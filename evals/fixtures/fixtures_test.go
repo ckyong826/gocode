@@ -3,9 +3,6 @@ package fixtures_test
 import (
 	"context"
 	"encoding/json"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,7 +46,19 @@ func combine(parts ...map[string]string) map[string]string {
 	return out
 }
 
-func goTest(t *testing.T, files map[string]string) (string, error) {
+// sourceChanges excludes candidate test files so the original regression
+// suite can be run unchanged against the reference implementation.
+func sourceChanges(reference map[string]string) map[string]string {
+	out := map[string]string{}
+	for name, content := range reference {
+		if !strings.HasSuffix(name, "_test.go") {
+			out[name] = content
+		}
+	}
+	return out
+}
+
+func goTest(t *testing.T, files map[string]string, args ...string) (string, error) {
 	t.Helper()
 	root := testutil.Workspace(t, files)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -62,7 +71,9 @@ func goTest(t *testing.T, files map[string]string) (string, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, goPath, "test", "-count=1", "-v", "./...")
+	testArgs := append([]string{"test", "-count=1", "-v"}, args...)
+	testArgs = append(testArgs, "./...")
+	cmd := exec.CommandContext(ctx, goPath, testArgs...)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
 	output, err := cmd.CombinedOutput()
@@ -130,20 +141,22 @@ func TestEvaluationFixtures(t *testing.T) {
 			} else if !strings.Contains(output, "EVAL_ASSERT:") {
 				t.Fatalf("expected an acceptance assertion failure, got:\n%s", output)
 			}
+			// Run the original regression suite against the fixed source without
+			// allowing reference test files to replace or delete original assertions.
+			if output, err := goTest(t, combine(f.Workspace, sourceChanges(f.Reference))); err != nil {
+				t.Fatalf("known fix failed original regression suite: %v\n%s", err, output)
+			}
 			if f.ID == "E05" {
-				// Validate the reference includes the convention required by AGENTS.md.
-				file, err := parser.ParseFile(token.NewFileSet(), "normalize_test.go", f.Reference["normalize_test.go"], 0)
-				if err != nil {
-					t.Fatal(err)
+				// The named regression must fail against the broken implementation,
+				// not just exist or pass against the corrected implementation.
+				name := "TestNormalizeNameWhitespace"
+				testFile, exists := f.Reference["normalize_test.go"]
+				if !exists {
+					t.Fatal("reference lacks required regression test file")
 				}
-				found := false
-				for _, decl := range file.Decls {
-					if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "TestNormalizeNameWhitespace" {
-						found = true
-					}
-				}
-				if !found {
-					t.Fatal("reference lacks required regression test")
+				output, err := goTest(t, combine(f.Workspace, map[string]string{"normalize_test.go": testFile}), "-run", "^"+name+"$")
+				if err == nil || !strings.Contains(output, "--- FAIL: "+name+" ") {
+					t.Fatalf("required regression did not detect the original bug: %v\n%s", err, output)
 				}
 			}
 			if output, err := goTest(t, combine(f.Workspace, f.Reference, f.Acceptance)); err != nil {
@@ -157,5 +170,17 @@ func TestEvaluationFixtures(t *testing.T) {
 		if !seen[id] {
 			t.Errorf("missing fixture %s", id)
 		}
+	}
+}
+
+func TestSourceChangesPreserveOriginalRegressionFiles(t *testing.T) {
+	original := map[string]string{"main.go": "broken", "main_test.go": "original regression"}
+	reference := map[string]string{"main.go": "fixed", "main_test.go": "replacement", "new_test.go": "added test"}
+	got := combine(original, sourceChanges(reference))
+	if got["main.go"] != "fixed" || got["main_test.go"] != "original regression" {
+		t.Fatalf("original regression was not preserved: %v", got)
+	}
+	if _, exists := got["new_test.go"]; exists {
+		t.Fatal("reference test leaked into original regression suite")
 	}
 }

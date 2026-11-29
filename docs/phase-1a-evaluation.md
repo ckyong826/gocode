@@ -17,7 +17,7 @@ Use standard Go testing first; no external evaluation framework. Test assertions
 
 ## A. Deterministic contract cases
 
-These are agent-level acceptance cases for Phase 1B and later. Phase 1A implements provider (P001–P013), fixture (F001–F005), trace (T001–T008) and dataset validation (E01–E05) tests, not the full D01–D12 integration suite.
+These are agent-level acceptance cases for Phase 1B and later. Phase 1A implements provider (P001–P015), fixture (F001–F005), trace (T001–T011) and dataset validation (E01–E05) tests, not the full D01–D12 integration suite.
 
 | ID | Scenario | Observable pass condition |
 | --- | --- | --- |
@@ -38,10 +38,9 @@ D01–D05, D08–D10 and D12 can initially use a scripted provider. File and she
 
 ### Scripted provider contract
 
-- Accept normalized messages and tool definitions, emit ordered stream events from a script.
-- Assert expected tool-call IDs and returned tool results on subsequent requests.
-- Support error, cancellation and partial tool arguments; use synchronization rather than sleeps for race-sensitive tests.
-- Fail on unexpected extra/missing model requests.
+- Phase 1A: match the minimal prompt request and emit ordered text events, with scripted open and iteration errors and cancellation between events.
+- Phase 1B: extend the contract to normalized messages, tool definitions, tool results and partial tool arguments; use synchronization rather than sleeps for race-sensitive tests.
+- Fail on unexpected extra/missing model requests. Validate all calls, including pre-cancelled calls; a matching pre-cancelled call does not consume a turn.
 - No fake filesystem in integration tests; use temporary directories and a portable test helper subprocess.
 
 ### Trace contract (minimum)
@@ -101,11 +100,11 @@ The maintainer selected iterator-based provider streaming. The agent consumes an
 
 Agreed minimal API: Provider.Stream(ctx, request) (Stream, error); Stream.Next() bool, Event() StreamEvent, Err() error, Close() error.
 
-P001–P013 cover scripted streaming and sequential request verification. The iterator lifecycle contract is documented in provider.go. The real adapter must separately verify cancellation while blocked and incomplete tool calls in 1B. The core emits events through synchronous callbacks; client concurrency is separate. Request matching is structural; when adding messages/tools in 1B, also define request snapshot ownership and semantic comparison rules.
+P001–P015 cover scripted streaming and sequential request verification. The iterator lifecycle contract is documented in provider.go; [architecture and dependency rules](architecture.md) describe ownership and enforcement. The real adapter must separately verify cancellation while blocked and incomplete tool calls in 1B. The core emits events through synchronous callbacks; client concurrency is separate. Request matching is structural; when adding messages/tools in 1B, also define request snapshot ownership and semantic comparison rules.
 
 ## Final review boundaries
 
 - Normal CI runs the Go tests, vet, formatting check on both Windows and Linux, and race detection on Linux. Module downloads are disabled; CI setup may download the toolchain. No LLM credentials or paid calls.
 - Trace recorder protects persisted IDs and enforces sequential lifecycle; Phase 1B must wire truthful actual outcomes, terminal emission, and trace-writer error policy into the agent.
-- E01–E05 validate fixture baselines and known fixes; E05 additionally verifies the required reference regression test is present and executes. Actual candidate grading, change enforcement, E01 explanation rubric, isolation and live metrics remain 1D. The dataset is public and not a contamination-resistant benchmark.
+- E01–E05 validate fixture baselines and known fixes; Original regression tests execute unchanged against reference source; E05 additionally verifies the required reference regression fails on the broken baseline and passes on the fixed implementation. Actual candidate grading, change enforcement, E01 explanation rubric, isolation and live metrics remain 1D. The dataset is public and not a contamination-resistant benchmark.
 - Phase 1A is a testing foundation, not a working agent. No extra frameworks or external observability services are introduced.
