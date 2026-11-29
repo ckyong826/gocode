@@ -94,3 +94,11 @@ CI target: go test ./..., go vet ./..., and go test -race ./... on a supported r
 - D5: Collaboration: small test-first PRs, maintainer reviews expected behavior before implementation, no merge without approval.
 
 Phase 1A exit: approved spec; runnable offline test foundation, tested scripted provider and trace contract, prepared fixture definitions, verified Windows/Linux checks. Full agent integration cases and live model results are dependent on later core implementation and must not be described as passed at this stage.
+
+## Agreed architecture decision: provider streaming
+
+The maintainer selected iterator-based provider streaming. The agent consumes an ordered, pull-based stream; the UI may use asynchronous channels independently. No provider-side producer goroutine is required by the contract.
+
+Proposed API for review: Provider.Stream(ctx, request) (Stream, error); Stream.Next() bool, Event() StreamEvent, Err() error, Close() error.
+
+Proposed first test: emit three text deltas, consume in order, assert reconstructed text, clean termination and nil stream error. Subsequent cases cover mid-stream errors, cancellation while blocked, early close and incomplete tool calls. The exact API and event types remain subject to review before implementation.
