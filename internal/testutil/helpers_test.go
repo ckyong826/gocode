@@ -15,11 +15,11 @@ import (
 
 func TestF001_WorkspaceContents(t *testing.T) {
 	root := testutil.Workspace(t, map[string]string{
-		"main.go": "package main\n",
+		"main.go":          "package main\n",
 		"nested/empty.txt": "",
 	})
 	for name, want := range map[string]string{
-		"main.go": "package main\n",
+		"main.go":          "package main\n",
 		"nested/empty.txt": "",
 	} {
 		got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
