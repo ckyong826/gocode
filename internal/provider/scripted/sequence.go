@@ -11,8 +11,8 @@ import (
 )
 
 var (
-	ErrRequestMismatch  = errors.New("scripted request mismatch")
-	ErrUnexpectedCall   = errors.New("unexpected scripted provider call")
+	ErrRequestMismatch = errors.New("scripted request mismatch")
+	ErrUnexpectedCall  = errors.New("unexpected scripted provider call")
 	ErrUnconsumedTurns = errors.New("unconsumed scripted turns")
 )
 
