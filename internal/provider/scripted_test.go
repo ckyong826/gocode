@@ -2,22 +2,52 @@ package provider
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 )
 
-// scriptedProvider is test-only. Its implementation is intentionally pending
-// so P001 starts in the RED phase of TDD.
+// scriptedProvider is a test-only provider with predefined events.
 type scriptedProvider struct {
 	events []StreamEvent
 }
 
 func (p *scriptedProvider) Stream(_ context.Context, _ CompletionRequest) (Stream, error) {
-	return nil, errors.New("scripted provider not implemented")
+	return &scriptedStream{events: p.events, index: -1}, nil
+}
+
+type scriptedStream struct {
+	events []StreamEvent
+	index  int
+	closed bool
+	err    error
+}
+
+func (s *scriptedStream) Next() bool {
+	if s.closed || s.err != nil {
+		return false
+	}
+	if s.index+1 >= len(s.events) {
+		return false
+	}
+	s.index++
+	return true
+}
+
+func (s *scriptedStream) Event() StreamEvent {
+	return s.events[s.index]
+}
+
+func (s *scriptedStream) Err() error {
+	return s.err
+}
+
+func (s *scriptedStream) Close() error {
+	s.closed = true
+	return nil
 }
 
 var _ Provider = (*scriptedProvider)(nil)
+var _ Stream = (*scriptedStream)(nil)
 
 func TestStreamTextInOrder(t *testing.T) {
 	want := []StreamEvent{
