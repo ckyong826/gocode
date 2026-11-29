@@ -30,6 +30,15 @@ jobs:
           cache: false
       - name: Go version
         run: go version
+      - name: Check formatting
+        shell: pwsh
+        run: |
+          $unformatted = @(gofmt -l .)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($unformatted.Count -gt 0) {
+            $unformatted | Write-Output
+            throw "Run gofmt on the listed files"
+          }
       - name: Test
         run: go test -count=1 -v ./...
       - name: Vet
