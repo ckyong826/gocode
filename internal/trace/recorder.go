@@ -44,51 +44,7 @@ var (
 
 // External call identifiers are only used for in-memory correlation. They are
 // never written to diagnostic records, even if they look like credentials.
-var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}// Package trace records metadata-only diagnostic events for an agent run.
-package trace
-
-import (
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"regexp"
-	"time"
-)
-
-type EventType string
-
-const (
-	RunStarted      EventType = "run.started"
-	ModelStarted    EventType = "model.started"
-	ModelDelta      EventType = "model.delta"
-	ModelCompleted  EventType = "model.completed"
-	ToolRequested   EventType = "tool.requested"
-	ToolCompleted   EventType = "tool.completed"
-	RunCompleted    EventType = "run.completed"
-	RunFailed       EventType = "run.failed"
-	RunCancelled    EventType = "run.cancelled"
-	RunLimitReached EventType = "run.limit_reached"
-)
-
-type Status string
-
-const (
-	StatusSucceeded Status = "succeeded"
-	StatusFailed    Status = "failed"
-	StatusDenied    Status = "denied"
-	StatusCancelled Status = "cancelled"
-)
-
-var (
-	ErrInvalidEvent = errors.New("invalid trace event metadata")
-	ErrLifecycle    = errors.New("invalid trace run lifecycle")
-	ErrInvalidSetup = errors.New("invalid trace recorder configuration")
-)
-
-)
+var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 type Event struct {
 	Type     EventType `json:"event"`
