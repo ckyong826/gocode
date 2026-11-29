@@ -1,63 +1,24 @@
-package provider
+package provider_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/ckyong826/gocode/internal/provider"
+	"github.com/ckyong826/gocode/internal/provider/scripted"
 )
 
-// scriptedProvider is a test-only provider with predefined events.
-type scriptedProvider struct {
-	events []StreamEvent
-}
-
-func (p *scriptedProvider) Stream(_ context.Context, _ CompletionRequest) (Stream, error) {
-	return &scriptedStream{events: p.events, index: -1}, nil
-}
-
-type scriptedStream struct {
-	events []StreamEvent
-	index  int
-	closed bool
-	err    error
-}
-
-func (s *scriptedStream) Next() bool {
-	if s.closed || s.err != nil {
-		return false
-	}
-	if s.index+1 >= len(s.events) {
-		return false
-	}
-	s.index++
-	return true
-}
-
-func (s *scriptedStream) Event() StreamEvent {
-	return s.events[s.index]
-}
-
-func (s *scriptedStream) Err() error {
-	return s.err
-}
-
-func (s *scriptedStream) Close() error {
-	s.closed = true
-	return nil
-}
-
-var _ Provider = (*scriptedProvider)(nil)
-var _ Stream = (*scriptedStream)(nil)
-
 func TestStreamTextInOrder(t *testing.T) {
-	want := []StreamEvent{
-		{Type: EventTextDelta, Text: "Hello"},
-		{Type: EventTextDelta, Text: " "},
-		{Type: EventTextDelta, Text: "World"},
+	want := []provider.StreamEvent{
+		{Type: provider.EventTextDelta, Text: "Hello"},
+		{Type: provider.EventTextDelta, Text: " "},
+		{Type: provider.EventTextDelta, Text: "World"},
 	}
-	var p Provider = &scriptedProvider{events: want}
+	var p provider.Provider = &scripted.Provider{Events: want}
 
-	stream, err := p.Stream(context.Background(), CompletionRequest{Prompt: "Say hello"})
+	stream, err := p.Stream(context.Background(), provider.CompletionRequest{Prompt: "Say hello"})
 	if err != nil {
 		t.Fatalf("open stream: %v", err)
 	}
@@ -67,7 +28,7 @@ func TestStreamTextInOrder(t *testing.T) {
 		}
 	})
 
-	var got []StreamEvent
+	var got []provider.StreamEvent
 	var text strings.Builder
 	for stream.Next() {
 		event := stream.Event()
@@ -90,5 +51,84 @@ func TestStreamTextInOrder(t *testing.T) {
 	}
 	if stream.Next() {
 		t.Error("exhausted stream returned another event")
+	}
+}
+
+func openStream(t *testing.T, ctx context.Context, p provider.Provider) provider.Stream {
+	t.Helper()
+	s, err := p.Stream(ctx, provider.CompletionRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return s
+}
+
+func TestP002_EmptyStream(t *testing.T) {
+	s := openStream(t, context.Background(), &scripted.Provider{})
+	if s.Next() || s.Next() || s.Err() != nil {
+		t.Fatal("empty stream must end cleanly")
+	}
+}
+
+func TestP003_OpenError(t *testing.T) {
+	want := errors.New("connection failed")
+	p := &scripted.Provider{OpenErr: want}
+	s, err := p.Stream(context.Background(), provider.CompletionRequest{})
+	if s != nil || !errors.Is(err, want) {
+		t.Fatalf("stream=%v, err=%v; want nil stream and open error", s, err)
+	}
+}
+
+func TestP004_MidStreamError(t *testing.T) {
+	want := errors.New("connection lost")
+	event := provider.StreamEvent{Type: provider.EventTextDelta, Text: "partial"}
+	s := openStream(t, context.Background(), &scripted.Provider{Events: []provider.StreamEvent{event}, EndErr: want})
+	if !s.Next() || s.Event() != event || s.Err() != nil {
+		t.Fatal("expected partial event before failure")
+	}
+	if s.Next() || s.Next() || !errors.Is(s.Err(), want) {
+		t.Fatal("expected terminal iteration error")
+	}
+}
+
+// This tests cancellation between events, not cancellation of a blocked network read.
+func TestP005_CancelBetweenEvents(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events := []provider.StreamEvent{{Text: "one"}, {Text: "two"}}
+	s := openStream(t, ctx, &scripted.Provider{Events: events})
+	if !s.Next() {
+		t.Fatal("expected first event")
+	}
+	cancel()
+	if s.Next() || !errors.Is(s.Err(), context.Canceled) {
+		t.Fatal("expected cancellation before next event")
+	}
+}
+
+func TestP006_EarlyClose(t *testing.T) {
+	s := openStream(t, context.Background(), &scripted.Provider{Events: []provider.StreamEvent{{Text: "unread"}}})
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s.Next() || s.Err() != nil {
+		t.Fatal("closed stream must not yield events")
+	}
+}
+
+func TestP007_RepeatedClose(t *testing.T) {
+	s := openStream(t, context.Background(), &scripted.Provider{})
+	for i := 0; i < 2; i++ {
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.Next() || s.Err() != nil {
+		t.Fatal("repeated close must leave stream closed")
 	}
 }
