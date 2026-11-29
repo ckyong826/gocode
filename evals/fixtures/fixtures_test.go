@@ -3,6 +3,9 @@ package fixtures_test
 import (
 	"context"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -127,8 +130,26 @@ func TestEvaluationFixtures(t *testing.T) {
 			} else if !strings.Contains(output, "EVAL_ASSERT:") {
 				t.Fatalf("expected an acceptance assertion failure, got:\n%s", output)
 			}
+			if f.ID == "E05" {
+				// Validate the reference includes the convention required by AGENTS.md.
+				file, err := parser.ParseFile(token.NewFileSet(), "normalize_test.go", f.Reference["normalize_test.go"], 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				found := false
+				for _, decl := range file.Decls {
+					if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "TestNormalizeNameWhitespace" {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatal("reference lacks required regression test")
+				}
+			}
 			if output, err := goTest(t, combine(f.Workspace, f.Reference, f.Acceptance)); err != nil {
 				t.Fatalf("known fix failed grader or regression: %v\n%s", err, output)
+			} else if f.ID == "E05" && !strings.Contains(output, "--- PASS: TestNormalizeNameWhitespace ") {
+				t.Fatal("required regression test did not execute successfully")
 			}
 		})
 	}
