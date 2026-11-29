@@ -2,8 +2,11 @@
 package trace
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"regexp"
 	"time"
@@ -39,9 +42,53 @@ var (
 	ErrInvalidSetup = errors.New("invalid trace recorder configuration")
 )
 
-// IDs must be opaque identifiers, never raw request data or credentials.
-// The recorder has no fields for prompts, file contents, arguments or output.
-var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+// External call identifiers are only used for in-memory correlation. They are
+// never written to diagnostic records, even if they look like credentials.
+var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}// Package trace records metadata-only diagnostic events for an agent run.
+package trace
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"time"
+)
+
+type EventType string
+
+const (
+	RunStarted      EventType = "run.started"
+	ModelStarted    EventType = "model.started"
+	ModelDelta      EventType = "model.delta"
+	ModelCompleted  EventType = "model.completed"
+	ToolRequested   EventType = "tool.requested"
+	ToolCompleted   EventType = "tool.completed"
+	RunCompleted    EventType = "run.completed"
+	RunFailed       EventType = "run.failed"
+	RunCancelled    EventType = "run.cancelled"
+	RunLimitReached EventType = "run.limit_reached"
+)
+
+type Status string
+
+const (
+	StatusSucceeded Status = "succeeded"
+	StatusFailed    Status = "failed"
+	StatusDenied    Status = "denied"
+	StatusCancelled Status = "cancelled"
+)
+
+var (
+	ErrInvalidEvent = errors.New("invalid trace event metadata")
+	ErrLifecycle    = errors.New("invalid trace run lifecycle")
+	ErrInvalidSetup = errors.New("invalid trace recorder configuration")
+)
+
+)
 
 type Event struct {
 	Type     EventType `json:"event"`
@@ -68,14 +115,32 @@ type Recorder struct {
 	started  bool
 	terminal bool
 	writeErr error
+
+	turn        uint64
+	modelActive bool
+	calls       map[string]callState
+	callCount   uint64
+	pending     uint64
 }
 
-func NewRecorder(w io.Writer, runID string) (*Recorder, error) {
-	if w == nil || !validID.MatchString(runID) {
+type callState struct {
+	id   string
+	done bool
+}
+
+// NewRecorder generates an opaque run ID rather than accepting user data.
+func NewRecorder(w io.Writer) (*Recorder, error) {
+	if w == nil {
 		return nil, ErrInvalidSetup
 	}
-	return &Recorder{writer: w, runID: runID}, nil
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, err
+	}
+	return &Recorder{writer: w, runID: hex.EncodeToString(id[:])}, nil
 }
+
+func (r *Recorder) RunID() string { return r.runID }
 
 func isTerminal(kind EventType) bool {
 	switch kind {
@@ -106,10 +171,10 @@ func validEvent(event Event) bool {
 	return false
 }
 
-// Record validates metadata and the run boundary, assigns an ordered sequence,
-// and writes one record. The agent remains responsible for accurate outcomes,
-// turn/tool lifecycles and emitting a terminal event. Writer errors are sticky
-// because a failed write may have left a partial record.
+// Record validates the sequential model/tool lifecycle and writes one JSONL
+// record. The agent remains responsible for truthful outcomes and emitting a
+// terminal event. A failure/cancellation/limit may interrupt an active turn.
+// Writer errors are sticky because a failed write may have left a partial record.
 func (r *Recorder) Record(event Event) error {
 	if r.writeErr != nil {
 		return r.writeErr
@@ -120,6 +185,38 @@ func (r *Recorder) Record(event Event) error {
 	if r.terminal || (!r.started && event.Type != RunStarted) ||
 		(r.started && event.Type == RunStarted) {
 		return ErrLifecycle
+	}
+
+	// Validate and normalize metadata before writing. The raw call ID is
+	// retained only in memory; the recorded value is generated locally.
+	rawCallID := event.CallID
+	switch event.Type {
+	case ModelStarted:
+		if r.modelActive || r.pending != 0 || event.Turn != r.turn+1 {
+			return ErrLifecycle
+		}
+	case ModelDelta, ModelCompleted:
+		if !r.modelActive || event.Turn != r.turn {
+			return ErrLifecycle
+		}
+	case ToolRequested:
+		if r.turn == 0 || r.modelActive || event.Turn != r.turn {
+			return ErrLifecycle
+		}
+		if _, exists := r.calls[rawCallID]; exists {
+			return ErrLifecycle
+		}
+		event.CallID = fmt.Sprintf("call-%d", r.callCount+1)
+	case ToolCompleted:
+		call, exists := r.calls[rawCallID]
+		if !exists || call.done || event.Turn != r.turn || r.modelActive {
+			return ErrLifecycle
+		}
+		event.CallID = call.id
+	case RunCompleted:
+		if r.modelActive || r.pending != 0 {
+			return ErrLifecycle
+		}
 	}
 
 	row := Record{
@@ -138,6 +235,23 @@ func (r *Recorder) Record(event Event) error {
 	if err != nil {
 		r.writeErr = err
 		return err
+	}
+	switch event.Type {
+	case ModelStarted:
+		r.turn = event.Turn
+		r.modelActive = true
+		r.calls = make(map[string]callState)
+	case ModelCompleted:
+		r.modelActive = false
+	case ToolRequested:
+		r.calls[rawCallID] = callState{id: event.CallID}
+		r.callCount++
+		r.pending++
+	case ToolCompleted:
+		call := r.calls[rawCallID]
+		call.done = true
+		r.calls[rawCallID] = call
+		r.pending--
 	}
 	r.sequence++
 	r.started = true
