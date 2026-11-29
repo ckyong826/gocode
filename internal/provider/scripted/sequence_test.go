@@ -11,7 +11,7 @@ import (
 
 func turn(prompt, text string) scripted.Turn {
 	return scripted.Turn{
-		Want: provider.CompletionRequest{Prompt: prompt},
+		Want:   provider.CompletionRequest{Prompt: prompt},
 		Events: []provider.StreamEvent{{Type: provider.EventTextDelta, Text: text}},
 	}
 }
