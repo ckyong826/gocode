@@ -134,7 +134,11 @@ func (e *Executor) Execute(ctx context.Context, call provider.ToolCall) (provide
 		return provider.ToolResult{}, cancelled
 	}
 	if err != nil {
-		return failure("tool execution failed")
+		var report reportedFailure
+		if errors.As(err, &report) {
+			return failure(report.Error())
+		}
+		return failure(err.Error())
 	}
 	return provider.ToolResult{CallID: call.ID, Content: output}, nil
 }
