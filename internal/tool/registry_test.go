@@ -29,7 +29,12 @@ func (f *fakeTool) Prepare(_ tool.Arguments) (tool.Operation, error) {
 	f.prepares++
 	return func(context.Context) (tool.Outcome, error) {
 		f.executions++
-		return tool.Outcome{Status: tool.StatusSucceeded, Content: "ok"}, nil
+		outcome := tool.Outcome{Status: tool.StatusSucceeded, Content: "ok"}
+		if f.capability == tool.CapabilityShell {
+			exit := 0
+			outcome.ExitCode = &exit
+		}
+		return outcome, nil
 	}, nil
 }
 
@@ -160,5 +165,16 @@ func TestR006_EmptyRegistry(t *testing.T) {
 	}
 	if got, err := e.Execute(context.Background(), call("read")); err != nil || got.Failure != tool.FailureUnknownTool {
 		t.Fatal("empty registry must resolve nothing")
+	}
+}
+
+func TestR007_RejectUnsupportedCapability(t *testing.T) {
+	for _, capability := range []tool.Capability{tool.CapabilityUnknown, tool.Capability(255)} {
+		f := named("read")
+		f.capability = capability
+		r, err := tool.NewRegistry(f)
+		if r != nil || !errors.Is(err, tool.ErrInvalidDefinition) {
+			t.Fatalf("registry=%v error=%v; invalid capability must not be advertised", r, err)
+		}
 	}
 }

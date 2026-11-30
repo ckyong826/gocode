@@ -4,10 +4,12 @@ package tool_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,26 +18,25 @@ import (
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
-func TestLinuxGroupCleanupOnLeaderExit(t *testing.T) {
-	root := testutil.Workspace(t, nil)
-	e := nativeExecutor(t, root, tool.ModeFullAccess, nil)
-	// The child inherits the group but closes the shell output pipes.
-	result := invoke(t, e, "shell", map[string]any{"command": "sleep 30 >/dev/null 2>&1 & echo $! > child.pid"})
-	if result.IsError() {
-		t.Fatalf("shell failed: %+v", result)
-	}
-	data, err := os.ReadFile(filepath.Join(root, "child.pid"))
+func readChildPID(path string) (int, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatal(err)
+		return 0, err
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || pid <= 1 {
+		return 0, errors.New("invalid child PID")
 	}
+	return pid, nil
+}
+
+func waitForChildExit(t *testing.T, pid int) {
+	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-		if os.IsNotExist(err) {
+		// A process may disappear between opening and reading its proc file.
+		if os.IsNotExist(err) || errors.Is(err, syscall.ESRCH) {
 			return
 		}
 		if err != nil {
@@ -47,10 +48,24 @@ func TestLinuxGroupCleanupOnLeaderExit(t *testing.T) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("background group member survived leader exit")
+			t.Fatal("background group member survived cleanup")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func TestLinuxGroupCleanupOnLeaderExit(t *testing.T) {
+	root := testutil.Workspace(t, nil)
+	e := nativeExecutor(t, root, tool.ModeFullAccess, nil)
+	result := invoke(t, e, "shell", map[string]any{"command": "sleep 30 >/dev/null 2>&1 & echo $! > child.pid"})
+	if result.IsError() {
+		t.Fatalf("shell failed: %+v", result)
+	}
+	pid, err := readChildPID(filepath.Join(root, "child.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForChildExit(t, pid)
 }
 
 func TestLinuxGroupCleanupOnCancellation(t *testing.T) {
@@ -64,45 +79,31 @@ func TestLinuxGroupCleanupOnCancellation(t *testing.T) {
 		done <- err
 	}()
 	deadline := time.Now().Add(5 * time.Second)
+	var pid int
 	for {
-		if _, err := os.Stat(filepath.Join(root, "child.pid")); err == nil {
+		var err error
+		pid, err = readChildPID(filepath.Join(root, "child.pid"))
+		if err == nil {
 			break
 		}
+		select {
+		case err := <-done:
+			t.Fatalf("shell exited before cancellation: %v", err)
+		default:
+		}
 		if time.Now().After(deadline) {
-			t.Fatal("child did not start")
+			t.Fatal("child did not publish a valid PID")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	cancel()
 	select {
 	case err := <-done:
-		if err != context.Canceled {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("cancellation: %v", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("group cancellation did not return")
 	}
-	data, err := os.ReadFile(filepath.Join(root, "child.pid"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid := strings.TrimSpace(string(data))
-	deadline = time.Now().Add(3 * time.Second)
-	for {
-		stat, err := os.ReadFile("/proc/" + pid + "/stat")
-		if os.IsNotExist(err) {
-			return
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		end := strings.LastIndex(string(stat), ")")
-		if end >= 0 && strings.HasPrefix(string(stat)[end+1:], " Z ") {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("group child survived cancellation")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForChildExit(t, pid)
 }

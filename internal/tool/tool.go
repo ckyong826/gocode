@@ -67,6 +67,31 @@ type Outcome struct {
 	ExitCode *int
 }
 
+// Operations report execution only. The executor owns authorization,
+// cancellation, call correlation and contract-failure outcomes.
+func (o Outcome) validOperationResult(capability Capability) bool {
+	if o.CallID != "" || (capability != CapabilityShell && o.ExitCode != nil) {
+		return false
+	}
+	switch o.Status {
+	case StatusSucceeded:
+		return o.Failure == "" && (o.ExitCode == nil || *o.ExitCode == 0) &&
+			(capability != CapabilityShell || o.ExitCode != nil)
+	case StatusFailed:
+		switch o.Failure {
+		case FailureOperation:
+			return true
+		case FailureLaunch:
+			return capability == CapabilityShell && o.ExitCode == nil
+		case FailureExit:
+			return capability == CapabilityShell && o.ExitCode != nil && *o.ExitCode != 0
+		case FailureTimeout, FailureIO:
+			return capability == CapabilityShell
+		}
+	}
+	return false
+}
+
 func (o Outcome) IsError() bool { return o.Status != StatusSucceeded }
 
 func (o Outcome) ModelResult() provider.ToolResult {

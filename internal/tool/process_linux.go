@@ -57,11 +57,24 @@ func runProcess(cmd *exec.Cmd) error {
 	// Serialize cleanup with CommandContext cancellation. Once marked
 	// cleaned, the watcher cannot signal a potentially recycled group ID.
 	mu.Lock()
-	killErr := killGroup(cmd.Process.Pid)
 	cleaned = true
+	cleanupErr := finishGroup(waitErr, func() error {
+		return killGroup(cmd.Process.Pid)
+	})
 	mu.Unlock()
+	return errors.Join(cleanupErr, cmd.Wait())
+}
+
+// ECHILD means the leader is no longer our waitable child. Its numeric PID
+// may have been reused; do not signal that group. Other wait errors are
+// retained while attempting cleanup of the still-owned child.
+func finishGroup(waitErr error, signal func() error) error {
+	if errors.Is(waitErr, syscall.ECHILD) {
+		return waitErr
+	}
+	killErr := signal()
 	if errors.Is(killErr, os.ErrProcessDone) {
 		killErr = nil
 	}
-	return errors.Join(waitErr, killErr, cmd.Wait())
+	return errors.Join(waitErr, killErr)
 }

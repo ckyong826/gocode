@@ -2,6 +2,8 @@ package tool
 
 import (
 	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -22,8 +24,12 @@ func TestNativeSchemaConformance(t *testing.T) {
 	for _, def := range r.Definitions() {
 		t.Run(def.Name, func(t *testing.T) {
 			var schema struct {
-				Type                 string
-				Properties           map[string]struct{ Type string }
+				Type       string
+				Properties map[string]struct {
+					Type      string
+					Minimum   *int
+					MinLength *int
+				}
 				Required             []string
 				AdditionalProperties *bool
 			}
@@ -60,6 +66,32 @@ func TestNativeSchemaConformance(t *testing.T) {
 				if _, err := entry.tool.Prepare(args); err == nil {
 					t.Errorf("wrong type accepted for %s", key)
 				}
+				args[key] = json.RawMessage("null")
+				if _, err := entry.tool.Prepare(args); err == nil {
+					t.Errorf("null accepted for %s", key)
+				}
+				if property.Minimum != nil {
+					args[key] = json.RawMessage(strconv.Itoa(*property.Minimum - 1))
+					if _, err := entry.tool.Prepare(args); err == nil {
+						t.Errorf("below minimum accepted for %s", key)
+					}
+					args[key] = json.RawMessage(strconv.Itoa(*property.Minimum))
+					if _, err := entry.tool.Prepare(args); err != nil {
+						t.Errorf("minimum rejected for %s: %v", key, err)
+					}
+				}
+				if property.MinLength != nil && *property.MinLength > 0 {
+					tooShort, _ := json.Marshal(strings.Repeat("a", *property.MinLength-1))
+					args[key] = tooShort
+					if _, err := entry.tool.Prepare(args); err == nil {
+						t.Errorf("below minLength accepted for %s", key)
+					}
+					atMinimum, _ := json.Marshal(strings.Repeat("a", *property.MinLength))
+					args[key] = atMinimum
+					if _, err := entry.tool.Prepare(args); err != nil {
+						t.Errorf("minLength rejected for %s: %v", key, err)
+					}
+				}
 				args[key] = value
 				delete(args, key)
 				required := false
@@ -74,6 +106,38 @@ func TestNativeSchemaConformance(t *testing.T) {
 			args["unknown"] = json.RawMessage("true")
 			if _, err := entry.tool.Prepare(args); err == nil {
 				t.Fatal("undeclared field accepted")
+			}
+		})
+	}
+}
+
+func TestNativeArgumentConstraints(t *testing.T) {
+	r, err := NewNativeRegistry(t.TempDir(), ShellConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, raw string
+	}{
+		{"read", `{"path":"../outside"}`},
+		{"read", `{"path":"a.txt","start_line":2,"end_line":1}`},
+		{"read", `{"path":"a.txt","start_line":1,"end_line":501}`},
+		{"read", `{"path":"a.txt","start_line":1.5}`},
+		{"write", `{"path":" " ,"content":"ok"}`},
+		{"edit", `{"path":"a.txt","old_text":"","new_text":"ok"}`},
+		{"shell", `{"command":"   "}`},
+	} {
+		t.Run(tt.name+"/"+tt.raw, func(t *testing.T) {
+			args, err := decodeArguments(tt.raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry, ok := r.resolve(tt.name)
+			if !ok {
+				t.Fatal("missing tool")
+			}
+			if _, err := entry.tool.Prepare(args); err == nil {
+				t.Fatal("invalid native arguments accepted")
 			}
 		})
 	}

@@ -53,8 +53,7 @@ func NewExecutor(registry *Registry, mode Mode, approve Approver) (*Executor, er
 	return &Executor{registry: registry, mode: mode, approve: approve}, nil
 }
 
-// The initial policy only recognizes the four trusted native capabilities.
-// Unknown registered capabilities fail closed even in full-access mode.
+// Only recognized trusted capabilities are allowed; the default is deny.
 func (e *Executor) decision(capability Capability) decision {
 	switch capability {
 	case CapabilityRead:
@@ -141,7 +140,7 @@ func (e *Executor) Execute(ctx context.Context, call provider.ToolCall) (Outcome
 	if err != nil {
 		return failure(StatusFailed, FailureOperation, err.Error())
 	}
-	if outcome.Status != StatusSucceeded && outcome.Status != StatusFailed {
+	if !outcome.validOperationResult(entry.capability) {
 		return Outcome{CallID: call.ID, Status: StatusFailed, Failure: FailureOperation}, errors.New("tool returned invalid outcome")
 	}
 	outcome.CallID = call.ID

@@ -46,7 +46,7 @@ func call(name string) provider.ToolCall {
 
 func TestG001_PermissionMatrix(t *testing.T) {
 	for _, mode := range []tool.Mode{tool.ModeDefault, tool.ModeReadOnly, tool.ModeFullAccess} {
-		for _, name := range []string{"read", "write", "edit", "shell", "other"} {
+		for _, name := range []string{"read", "write", "edit", "shell"} {
 			t.Run(string(mode)+"/"+name, func(t *testing.T) {
 				f := named(name)
 				asked := 0
@@ -58,7 +58,7 @@ func TestG001_PermissionMatrix(t *testing.T) {
 					return true, nil
 				}, f)
 				result, err := e.Execute(context.Background(), call(name))
-				allowed := name != "other" && (name == "read" || mode != tool.ModeReadOnly)
+				allowed := name == "read" || mode != tool.ModeReadOnly
 				wantAsked := 0
 				if allowed && name != "read" && mode == tool.ModeDefault {
 					wantAsked = 1
@@ -157,5 +157,62 @@ func TestG008_CapabilityNotNameControlsPermission(t *testing.T) {
 	result, err := e.Execute(context.Background(), call("read"))
 	if err != nil || result.Status != tool.StatusDenied || result.Failure != tool.FailurePermission || f.executions != 0 {
 		t.Fatalf("write capability masquerading as read: %v, %v", result, err)
+	}
+}
+
+type outcomeTool struct {
+	*fakeTool
+	outcome tool.Outcome
+}
+
+func (f *outcomeTool) Prepare(tool.Arguments) (tool.Operation, error) {
+	return func(context.Context) (tool.Outcome, error) {
+		return f.outcome, nil
+	}, nil
+}
+
+func TestG009_OperationOutcomeInvariants(t *testing.T) {
+	zero, nonzero := 0, 7
+	tests := []struct {
+		name    string
+		tool    string
+		outcome tool.Outcome
+		valid   bool
+	}{
+		{"read success", "read", tool.Outcome{Status: tool.StatusSucceeded}, true},
+		{"shell success", "shell", tool.Outcome{Status: tool.StatusSucceeded, ExitCode: &zero}, true},
+		{"shell exit", "shell", tool.Outcome{Status: tool.StatusFailed, Failure: tool.FailureExit, ExitCode: &nonzero}, true},
+		{"shell launch failure", "shell", tool.Outcome{Status: tool.StatusFailed, Failure: tool.FailureLaunch}, true},
+		{"shell timeout", "shell", tool.Outcome{Status: tool.StatusFailed, Failure: tool.FailureTimeout, ExitCode: &nonzero}, true},
+		{"operation failure", "read", tool.Outcome{Status: tool.StatusFailed, Failure: tool.FailureOperation}, true},
+		{"success with failure", "shell", tool.Outcome{Status: tool.StatusSucceeded, Failure: tool.FailureTimeout, ExitCode: &zero}, false},
+		{"success with nonzero exit", "shell", tool.Outcome{Status: tool.StatusSucceeded, ExitCode: &nonzero}, false},
+		{"shell success without exit", "shell", tool.Outcome{Status: tool.StatusSucceeded}, false},
+		{"failure without reason", "read", tool.Outcome{Status: tool.StatusFailed}, false},
+		{"unknown reason", "read", tool.Outcome{Status: tool.StatusFailed, Failure: "unknown"}, false},
+		{"zero nonzero-exit", "shell", tool.Outcome{Status: tool.StatusFailed, Failure: tool.FailureExit, ExitCode: &zero}, false},
+		{"missing nonzero-exit", "shell", tool.Outcome{Status: tool.StatusFailed, Failure: tool.FailureExit}, false},
+		{"launch with exit", "shell", tool.Outcome{Status: tool.StatusFailed, Failure: tool.FailureLaunch, ExitCode: &nonzero}, false},
+		{"read with exit", "read", tool.Outcome{Status: tool.StatusSucceeded, ExitCode: &zero}, false},
+		{"read with shell failure", "read", tool.Outcome{Status: tool.StatusFailed, Failure: tool.FailureTimeout}, false},
+		{"operation reports denial", "read", tool.Outcome{Status: tool.StatusDenied, Failure: tool.FailurePermission}, false},
+		{"operation reports cancellation", "read", tool.Outcome{Status: tool.StatusCancelled, Failure: tool.FailureCancelled}, false},
+		{"operation assigns call ID", "read", tool.Outcome{CallID: "other", Status: tool.StatusSucceeded}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &outcomeTool{fakeTool: named(tt.tool), outcome: tt.outcome}
+			got, err := executor(t, tool.ModeFullAccess, nil, f).Execute(context.Background(), call(tt.tool))
+			if got.CallID != "call-1" {
+				t.Fatalf("uncorrelated result: %#v", got)
+			}
+			if tt.valid {
+				if err != nil || got.Status != tt.outcome.Status || got.Failure != tt.outcome.Failure || got.ModelResult().IsError != tt.outcome.IsError() {
+					t.Fatalf("valid outcome rejected: %#v, %v", got, err)
+				}
+			} else if err == nil || got.Status != tool.StatusFailed || got.Failure != tool.FailureOperation || !got.ModelResult().IsError || got.ExitCode != nil {
+				t.Fatalf("invalid outcome accepted: %#v, %v", got, err)
+			}
+		})
 	}
 }

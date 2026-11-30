@@ -48,7 +48,13 @@ func NewRegistry(tools ...Tool) (*Registry, error) {
 		if _, exists := r.byName[d.Name]; exists {
 			return nil, fmt.Errorf("%w: registration %d", ErrDuplicateTool, i+1)
 		}
-		r.byName[d.Name] = registration{tool: t, capability: t.Capability()}
+		capability := t.Capability()
+		switch capability {
+		case CapabilityRead, CapabilityWrite, CapabilityShell:
+		default:
+			return nil, fmt.Errorf("%w: registration %d has unsupported capability", ErrInvalidDefinition, i+1)
+		}
+		r.byName[d.Name] = registration{tool: t, capability: capability}
 		r.definitions = append(r.definitions, d)
 	}
 	return r, nil
