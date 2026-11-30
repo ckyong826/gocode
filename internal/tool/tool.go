@@ -18,5 +18,5 @@ type Operation func(ctx context.Context) (string, error)
 // enforce workspace boundaries at execution time as well.
 type Tool interface {
 	Definition() provider.ToolDefinition
-	Prepare(argumentsJSON string) (Operation, error)
+	Prepare(args Arguments) (Operation, error)
 }

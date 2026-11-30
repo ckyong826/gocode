@@ -22,7 +22,7 @@ func (f *fakeTool) Definition() provider.ToolDefinition {
 	return f.def
 }
 
-func (f *fakeTool) Prepare(_ string) (tool.Operation, error) {
+func (f *fakeTool) Prepare(_ tool.Arguments) (tool.Operation, error) {
 	f.prepares++
 	return func(context.Context) (string, error) {
 		f.executions++
