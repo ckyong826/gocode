@@ -51,9 +51,9 @@ func TestO001_RequestAndStream(t *testing.T) {
 			Model               string
 			Stream              bool
 			MaxCompletionTokens int `json:"max_completion_tokens"`
-			Messages []struct {
+			Messages            []struct {
 				Role       string
-				ToolCallID string `json:"tool_call_id"`
+				ToolCallID string            `json:"tool_call_id"`
 				ToolCalls  []json.RawMessage `json:"tool_calls"`
 				Content    string
 			}

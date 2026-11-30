@@ -80,7 +80,7 @@ func (s *stream) Next() bool {
 }
 
 func (s *stream) Event() provider.StreamEvent { return s.current }
-func (s *stream) Err() error                 { return s.err }
+func (s *stream) Err() error                  { return s.err }
 func (s *stream) Close() error {
 	if !s.closed {
 		s.closed = true

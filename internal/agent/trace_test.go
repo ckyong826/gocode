@@ -152,3 +152,71 @@ func TestTR004_FailedAndCancelledTrace(t *testing.T) {
 		}
 	}
 }
+
+func TestTR005_TraceFailureAfterToolDoesNotRollback(t *testing.T) {
+	root := testutil.Workspace(t, map[string]string{"a.txt": "old"})
+	e := nativeLoopExecutor(t, root, tool.ModeFullAccess, nil)
+	c := provider.ToolCall{ID: "w", Name: "write", ArgumentsJSON: `{"path":"a.txt","content":"new"}`}
+	p := scripted.NewSequence(scripted.Turn{
+		Want:   provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage("write")}, Tools: e.Definitions()},
+		Events: callEvents(c),
+	})
+	a, err := agent.NewWithTools(p, e, agent.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := trace.NewRecorder(&failingTrace{failAt: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = a.RunWithTrace(context.Background(), "write", nil, rec)
+	if !errors.Is(err, agent.ErrTrace) || p.Verify() != nil {
+		t.Fatalf("error=%v script=%v", err, p.Verify())
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(data) != "new" {
+		t.Fatal("trace failure must not pretend to roll back completed work")
+	}
+}
+
+func TestTR006_DenialAndLimitMetadata(t *testing.T) {
+	for _, limited := range []bool{false, true} {
+		root := testutil.Workspace(t, map[string]string{"a.txt": "old"})
+		e := nativeLoopExecutor(t, root, tool.ModeDefault, nil)
+		c := provider.ToolCall{ID: "w", Name: "write", ArgumentsJSON: `{"path":"a.txt","content":"new"}`}
+		u := provider.UserMessage("write")
+		turns := []scripted.Turn{{Want: provider.CompletionRequest{Messages: []provider.Message{u}, Tools: e.Definitions()}, Events: callEvents(c)}}
+		limits := agent.Limits{}
+		if limited {
+			limits.MaxModelTurns = 1
+		} else {
+			turns = append(turns, scripted.Turn{
+				Want:   provider.CompletionRequest{Messages: []provider.Message{u, assistantCall(c), resultMessage(c.ID, "permission denied: approval required", true)}, Tools: e.Definitions()},
+				Events: []provider.StreamEvent{{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop}},
+			})
+		}
+		p := scripted.NewSequence(turns...)
+		a, err := agent.NewWithTools(p, e, limits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buffer bytes.Buffer
+		rec, err := trace.NewRecorder(&buffer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = a.RunWithTrace(context.Background(), "write", nil, rec)
+		if limited {
+			if !errors.Is(err, agent.ErrRunLimit) || !strings.Contains(buffer.String(), "run.limit_reached") || strings.Contains(buffer.String(), "tool.requested") {
+				t.Fatalf("limit trace error=%v", err)
+			}
+		} else if err != nil || !strings.Contains(buffer.String(), `"status":"denied"`) || !strings.Contains(buffer.String(), "run.completed") {
+			t.Fatalf("denial trace error=%v", err)
+		}
+		if p.Verify() != nil {
+			t.Fatal(p.Verify())
+		}
+		if data, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(data) != "old" {
+			t.Fatal("denial or limit modified the file")
+		}
+	}
+}

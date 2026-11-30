@@ -29,7 +29,7 @@ func TestO005_HTTPAgentToolTrace(t *testing.T) {
 					Messages []struct {
 						Role       string
 						Content    string
-						ToolCallID string `json:"tool_call_id"`
+						ToolCallID string            `json:"tool_call_id"`
 						ToolCalls  []json.RawMessage `json:"tool_calls"`
 					}
 					Tools []json.RawMessage
