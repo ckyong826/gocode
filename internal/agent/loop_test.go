@@ -2,9 +2,12 @@ package agent_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/ckyong826/gocode/internal/agent"
@@ -146,5 +149,80 @@ func TestL004_IncompleteCallNeverExecutes(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(got) != "old" {
 		t.Fatal("incomplete operation changed file")
+	}
+}
+
+func TestL005_ShellFailureRepairAndVerify(t *testing.T) {
+	root := testutil.Workspace(t, map[string]string{"a.txt": "old"})
+	e := nativeLoopExecutor(t, root, tool.ModeFullAccess, nil)
+	command := `if [ "$(cat a.txt)" = new ]; then exit 0; else exit 7; fi`
+	if runtime.GOOS == "windows" {
+		command = `if ((Get-Content -Raw a.txt) -ne 'new') { exit 7 }; exit 0`
+	}
+	// Build the exact JSON expected from the provider independently of shell output.
+	arguments, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := provider.ToolCall{ID: "first", Name: "shell", ArgumentsJSON: string(arguments)}
+	edit := provider.ToolCall{ID: "edit", Name: "edit", ArgumentsJSON: `{"path":"a.txt","old_text":"old","new_text":"new"}`}
+	last := provider.ToolCall{ID: "last", Name: "shell", ArgumentsJSON: string(arguments)}
+	u := provider.UserMessage("Make check pass")
+	messages := []provider.Message{u}
+	request := func() provider.CompletionRequest {
+		return provider.CompletionRequest{Messages: append([]provider.Message(nil), messages...), Tools: e.Definitions()}
+	}
+	turns := []scripted.Turn{{Want: request(), Events: callEvents(first)}}
+	messages = append(messages, assistantCall(first), resultMessage(first.ID, `{"stdout":"","stderr":"","exit_code":7,"truncated":false,"timed_out":false}`, true))
+	turns = append(turns, scripted.Turn{Want: request(), Events: callEvents(edit)})
+	messages = append(messages, assistantCall(edit), resultMessage(edit.ID, "file edited", false))
+	turns = append(turns, scripted.Turn{Want: request(), Events: callEvents(last)})
+	messages = append(messages, assistantCall(last), resultMessage(last.ID, `{"stdout":"","stderr":"","exit_code":0,"truncated":false,"timed_out":false}`, false))
+	turns = append(turns, scripted.Turn{Want: request(), Events: []provider.StreamEvent{{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop}}})
+	p := scripted.NewSequence(turns...)
+	a, err := agent.NewWithTools(p, e, agent.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Run(context.Background(), "Make check pass", nil); err != nil || p.Verify() != nil {
+		t.Fatalf("error=%v script=%v", err, p.Verify())
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "a.txt")); err != nil || string(got) != "new" {
+		t.Fatalf("file=%q error=%v", got, err)
+	}
+}
+
+func TestL006_BatchOverBudget(t *testing.T) {
+	root := testutil.Workspace(t, map[string]string{"a.txt": "old"})
+	e := nativeLoopExecutor(t, root, tool.ModeFullAccess, nil)
+	aCall := provider.ToolCall{ID: "a", Name: "write", ArgumentsJSON: `{"path":"a.txt","content":"new"}`}
+	bCall := provider.ToolCall{ID: "b", Name: "write", ArgumentsJSON: `{"path":"b.txt","content":"new"}`}
+	events := append([]provider.StreamEvent(nil), callEvents(aCall)[:3]...)
+	events = append(events, callEvents(bCall)...)
+	p := &scripted.Provider{Events: events}
+	a, err := agent.NewWithTools(p, e, agent.Limits{MaxToolCalls: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Run(context.Background(), "Write both", nil); !errors.Is(err, agent.ErrRunLimit) {
+		t.Fatalf("error=%v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(got) != "old" {
+		t.Fatal("over-budget batch must not partially execute")
+	}
+	if _, err := os.Stat(filepath.Join(root, "b.txt")); !os.IsNotExist(err) {
+		t.Fatal("over-budget batch must not create a file")
+	}
+}
+
+func TestL007_ResponseSizeLimit(t *testing.T) {
+	p := &scripted.Provider{Events: []provider.StreamEvent{
+		{Type: provider.EventTextDelta, Text: strings.Repeat("x", 4<<20)},
+		{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop},
+	}}
+	var terminal agent.EventType
+	err := agent.New(p).Run(context.Background(), "prompt", func(event agent.AgentEvent) { terminal = event.Type })
+	if !errors.Is(err, agent.ErrRunLimit) || terminal != agent.RunLimitReached {
+		t.Fatalf("error=%v terminal=%s", err, terminal)
 	}
 }

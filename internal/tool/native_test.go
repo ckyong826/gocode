@@ -3,8 +3,11 @@ package tool_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -192,9 +195,90 @@ func TestNativeShellHelper(t *testing.T) {
 		_, _ = os.Stdout.WriteString(strings.Repeat("x", 40<<10))
 		_, _ = os.Stderr.WriteString("err")
 		os.Exit(0)
+	case "cancel":
+		if err := os.WriteFile("started", []byte("ready"), 0600); err != nil {
+			os.Exit(2)
+		}
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
 	case "sleep":
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
 	}
 	os.Exit(1)
+}
+
+func TestN008_WindowsJunction(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows junction test")
+	}
+	root := testutil.Workspace(t, nil)
+	outside := testutil.Workspace(t, map[string]string{"secret": "outside"})
+	link := filepath.Join(root, "junction")
+	if output, err := exec.Command("cmd.exe", "/c", "mklink", "/J", link, outside).CombinedOutput(); err != nil {
+		t.Fatalf("create test junction: %v: %s", err, output)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(link); err != nil {
+			t.Error(err)
+		}
+	})
+	e := nativeExecutor(t, root, tool.ModeFullAccess, nil)
+	if !invoke(t, e, "read", map[string]any{"path": "junction/secret"}).IsError ||
+		!invoke(t, e, "write", map[string]any{"path": "junction/new", "content": "bad"}).IsError {
+		t.Fatal("junction escape allowed")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "new")); !os.IsNotExist(err) {
+		t.Fatal("junction write escaped workspace")
+	}
+}
+
+func TestN009_CancelRunningProcess(t *testing.T) {
+	root := testutil.Workspace(t, nil)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.NewNativeRegistry(root, tool.ShellConfig{
+		Executable: exe,
+		PrefixArgs: []string{"-test.run=^TestNativeShellHelper$", "--", "gocode-test-helper"},
+		Timeout:    20 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := tool.NewExecutor(r, tool.ModeFullAccess, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.Execute(ctx, provider.ToolCall{ID: "cancel", Name: "shell", ArgumentsJSON: `{"command":"cancel"}`})
+		done <- err
+	}()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat(filepath.Join(root, "started")); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("process ended before cancellation: %v", err)
+		case <-ctx.Done():
+			t.Fatal("process never started")
+		case <-ticker.C:
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error=%v; want cancellation", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("running process did not stop promptly")
+	}
 }
