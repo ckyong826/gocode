@@ -1,25 +1,31 @@
-# GoCode architecture — Phase 1A
+# GoCode architecture
 
-Issue #2 owns scope and acceptance criteria. [Phase 1A evaluation](phase-1a-evaluation.md) owns the test plan. This page records module boundaries, ownership and decisions for the implemented foundation; it does not claim that later phases exist.
+Issues #2 and #3 own scope and acceptance criteria. [Phase 1A evaluation](phase-1a-evaluation.md) owns the test plan. This page records module boundaries, ownership and decisions for the implemented foundation; it does not claim that later phases exist.
 
 ## Module and dependency map
 
 | Module | Responsibility / public contract | Direct internal dependencies |
 | --- | --- | --- |
-| internal/provider | Provider, CompletionRequest, Stream and StreamEvent; no concrete model implementation | None |
+| internal/provider | Provider, normalized request/messages, tool definitions and stream events; no concrete model implementation | None |
+| internal/agent | Bounded synchronous run loop, response assembler and client events | provider, tool |
+| internal/tool | Native tool registry, strict argument preparation, permission executor, workspace and shell operations | provider |
 | internal/provider/scripted | Test-only fixed response and strict request sequence; both share one stream implementation | provider |
 | internal/testutil | Test-only temporary workspace and portable child-process helpers | None |
 | internal/trace | Versioned metadata-only JSONL, validation, correlation and writer failure handling | None |
 | evals/fixtures | Offline validation of the synthetic dataset, reference changes and independent tests | testutil (tests only) |
 | internal/architecture | Automated production/test-support dependency checks | None |
 
-Dependency direction: scripted → provider; eval fixtures → testutil. The future agent consumes provider abstractions and emits trace metadata; no agent or real adapter exists yet. The Go compiler rejects package import cycles. The architecture test rejects imports of scripted and testutil from production Go source (including build-tagged files); fixtures and vendor directories are outside that source scan.
+Dependency direction: scripted → provider; eval fixtures → testutil. The agent consumes provider abstractions and calls tools only through the executor. No real model adapter or agent-to-trace wiring exists yet. The Go compiler rejects package import cycles. The architecture test rejects imports of scripted and testutil from production Go source (including build-tagged files); fixtures and vendor directories are outside that source scan.
 
 ## State ownership
 
 | State / rule | Authority |
 | --- | --- |
-| Provider lifecycle and request/event shape | provider.go |
+| Provider lifecycle and request/event shape | provider package |
+| Run-local conversation, tool call budget, duplicate IDs and terminal outcomes | agent |
+| Response block ordering, fragment assembly and completion validation | responseAssembler |
+| Advertised definitions, trusted capabilities and private tool lookup | tool.Registry |
+| Permission mode, approval, operation invocation and structured outcomes | tool.Executor |
 | Stream cursor, terminal flag and iteration error | scripted stream |
 | Expected turns, consumed count and sticky mismatch | scripted Sequence |
 | Run ID, sequence, turn state, pending calls, remapped call IDs and writer error | trace Recorder |
@@ -30,11 +36,15 @@ Dependency direction: scripted → provider; eval fixtures → testutil. The fut
 
 ## Decisions
 
-- **ADR-01:** Pull-based provider streams, single consumer, context cancellation; close belongs to the caller. No producer goroutine required. Synchronous callbacks will form the agent/client event boundary in 1B.
+- **ADR-01:** Pull-based provider streams, single consumer, context cancellation; close belongs to the caller. No producer goroutine required. Synchronous callbacks form the agent/client event boundary. Clients own concurrency.
 - **ADR-02:** Test doubles and fixture helpers are test-only. Sequence reuses the fixed provider's stream implementation instead of introducing a second iterator. Every call is checked for mismatch or excess before cancellation; a matching pre-cancelled call does not consume a turn.
 - **ADR-03:** Trace is a synchronous single-run recorder. Only allowlisted metadata persists; IDs are generated/remapped internally. No external telemetry stack or raw content.
 - **ADR-04:** Trusted offline fixture validation keeps original regression tests intact, validates independent acceptance on baseline and reference, and verifies the E05 regression detects the original bug. Candidate grading and isolation are not implemented here.
 - **ADR-05:** Stdlib-first, Go 1.23.0 minimum. CI enforces formatting, tests, vet, Linux race detection, and the test-support boundary. No model calls or module downloads during normal tests.
+
+- **ADR-06:** The native tool executor resolves, decodes, prepares, authorizes and only then executes. Preparation does not perform side effects. Default mode allows read and asks for approval for write, edit and shell; absent approval denies. Full access is explicit and is not a sandbox. The registry snapshots advertised definitions and trusted capability metadata; permission decisions are capability-based and lookup is private. Unsupported capabilities are rejected at registration. The executor owns typed outcomes and verifies operation status, failure and exit-code consistency before projecting results to the model and client. Native tool schema conformance tests verify advertised fields, types, required arguments, minimum constraints and rejection of undeclared fields; native-specific constraints are tested directly. No generic schema framework is required. A registry public-surface test prevents direct resolution from other packages.
+- **ADR-07:** Native file operations use workspace-relative slash-separated paths, check existing components for links and junctions, and recheck at execution. Go 1.23 path checks are not race-proof against hostile concurrent filesystem changes. Existing parent directories are required; write and edit use temporary-file replacement. Native read and shell results are bounded. Shell defaults to Bash on Linux and PowerShell on Windows. Linux shell commands own their process group until the group leader exits; remaining members are killed before the leader is reaped, including normal exit. Background commands are not supported on Linux. Cleanup preserves wait and signal errors and avoids signalling a group after waitid reports ECHILD (the leader is no longer waitable). Descendants that deliberately escape the group and Windows descendants are not guaranteed to terminate. The shell reports the shell process exit code (PowerShell may normalize native command codes), not necessarily the original program code. Shell runs with the local OS user's authority.
+- **ADR-08:** Each model interaction must complete explicitly, exhaust cleanly and close successfully before tool execution. Tool results are correlated by ID and appended to conversation history; call IDs cannot repeat in a run. Runs are sequential with default limits of 32 model turns, 64 tool calls and five minutes; each response is bounded at 4 MiB of event payload and 100,000 events. No partial execution of a batch exceeding remaining limits. No automatic replay or rollback.
 
 ## Deletion and duplication review
 
@@ -42,8 +52,8 @@ Fixed and sequential scripted providers represent distinct test semantics and sh
 
 ## Progress and remaining tasks
 
-- Phase 1A review remediation: strict cancellation-aware sequence checks, original regression preservation, E05 negative/positive verification, trace contract coverage, import boundary checks and architecture documentation. Verify CI for the remediation commit before maintainer approval or merge.
-- Phase 1B (#3): message/tool request ownership and semantic comparison, blocked HTTP cancellation, actual agent terminal outcomes and trace-writer failure policy, permissions and process-tree cleanup.
+- Phase 1A: testing foundation merged.
+- Phase 1B (#3): native headless loop, streaming assembly, permission gate and tool execution implemented in PR #8. Real model adapter selection and implementation, blocked HTTP cancellation, trace integration and trace-writer failure policy remain. Windows descendant cleanup and hostile filesystem races remain documented limitations; review before release. Total history/request size is not independently bounded; define a provider-compatible budget before real adapter integration, without introducing compaction.
 - Phase 1D (#5): isolated candidate execution, independent grading and change/rubric enforcement, live baseline and budget.
 
 Keep the architecture rules aligned with code as modules are added. Changes to approved contracts require a documented decision and matching tests; avoid speculative abstractions.

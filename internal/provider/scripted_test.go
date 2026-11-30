@@ -18,7 +18,7 @@ func TestP001_StreamTextInOrder(t *testing.T) {
 	}
 	var p provider.Provider = &scripted.Provider{Events: want}
 
-	stream, err := p.Stream(context.Background(), provider.CompletionRequest{Prompt: "Say hello"})
+	stream, err := p.Stream(context.Background(), provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage("Say hello")}})
 	if err != nil {
 		t.Fatalf("open stream: %v", err)
 	}

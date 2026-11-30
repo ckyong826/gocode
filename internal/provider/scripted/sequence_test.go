@@ -11,14 +11,14 @@ import (
 
 func turn(prompt, text string) scripted.Turn {
 	return scripted.Turn{
-		Want:   provider.CompletionRequest{Prompt: prompt},
+		Want:   provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage(prompt)}},
 		Events: []provider.StreamEvent{{Type: provider.EventTextDelta, Text: text}},
 	}
 }
 
 func consume(t *testing.T, p provider.Provider, prompt string) string {
 	t.Helper()
-	s, err := p.Stream(context.Background(), provider.CompletionRequest{Prompt: prompt})
+	s, err := p.Stream(context.Background(), provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage(prompt)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestP008_OrderedTurns(t *testing.T) {
 
 func TestP009_RequestMismatch(t *testing.T) {
 	p := scripted.NewSequence(turn("expected", "one"))
-	s, err := p.Stream(context.Background(), provider.CompletionRequest{Prompt: "wrong"})
+	s, err := p.Stream(context.Background(), provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage("wrong")}})
 	if s != nil || !errors.Is(err, scripted.ErrRequestMismatch) {
 		t.Fatalf("stream=%v err=%v; want request mismatch", s, err)
 	}
@@ -86,7 +86,7 @@ func TestP012_CancelBeforeRequest(t *testing.T) {
 	p := scripted.NewSequence(turn("first", "one"))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s, err := p.Stream(ctx, provider.CompletionRequest{Prompt: "first"})
+	s, err := p.Stream(ctx, provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage("first")}})
 	if s != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("stream=%v err=%v; want cancellation", s, err)
 	}
@@ -101,10 +101,10 @@ func TestP012_CancelBeforeRequest(t *testing.T) {
 func TestP013_ScriptedOpenErrorConsumesTurn(t *testing.T) {
 	want := errors.New("simulated open failure")
 	p := scripted.NewSequence(
-		scripted.Turn{Want: provider.CompletionRequest{Prompt: "first"}, OpenErr: want},
+		scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage("first")}}, OpenErr: want},
 		turn("second", "two"),
 	)
-	s, err := p.Stream(context.Background(), provider.CompletionRequest{Prompt: "first"})
+	s, err := p.Stream(context.Background(), provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage("first")}})
 	if s != nil || !errors.Is(err, want) {
 		t.Fatalf("stream=%v err=%v; want scripted failure", s, err)
 	}
@@ -133,7 +133,7 @@ func TestP015_PreCanceledMismatchedCall(t *testing.T) {
 	p := scripted.NewSequence(turn("expected", "one"))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s, err := p.Stream(ctx, provider.CompletionRequest{Prompt: "wrong"})
+	s, err := p.Stream(ctx, provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage("wrong")}})
 	if s != nil || !errors.Is(err, scripted.ErrRequestMismatch) {
 		t.Fatalf("stream=%v err=%v; want request mismatch", s, err)
 	}

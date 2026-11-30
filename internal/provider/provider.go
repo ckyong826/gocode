@@ -11,18 +11,44 @@ type Provider interface {
 	Stream(ctx context.Context, req CompletionRequest) (Stream, error)
 }
 
-// CompletionRequest is deliberately minimal until message semantics are defined.
-type CompletionRequest struct {
-	Prompt string
-}
-
 type EventType string
 
-const EventTextDelta EventType = "text_delta"
+const (
+	EventTextDelta          EventType = "text_delta"
+	EventToolCallStart      EventType = "tool_call_start"
+	EventToolArgumentsDelta EventType = "tool_arguments_delta"
+	EventToolCallEnd        EventType = "tool_call_end"
+	EventResponseCompleted  EventType = "response_completed"
+)
 
+type FinishReason string
+
+const (
+	FinishStop          FinishReason = "stop"
+	FinishToolCalls     FinishReason = "tool_calls"
+	FinishLength        FinishReason = "length"
+	FinishContentFilter FinishReason = "content_filter"
+)
+
+// Usage is optional. Known distinguishes a reported zero from missing usage.
+type Usage struct {
+	Known        bool
+	InputTokens  int64
+	OutputTokens int64
+}
+
+// StreamEvent is a normalized value. Text is used for text/argument deltas;
+// CallID identifies a tool call; Name is set on start only. FinishReason and
+// Usage belong to the final response event. Unused fields must be zero.
+// Calls may be interleaved; their start order defines content order.
+// A complete response requires a response-completed event and clean EOF.
 type StreamEvent struct {
-	Type EventType
-	Text string
+	Type         EventType
+	Text         string
+	CallID       string
+	Name         string
+	FinishReason FinishReason
+	Usage        Usage
 }
 
 // Stream is a pull iterator consumed by one goroutine; its methods must not
