@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ckyong826/gocode/internal/provider"
 )
@@ -28,6 +29,7 @@ type stream struct {
 	pending  []provider.StreamEvent
 	current  provider.StreamEvent
 	calls    map[int]callState
+	ids      map[string]bool
 	order    []int
 	reason   provider.FinishReason
 	usage    provider.Usage
@@ -44,7 +46,7 @@ var _ provider.Stream = (*stream)(nil)
 func newStream(ctx context.Context, body io.ReadCloser) *stream {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 4096), maxFrameBytes)
-	return &stream{ctx: ctx, body: body, scanner: scanner, calls: make(map[int]callState)}
+	return &stream{ctx: ctx, body: body, scanner: scanner, calls: make(map[int]callState), ids: make(map[string]bool)}
 }
 
 func (s *stream) Next() bool {
@@ -169,6 +171,9 @@ func (s *stream) accept(data string) error {
 		s.done = true
 		return nil
 	}
+	if !utf8.ValidString(data) {
+		return ErrProtocol
+	}
 	var c chunk
 	if err := json.Unmarshal([]byte(data), &c); err != nil || (len(c.Error) > 0 && string(c.Error) != "null") {
 		return ErrProtocol
@@ -202,11 +207,12 @@ func (s *stream) accept(data string) error {
 		index := *call.Index
 		state, exists := s.calls[index]
 		if !exists {
-			if call.ID == "" || call.Function.Name == "" {
+			if strings.TrimSpace(call.ID) == "" || strings.TrimSpace(call.Function.Name) == "" || s.ids[call.ID] {
 				return ErrProtocol
 			}
 			state = callState{id: call.ID, name: call.Function.Name}
 			s.calls[index] = state
+			s.ids[state.id] = true
 			s.order = append(s.order, index)
 			s.pending = append(s.pending, provider.StreamEvent{Type: provider.EventToolCallStart, CallID: state.id, Name: state.name})
 		} else if (call.ID != "" && call.ID != state.id) || (call.Function.Name != "" && call.Function.Name != state.name) {

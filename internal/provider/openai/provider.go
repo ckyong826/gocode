@@ -20,22 +20,21 @@ import (
 const defaultEndpoint = "https://api.openai.com/v1/chat/completions"
 const maxRequestBytes = 8 << 20
 
-var (
-	ErrRequestLimit = errors.New("model request exceeds byte limit")
-	ErrProtocol     = errors.New("invalid or incomplete model stream")
-)
+var ErrProtocol = errors.New("invalid or incomplete model stream")
 
 type Config struct {
-	Endpoint string // Full Chat Completions URL; empty selects OpenAI.
-	Model    string
-	APIKey   string
+	Endpoint            string // Full Chat Completions URL; empty selects OpenAI.
+	Model               string
+	APIKey              string
+	MaxCompletionTokens int // Zero selects 8192.
 }
 
 type Provider struct {
-	endpoint string
-	model    string
-	apiKey   string
-	client   *http.Client
+	endpoint            string
+	model               string
+	apiKey              string
+	maxCompletionTokens int
+	client              *http.Client
 }
 
 var _ provider.Provider = (*Provider)(nil)
@@ -56,8 +55,15 @@ func New(cfg Config) (*Provider, error) {
 	if strings.TrimSpace(cfg.Model) == "" || strings.TrimSpace(cfg.APIKey) == "" || strings.ContainsAny(cfg.APIKey, "\r\n") {
 		return nil, errors.New("model and API key are required")
 	}
+	if cfg.MaxCompletionTokens == 0 {
+		cfg.MaxCompletionTokens = 8192
+	}
+	if cfg.MaxCompletionTokens < 1 || cfg.MaxCompletionTokens > 32768 {
+		return nil, errors.New("invalid completion token limit")
+	}
 	return &Provider{
 		endpoint: u.String(), model: cfg.Model, apiKey: cfg.APIKey,
+		maxCompletionTokens: cfg.MaxCompletionTokens,
 		client: &http.Client{
 			Timeout: 5 * time.Minute,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -71,7 +77,7 @@ func (p *Provider) Stream(ctx context.Context, req provider.CompletionRequest) (
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	data, err := encodeRequest(p.model, req)
+	data, err := encodeRequest(p.model, p.maxCompletionTokens, req)
 	if err != nil {
 		return nil, err
 	}

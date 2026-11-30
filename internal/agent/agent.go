@@ -95,6 +95,9 @@ func (a *Agent) runModel(ctx context.Context, req provider.CompletionRequest, em
 	}
 	stream, err := a.provider.Stream(ctx, req)
 	if err != nil {
+		if errors.Is(err, provider.ErrRequestLimit) {
+			return modelResponse{}, errors.Join(ErrRunLimit, err)
+		}
 		return modelResponse{}, fmt.Errorf("open model stream: %w", err)
 	}
 	if stream == nil {

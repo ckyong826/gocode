@@ -35,7 +35,7 @@ type wireMessage struct {
 	ToolCallID string        `json:"tool_call_id,omitempty"`
 }
 
-func encodeRequest(model string, req provider.CompletionRequest) ([]byte, error) {
+func encodeRequest(model string, maxCompletionTokens int, req provider.CompletionRequest) ([]byte, error) {
 	if len(req.Messages) == 0 {
 		return nil, errors.New("model request requires messages")
 	}
@@ -43,29 +43,33 @@ func encodeRequest(model string, req provider.CompletionRequest) ([]byte, error)
 	// serialized byte cap (escaping can expand input).
 	size := len(model)
 	for _, m := range req.Messages {
-		size += len(m.Role)
+		size += len(m.Role) + 32
+		if size > maxRequestBytes {
+			return nil, provider.ErrRequestLimit
+		}
 		for _, b := range m.Content {
 			size += len(b.Text) + len(b.Call.ID) + len(b.Call.Name) + len(b.Call.ArgumentsJSON) + len(b.Result.CallID) + len(b.Result.Content) + 64
 			if size > maxRequestBytes {
-				return nil, ErrRequestLimit
+				return nil, provider.ErrRequestLimit
 			}
 		}
 	}
 	for _, d := range req.Tools {
 		size += len(d.Name) + len(d.Description) + len(d.ParametersJSON) + 64
 		if size > maxRequestBytes {
-			return nil, ErrRequestLimit
+			return nil, provider.ErrRequestLimit
 		}
 	}
 	wire := struct {
-		Model         string        `json:"model"`
-		Messages      []wireMessage `json:"messages"`
-		Tools         []wireTool    `json:"tools,omitempty"`
-		Stream        bool          `json:"stream"`
-		StreamOptions struct {
+		Model               string        `json:"model"`
+		Messages            []wireMessage `json:"messages"`
+		Tools               []wireTool    `json:"tools,omitempty"`
+		Stream              bool          `json:"stream"`
+		MaxCompletionTokens int           `json:"max_completion_tokens"`
+		StreamOptions       struct {
 			IncludeUsage bool `json:"include_usage"`
 		} `json:"stream_options"`
-	}{Model: model, Stream: true}
+	}{Model: model, Stream: true, MaxCompletionTokens: maxCompletionTokens}
 	wire.StreamOptions.IncludeUsage = true
 	for _, m := range req.Messages {
 		w := wireMessage{Role: m.Role}
@@ -125,7 +129,7 @@ func encodeRequest(model string, req provider.CompletionRequest) ([]byte, error)
 		return nil, errors.New("cannot encode model request")
 	}
 	if len(data) > maxRequestBytes {
-		return nil, ErrRequestLimit
+		return nil, provider.ErrRequestLimit
 	}
 	return data, nil
 }

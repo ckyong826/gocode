@@ -48,8 +48,9 @@ func TestO001_RequestAndStream(t *testing.T) {
 			t.Error("missing HTTP request contract")
 		}
 		var body struct {
-			Model    string
-			Stream   bool
+			Model               string
+			Stream              bool
+			MaxCompletionTokens int `json:"max_completion_tokens"`
 			Messages []struct {
 				Role       string
 				ToolCallID string `json:"tool_call_id"`
@@ -58,7 +59,7 @@ func TestO001_RequestAndStream(t *testing.T) {
 			}
 			Tools []json.RawMessage
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Model != "test-model" || !body.Stream || len(body.Messages) != 3 || len(body.Tools) != 1 {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Model != "test-model" || !body.Stream || body.MaxCompletionTokens != 8192 || len(body.Messages) != 3 || len(body.Tools) != 1 {
 			t.Errorf("invalid request: %#v, %v", body, err)
 		} else if body.Messages[1].Role != "assistant" || len(body.Messages[1].ToolCalls) != 1 || body.Messages[2].ToolCallID != "prior" {
 			t.Error("missing assistant call/result correlation")
@@ -124,7 +125,7 @@ func TestO003_HTTPErrorAndRequestLimit(t *testing.T) {
 		t.Fatalf("error=%v", err)
 	}
 	_, err = events(t, p, provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage(strings.Repeat("x", 9<<20))}})
-	if !errors.Is(err, openai.ErrRequestLimit) {
+	if !errors.Is(err, provider.ErrRequestLimit) {
 		t.Fatalf("error=%v", err)
 	}
 }
@@ -169,7 +170,7 @@ func TestLiveSmoke(t *testing.T) {
 	if key == "" || model == "" {
 		t.Fatal("OPENAI_API_KEY and GOCODE_MODEL are required")
 	}
-	p, err := openai.New(openai.Config{APIKey: key, Model: model})
+	p, err := openai.New(openai.Config{APIKey: key, Model: model, MaxCompletionTokens: 128})
 	if err != nil {
 		t.Fatal(err)
 	}

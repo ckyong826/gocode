@@ -1,6 +1,13 @@
 package provider
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// ErrRequestLimit indicates that a request exceeds a provider's local budget.
+// No model request was sent.
+var ErrRequestLimit = errors.New("model request exceeds byte limit")
 
 // Provider opens one model response stream. On success it returns a non-nil
 // Stream owned by the caller, who must Close it even after iteration fails.
