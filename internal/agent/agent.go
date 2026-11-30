@@ -98,7 +98,7 @@ func (a *Agent) runModel(ctx context.Context, req provider.CompletionRequest, em
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return fmt.Errorf("iterate model stream: %w", err)
+		return modelResponse{}, fmt.Errorf("iterate model stream: %w", err)
 	}
 	return assembler.Finish()
 }

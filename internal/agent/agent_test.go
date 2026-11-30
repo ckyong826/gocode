@@ -239,3 +239,37 @@ func TestA012_NilCallback(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestA016_CompletionBoundary(t *testing.T) {
+	lost := errors.New("connection lost after completion")
+	start := provider.StreamEvent{Type: provider.EventToolCallStart, CallID: "a", Name: "read"}
+	args := provider.StreamEvent{Type: provider.EventToolArgumentsDelta, CallID: "a", Text: "{}"}
+	end := provider.StreamEvent{Type: provider.EventToolCallEnd, CallID: "a"}
+	done := provider.StreamEvent{Type: provider.EventResponseCompleted, FinishReason: provider.FinishToolCalls}
+	tests := []struct {
+		name   string
+		events []provider.StreamEvent
+		endErr error
+		want   error
+	}{
+		{"clean EOF without marker", []provider.StreamEvent{start, args, end}, nil, agent.ErrIncompleteResponse},
+		{"valid tool call not executed yet", []provider.StreamEvent{start, args, end, done}, nil, agent.ErrToolsUnavailable},
+		{"transport failure after marker", []provider.StreamEvent{start, args, end, done}, lost, lost},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &trackingProvider{inner: &scripted.Provider{Events: tt.events, EndErr: tt.endErr}}
+			var got []agent.AgentEvent
+			err := agent.New(p).Run(context.Background(), "prompt", func(event agent.AgentEvent) {
+				got = append(got, event)
+				if event.Type == agent.RunFailed && (p.last == nil || p.last.closes != 1) {
+					t.Error("failure must follow stream cleanup")
+				}
+			})
+			want := []agent.AgentEvent{{Type: agent.RunStarted}, {Type: agent.RunFailed}}
+			if !errors.Is(err, tt.want) || !slices.Equal(got, want) || p.last == nil || p.last.closes != 1 {
+				t.Fatalf("error=%v events=%#v; want %v and failed run after cleanup", err, got, tt.want)
+			}
+		})
+	}
+}
