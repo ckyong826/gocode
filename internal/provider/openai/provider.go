@@ -1,0 +1,103 @@
+// Package openai implements the streaming Chat Completions protocol.
+package openai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/ckyong826/gocode/internal/provider"
+)
+
+const defaultEndpoint = "https://api.openai.com/v1/chat/completions"
+const maxRequestBytes = 8 << 20
+
+var (
+	ErrRequestLimit = errors.New("model request exceeds byte limit")
+	ErrProtocol     = errors.New("invalid or incomplete model stream")
+)
+
+type Config struct {
+	Endpoint string // Full Chat Completions URL; empty selects OpenAI.
+	Model    string
+	APIKey   string
+}
+
+type Provider struct {
+	endpoint string
+	model    string
+	apiKey   string
+	client   *http.Client
+}
+
+var _ provider.Provider = (*Provider)(nil)
+
+func New(cfg Config) (*Provider, error) {
+	if cfg.Endpoint == "" {
+		cfg.Endpoint = defaultEndpoint
+	}
+	u, err := url.Parse(cfg.Endpoint)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" {
+		return nil, errors.New("invalid model endpoint")
+	}
+	ip := net.ParseIP(u.Hostname())
+	loopback := u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
+	if u.Scheme != "https" && !(u.Scheme == "http" && loopback) {
+		return nil, errors.New("model endpoint requires HTTPS (except loopback)")
+	}
+	if strings.TrimSpace(cfg.Model) == "" || strings.TrimSpace(cfg.APIKey) == "" || strings.ContainsAny(cfg.APIKey, "\r\n") {
+		return nil, errors.New("model and API key are required")
+	}
+	return &Provider{
+		endpoint: u.String(), model: cfg.Model, apiKey: cfg.APIKey,
+		client: &http.Client{
+			Timeout: 5 * time.Minute,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}, nil
+}
+
+func (p *Provider) Stream(ctx context.Context, req provider.CompletionRequest) (provider.Stream, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	data, err := encodeRequest(p.model, req)
+	if err != nil {
+		return nil, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(data))
+	if err != nil {
+		return nil, errors.New("cannot construct model request")
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "text/event-stream")
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		// Do not expose request URLs, credentials or response bodies.
+		return nil, errors.New("model HTTP request failed")
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("model HTTP status %d", resp.StatusCode)
+	}
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || mediaType != "text/event-stream" {
+		resp.Body.Close()
+		return nil, errors.New("model response is not an event stream")
+	}
+	return newStream(ctx, resp.Body), nil
+}
