@@ -87,13 +87,13 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 			used++
 			emit(AgentEvent{Type: ToolRequested, Call: call})
 			result, err := a.executor.Execute(ctx, call)
+			emit(AgentEvent{Type: ToolCompleted, Result: result})
 			if err != nil {
 				return err
 			}
-			emit(AgentEvent{Type: ToolCompleted, Result: result})
 			req.Messages = append(req.Messages, provider.Message{
 				Role:    provider.RoleTool,
-				Content: []provider.ContentBlock{{Kind: provider.ContentToolResult, Result: result}},
+				Content: []provider.ContentBlock{{Kind: provider.ContentToolResult, Result: result.ModelResult()}},
 			})
 		}
 	}

@@ -24,12 +24,17 @@ var toolNamePattern = regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
 // definitions. Registration order is preserved for deterministic model requests.
 // The registry never prepares, authorizes or executes a tool.
 type Registry struct {
-	byName      map[string]Tool
+	byName      map[string]registration
 	definitions []provider.ToolDefinition
 }
 
+type registration struct {
+	tool       Tool
+	capability Capability
+}
+
 func NewRegistry(tools ...Tool) (*Registry, error) {
-	r := &Registry{byName: make(map[string]Tool, len(tools))}
+	r := &Registry{byName: make(map[string]registration, len(tools))}
 	for i, t := range tools {
 		if isNilTool(t) {
 			return nil, fmt.Errorf("%w: registration %d is nil", ErrInvalidDefinition, i+1)
@@ -43,7 +48,7 @@ func NewRegistry(tools ...Tool) (*Registry, error) {
 		if _, exists := r.byName[d.Name]; exists {
 			return nil, fmt.Errorf("%w: registration %d", ErrDuplicateTool, i+1)
 		}
-		r.byName[d.Name] = t
+		r.byName[d.Name] = registration{tool: t, capability: t.Capability()}
 		r.definitions = append(r.definitions, d)
 	}
 	return r, nil
@@ -55,8 +60,8 @@ func (r *Registry) Definitions() []provider.ToolDefinition {
 	return slices.Clone(r.definitions)
 }
 
-// Resolve performs exact, case-sensitive lookup without side effects.
-func (r *Registry) Resolve(name string) (Tool, bool) {
+// resolve is package-private: clients execute through Executor only.
+func (r *Registry) resolve(name string) (registration, bool) {
 	t, ok := r.byName[name]
 	return t, ok
 }

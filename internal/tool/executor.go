@@ -55,11 +55,11 @@ func NewExecutor(registry *Registry, mode Mode, approve Approver) (*Executor, er
 
 // The initial policy only recognizes the four trusted native capabilities.
 // Unknown registered capabilities fail closed even in full-access mode.
-func (e *Executor) decision(name string) decision {
-	switch name {
-	case "read":
+func (e *Executor) decision(capability Capability) decision {
+	switch capability {
+	case CapabilityRead:
 		return allow
-	case "write", "edit", "shell":
+	case CapabilityWrite, CapabilityShell:
 		switch e.mode {
 		case ModeDefault:
 			return ask
@@ -77,68 +77,73 @@ func (e *Executor) Definitions() []provider.ToolDefinition {
 // Execute returns correlated tool errors for model-correctable failures and
 // permission denials. Cancellation and approval infrastructure failures are
 // run errors. There is no retry or rollback. The agent must handle both.
-func (e *Executor) Execute(ctx context.Context, call provider.ToolCall) (provider.ToolResult, error) {
-	failure := func(message string) (provider.ToolResult, error) {
-		return provider.ToolResult{CallID: call.ID, Content: message, IsError: true}, nil
+func (e *Executor) Execute(ctx context.Context, call provider.ToolCall) (Outcome, error) {
+	failure := func(status Status, kind Failure, message string) (Outcome, error) {
+		return Outcome{CallID: call.ID, Status: status, Failure: kind, Content: message}, nil
+	}
+	cancelled := func(err error) (Outcome, error) {
+		return Outcome{CallID: call.ID, Status: StatusCancelled, Failure: FailureCancelled}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return provider.ToolResult{}, err
+		return cancelled(err)
 	}
 	if strings.TrimSpace(call.ID) == "" {
-		return provider.ToolResult{}, errors.New("tool call ID is required")
+		return Outcome{}, errors.New("tool call ID is required")
 	}
-	t, ok := e.registry.Resolve(call.Name)
+	entry, ok := e.registry.resolve(call.Name)
 	if !ok {
-		return failure("unknown tool")
+		return failure(StatusFailed, FailureUnknownTool, "unknown tool")
 	}
 	args, err := decodeArguments(call.ArgumentsJSON)
 	if err != nil {
-		return failure(err.Error())
+		return failure(StatusFailed, FailureArguments, err.Error())
 	}
-	op, err := t.Prepare(args)
-	if cancelled := ctx.Err(); cancelled != nil {
-		return provider.ToolResult{}, cancelled
+	op, err := entry.tool.Prepare(args)
+	if err := ctx.Err(); err != nil {
+		return cancelled(err)
 	}
 	if err != nil {
 		if errors.Is(err, ErrInvalidArguments) {
-			return failure(err.Error())
+			return failure(StatusFailed, FailureArguments, err.Error())
 		}
-		return failure("tool preparation failed")
+		return failure(StatusFailed, FailurePreparation, "tool preparation failed")
 	}
 	if op == nil {
-		return provider.ToolResult{}, errors.New("tool returned no operation")
+		return Outcome{CallID: call.ID, Status: StatusFailed, Failure: FailurePreparation}, errors.New("tool returned no operation")
 	}
-	switch e.decision(call.Name) {
+	switch e.decision(entry.capability) {
 	case deny:
-		return failure("permission denied")
+		return failure(StatusDenied, FailurePermission, "permission denied")
 	case ask:
 		if e.approve == nil {
-			return failure("permission denied: approval required")
+			return failure(StatusDenied, FailurePermission, "permission denied: approval required")
 		}
 		approved, err := e.approve(ctx, call)
-		if cancelled := ctx.Err(); cancelled != nil {
-			return provider.ToolResult{}, cancelled
+		if err := ctx.Err(); err != nil {
+			return cancelled(err)
 		}
 		if err != nil {
-			return provider.ToolResult{}, fmt.Errorf("tool approval: %w", err)
+			return Outcome{CallID: call.ID, Status: StatusFailed, Failure: FailureApproval}, fmt.Errorf("tool approval: %w", err)
 		}
 		if !approved {
-			return failure("permission denied")
+			return failure(StatusDenied, FailurePermission, "permission denied")
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return provider.ToolResult{}, err
+		return cancelled(err)
 	}
-	output, err := op(ctx)
-	if cancelled := ctx.Err(); cancelled != nil {
-		return provider.ToolResult{}, cancelled
+	outcome, err := op(ctx)
+	if err := ctx.Err(); err != nil {
+		// The operation may already have had side effects. Cancellation is not rollback.
+		outcome.CallID, outcome.Status, outcome.Failure = call.ID, StatusCancelled, FailureCancelled
+		return outcome, err
 	}
 	if err != nil {
-		var report reportedFailure
-		if errors.As(err, &report) {
-			return failure(report.Error())
-		}
-		return failure(err.Error())
+		return failure(StatusFailed, FailureOperation, err.Error())
 	}
-	return provider.ToolResult{CallID: call.ID, Content: output}, nil
+	if outcome.Status != StatusSucceeded && outcome.Status != StatusFailed {
+		return Outcome{CallID: call.ID, Status: StatusFailed, Failure: FailureOperation}, errors.New("tool returned invalid outcome")
+	}
+	outcome.CallID = call.ID
+	return outcome, nil
 }

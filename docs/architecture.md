@@ -24,8 +24,8 @@ Dependency direction: scripted → provider; eval fixtures → testutil. The age
 | Provider lifecycle and request/event shape | provider package |
 | Run-local conversation, tool call budget, duplicate IDs and terminal outcomes | agent |
 | Response block ordering, fragment assembly and completion validation | responseAssembler |
-| Advertised definitions and tool lookup | tool.Registry |
-| Permission mode, approval and operation invocation | tool.Executor |
+| Advertised definitions, trusted capabilities and private tool lookup | tool.Registry |
+| Permission mode, approval, operation invocation and structured outcomes | tool.Executor |
 | Stream cursor, terminal flag and iteration error | scripted stream |
 | Expected turns, consumed count and sticky mismatch | scripted Sequence |
 | Run ID, sequence, turn state, pending calls, remapped call IDs and writer error | trace Recorder |
@@ -42,8 +42,8 @@ Dependency direction: scripted → provider; eval fixtures → testutil. The age
 - **ADR-04:** Trusted offline fixture validation keeps original regression tests intact, validates independent acceptance on baseline and reference, and verifies the E05 regression detects the original bug. Candidate grading and isolation are not implemented here.
 - **ADR-05:** Stdlib-first, Go 1.23.0 minimum. CI enforces formatting, tests, vet, Linux race detection, and the test-support boundary. No model calls or module downloads during normal tests.
 
-- **ADR-06:** The native tool executor resolves, decodes, prepares, authorizes and only then executes. Preparation does not perform side effects. Default mode allows read and asks for approval for write, edit and shell; absent approval denies. Full access is explicit and is not a sandbox. The registry is immutable and owns advertised definitions.
-- **ADR-07:** Native file operations use workspace-relative slash-separated paths, check existing components for links and junctions, and recheck at execution. Go 1.23 path checks are not race-proof against hostile concurrent filesystem changes. Existing parent directories are required; write and edit use temporary-file replacement. Native read and shell results are bounded. Shell defaults to Bash on Linux and PowerShell on Windows. Shell cancellation targets the Linux process group; descendants that escape it and Windows descendants are not guaranteed to terminate. Direct-process cancellation and timeout are tested. Shell runs with the local OS user's authority.
+- **ADR-06:** The native tool executor resolves, decodes, prepares, authorizes and only then executes. Preparation does not perform side effects. Default mode allows read and asks for approval for write, edit and shell; absent approval denies. Full access is explicit and is not a sandbox. The registry snapshots advertised definitions and trusted capability metadata; permission decisions are capability-based and lookup is private. The executor owns typed outcomes, projected into model results and client events. Native tool schema conformance tests verify advertised fields, types, required arguments and rejection of undeclared fields. A registry public-surface test prevents direct resolution from other packages.
+- **ADR-07:** Native file operations use workspace-relative slash-separated paths, check existing components for links and junctions, and recheck at execution. Go 1.23 path checks are not race-proof against hostile concurrent filesystem changes. Existing parent directories are required; write and edit use temporary-file replacement. Native read and shell results are bounded. Shell defaults to Bash on Linux and PowerShell on Windows. Linux shell commands own their process group until the group leader exits; remaining members are killed before the leader is reaped, including normal exit. Background commands are not supported on Linux. Descendants that deliberately escape the group and Windows descendants are not guaranteed to terminate. The shell reports the shell process exit code (PowerShell may normalize native command codes), not necessarily the original program code. Shell runs with the local OS user's authority.
 - **ADR-08:** Each model interaction must complete explicitly, exhaust cleanly and close successfully before tool execution. Tool results are correlated by ID and appended to conversation history; call IDs cannot repeat in a run. Runs are sequential with default limits of 32 model turns, 64 tool calls and five minutes; each response is bounded at 4 MiB of event payload and 100,000 events. No partial execution of a batch exceeding remaining limits. No automatic replay or rollback.
 
 ## Deletion and duplication review
@@ -53,7 +53,7 @@ Fixed and sequential scripted providers represent distinct test semantics and sh
 ## Progress and remaining tasks
 
 - Phase 1A: testing foundation merged.
-- Phase 1B (#3): native headless loop, streaming assembly, permission gate and tool execution implemented in PR #8. Real model adapter selection and implementation, blocked HTTP cancellation, trace integration and trace-writer failure policy remain. Windows descendant cleanup and hostile filesystem races remain documented limitations; review before release.
+- Phase 1B (#3): native headless loop, streaming assembly, permission gate and tool execution implemented in PR #8. Real model adapter selection and implementation, blocked HTTP cancellation, trace integration and trace-writer failure policy remain. Windows descendant cleanup and hostile filesystem races remain documented limitations; review before release. Total history/request size is not independently bounded; define a provider-compatible budget before real adapter integration, without introducing compaction.
 - Phase 1D (#5): isolated candidate execution, independent grading and change/rubric enforcement, live baseline and budget.
 
 Keep the architecture rules aligned with code as modules are added. Changes to approved contracts require a documented decision and matching tests; avoid speculative abstractions.

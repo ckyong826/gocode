@@ -12,6 +12,7 @@ import (
 
 type fakeTool struct {
 	def         provider.ToolDefinition
+	capability  tool.Capability
 	definitions int
 	prepares    int
 	executions  int
@@ -22,16 +23,27 @@ func (f *fakeTool) Definition() provider.ToolDefinition {
 	return f.def
 }
 
+func (f *fakeTool) Capability() tool.Capability { return f.capability }
+
 func (f *fakeTool) Prepare(_ tool.Arguments) (tool.Operation, error) {
 	f.prepares++
-	return func(context.Context) (string, error) {
+	return func(context.Context) (tool.Outcome, error) {
 		f.executions++
-		return "ok", nil
+		return tool.Outcome{Status: tool.StatusSucceeded, Content: "ok"}, nil
 	}, nil
 }
 
 func named(name string) *fakeTool {
-	return &fakeTool{def: provider.ToolDefinition{
+	capability := tool.CapabilityUnknown
+	switch name {
+	case "read":
+		capability = tool.CapabilityRead
+	case "write", "edit":
+		capability = tool.CapabilityWrite
+	case "shell":
+		capability = tool.CapabilityShell
+	}
+	return &fakeTool{capability: capability, def: provider.ToolDefinition{
 		Name: name, Description: "test tool", ParametersJSON: `{"type":"object"}`,
 	}}
 }
@@ -46,14 +58,20 @@ func TestR001_ResolveAndAdvertiseSameTools(t *testing.T) {
 	if got := r.Definitions(); !slices.Equal(got, want) {
 		t.Fatalf("definitions=%#v; want %#v", got, want)
 	}
-	if got, ok := r.Resolve("read"); !ok || got != read {
-		t.Fatal("read must resolve to the registered implementation")
-	}
-	if got, ok := r.Resolve("edit"); !ok || got != edit {
-		t.Fatal("edit must resolve to the registered implementation")
-	}
 	if read.prepares != 0 || edit.prepares != 0 || read.executions != 0 || edit.executions != 0 {
 		t.Fatal("registry must never prepare or execute tools")
+	}
+	e, err := tool.NewExecutor(r, tool.ModeFullAccess, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"read", "edit"} {
+		if got, err := e.Execute(context.Background(), call(name)); err != nil || got.IsError() {
+			t.Fatalf("registered tool %s: %v, %v", name, got, err)
+		}
+	}
+	if read.executions != 1 || edit.executions != 1 {
+		t.Fatal("advertised names must resolve to the registered implementations")
 	}
 }
 
@@ -62,8 +80,12 @@ func TestR002_UnknownTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e, err := tool.NewExecutor(r, tool.ModeFullAccess, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"missing", "READ", ""} {
-		if got, ok := r.Resolve(name); ok || got != nil {
+		if got, err := e.Execute(context.Background(), call(name)); err != nil || got.Failure != tool.FailureUnknownTool {
 			t.Fatal("unknown name must not resolve")
 		}
 	}
@@ -114,10 +136,15 @@ func TestR005_DefinitionSnapshot(t *testing.T) {
 	if got := r.Definitions(); len(got) != 1 || got[0] != want || f.definitions != 1 {
 		t.Fatal("registry must preserve its registration snapshot")
 	}
-	if got, ok := r.Resolve("read"); !ok || got != f {
-		t.Fatal("registration name must remain stable")
+	f.capability = tool.CapabilityWrite
+	e, err := tool.NewExecutor(r, tool.ModeReadOnly, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, ok := r.Resolve("changed"); ok {
+	if got, err := e.Execute(context.Background(), call("read")); err != nil || got.IsError() || f.executions != 1 {
+		t.Fatal("registration name and capability must remain stable")
+	}
+	if got, err := e.Execute(context.Background(), call("changed")); err != nil || got.Failure != tool.FailureUnknownTool {
 		t.Fatal("mutating definitions must not rename the registered tool")
 	}
 }
@@ -127,7 +154,11 @@ func TestR006_EmptyRegistry(t *testing.T) {
 	if err != nil || len(r.Definitions()) != 0 {
 		t.Fatalf("registry=%v error=%v", r, err)
 	}
-	if got, ok := r.Resolve("read"); ok || got != nil {
+	e, err := tool.NewExecutor(r, tool.ModeFullAccess, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.Execute(context.Background(), call("read")); err != nil || got.Failure != tool.FailureUnknownTool {
 		t.Fatal("empty registry must resolve nothing")
 	}
 }

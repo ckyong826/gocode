@@ -21,9 +21,9 @@ func (f *validatingTool) Prepare(args tool.Arguments) (tool.Operation, error) {
 	if _, err := args.RequiredString("path"); err != nil {
 		return nil, err
 	}
-	return func(context.Context) (string, error) {
+	return func(context.Context) (tool.Outcome, error) {
 		f.executions++
-		return "ok", nil
+		return tool.Outcome{Status: tool.StatusSucceeded, Content: "ok"}, nil
 	}, nil
 }
 
@@ -63,7 +63,7 @@ func TestG001_PermissionMatrix(t *testing.T) {
 				if allowed && name != "read" && mode == tool.ModeDefault {
 					wantAsked = 1
 				}
-				if err != nil || result.CallID != "call-1" || result.IsError == allowed || asked != wantAsked || (f.executions == 1) != allowed {
+				if err != nil || result.CallID != "call-1" || result.IsError() == allowed || asked != wantAsked || (f.executions == 1) != allowed {
 					t.Fatalf("result=%#v error=%v asked=%d executions=%d", result, err, asked, f.executions)
 				}
 			})
@@ -75,7 +75,7 @@ func TestG002_DeniedOrMissingApproval(t *testing.T) {
 	for _, approve := range []tool.Approver{nil, func(context.Context, provider.ToolCall) (bool, error) { return false, nil }} {
 		f := named("write")
 		result, err := executor(t, tool.ModeDefault, approve, f).Execute(context.Background(), call("write"))
-		if err != nil || !result.IsError || result.CallID != "call-1" || f.executions != 0 {
+		if err != nil || !result.IsError() || result.CallID != "call-1" || f.executions != 0 {
 			t.Fatalf("result=%#v error=%v executions=%d", result, err, f.executions)
 		}
 	}
@@ -92,7 +92,7 @@ func TestG003_ValidateBeforeApproval(t *testing.T) {
 		c := call("write")
 		c.ArgumentsJSON = raw
 		result, err := e.Execute(context.Background(), c)
-		if err != nil || !result.IsError || result.CallID != c.ID || asked != 0 || f.executions != 0 {
+		if err != nil || !result.IsError() || result.CallID != c.ID || asked != 0 || f.executions != 0 {
 			t.Fatalf("result=%#v error=%v asked=%d executions=%d", result, err, asked, f.executions)
 		}
 	}
@@ -101,7 +101,7 @@ func TestG003_ValidateBeforeApproval(t *testing.T) {
 func TestG004_UnknownTool(t *testing.T) {
 	e := executor(t, tool.ModeFullAccess, nil, named("read"))
 	result, err := e.Execute(context.Background(), call("missing"))
-	if err != nil || !result.IsError || result.CallID != "call-1" {
+	if err != nil || !result.IsError() || result.CallID != "call-1" {
 		t.Fatalf("result=%#v error=%v", result, err)
 	}
 }
@@ -147,5 +147,15 @@ func TestG007_InvalidConfiguration(t *testing.T) {
 	}
 	if _, err := tool.NewExecutor(nil, tool.ModeDefault, nil); err == nil {
 		t.Fatal("nil registry must be rejected")
+	}
+}
+
+func TestG008_CapabilityNotNameControlsPermission(t *testing.T) {
+	f := named("read")
+	f.capability = tool.CapabilityWrite
+	e := executor(t, tool.ModeReadOnly, nil, f)
+	result, err := e.Execute(context.Background(), call("read"))
+	if err != nil || result.Status != tool.StatusDenied || result.Failure != tool.FailurePermission || f.executions != 0 {
+		t.Fatalf("write capability masquerading as read: %v, %v", result, err)
 	}
 }

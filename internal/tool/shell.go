@@ -62,12 +62,6 @@ func (b *cappedOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// reportedFailure is a trusted tool outcome safe to return to the model.
-// Shell output may contain secrets and must not enter metadata-only traces.
-type reportedFailure string
-
-func (e reportedFailure) Error() string { return string(e) }
-
 func (s shellTool) prepare(a Arguments) (Operation, error) {
 	if err := a.CheckFields("command"); err != nil {
 		return nil, err
@@ -76,10 +70,10 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 	if err != nil {
 		return nil, err
 	}
-	return func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (Outcome, error) {
 		root, err := filepath.EvalSymlinks(s.workspace.root)
 		if err != nil || !samePath(root, s.workspace.root) {
-			return "", errWorkspace
+			return Outcome{}, errWorkspace
 		}
 		runCtx, cancel := context.WithTimeout(ctx, s.config.Timeout)
 		defer cancel()
@@ -87,23 +81,20 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 		cmd := exec.CommandContext(runCtx, s.config.Executable, args...)
 		cmd.Dir = root
 		cmd.WaitDelay = time.Second
-		configureProcess(cmd)
 		var stdout, stderr cappedOutput
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		err = cmd.Run()
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
+		err = runProcess(cmd)
 		exit := -1
 		if cmd.ProcessState != nil {
 			exit = cmd.ProcessState.ExitCode()
 		}
 		result := struct {
-			Stdout    string `json:"stdout"`
-			Stderr    string `json:"stderr"`
-			ExitCode  int    `json:"exit_code"`
-			Truncated bool   `json:"truncated"`
-			TimedOut  bool   `json:"timed_out"`
+			Stdout    string  `json:"stdout"`
+			Stderr    string  `json:"stderr"`
+			ExitCode  int     `json:"exit_code"`
+			Truncated bool    `json:"truncated"`
+			TimedOut  bool    `json:"timed_out"`
+			Failure   Failure `json:"failure,omitempty"`
 		}{
 			Stdout:    strings.ToValidUTF8(string(stdout.data), "�"),
 			Stderr:    strings.ToValidUTF8(string(stderr.data), "�"),
@@ -111,13 +102,30 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 			Truncated: stdout.truncated || stderr.truncated,
 			TimedOut:  errors.Is(runCtx.Err(), context.DeadlineExceeded),
 		}
+		var exitErr *exec.ExitError
+		switch {
+		case ctx.Err() != nil:
+			result.Failure = FailureCancelled
+		case result.TimedOut:
+			result.Failure = FailureTimeout
+		case err != nil && cmd.ProcessState == nil:
+			result.Failure = FailureLaunch
+		case errors.As(err, &exitErr):
+			result.Failure = FailureExit
+		case err != nil:
+			result.Failure = FailureIO
+		}
 		data, marshalErr := json.Marshal(result)
 		if marshalErr != nil {
-			return "", errors.New("cannot encode shell result")
+			return Outcome{}, errors.New("cannot encode shell result")
 		}
-		if err != nil || result.TimedOut {
-			return "", reportedFailure(data)
+		outcome := success(string(data))
+		if cmd.ProcessState != nil {
+			outcome.ExitCode = &exit
 		}
-		return string(data), nil
+		if result.Failure != "" {
+			outcome.Status, outcome.Failure = StatusFailed, result.Failure
+		}
+		return outcome, nil
 	}, nil
 }

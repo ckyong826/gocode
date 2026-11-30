@@ -15,9 +15,12 @@ const defaultReadLines = 200
 const maxReadBytes = 64 << 10
 
 type nativeTool struct {
-	def     provider.ToolDefinition
-	prepare func(Arguments) (Operation, error)
+	def        provider.ToolDefinition
+	capability Capability
+	prepare    func(Arguments) (Operation, error)
 }
+
+func (t nativeTool) Capability() Capability { return t.capability }
 
 func (t nativeTool) Definition() provider.ToolDefinition { return t.def }
 func (t nativeTool) Prepare(a Arguments) (Operation, error) {
@@ -36,10 +39,10 @@ func NewNativeRegistry(root string, cfg ShellConfig) (*Registry, error) {
 		return nil, err
 	}
 	return NewRegistry(
-		nativeTool{provider.ToolDefinition{Name: "read", Description: "Read a UTF-8 file by inclusive, 1-based line range (default 200, maximum 500 lines).", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false}`}, w.prepareRead},
-		nativeTool{provider.ToolDefinition{Name: "write", Description: "Create or replace a UTF-8 file in an existing workspace directory.", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}`}, w.prepareWrite},
-		nativeTool{provider.ToolDefinition{Name: "edit", Description: "Replace one unique exact text occurrence in a workspace file.", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string","minLength":1},"new_text":{"type":"string"}},"required":["path","old_text","new_text"],"additionalProperties":false}`}, w.prepareEdit},
-		nativeTool{provider.ToolDefinition{Name: "shell", Description: "Execute a command in the workspace with the configured shell; not sandboxed.", ParametersJSON: `{"type":"object","properties":{"command":{"type":"string","minLength":1}},"required":["command"],"additionalProperties":false}`}, shell.prepare},
+		nativeTool{provider.ToolDefinition{Name: "read", Description: "Read a UTF-8 file by inclusive, 1-based line range (default 200, maximum 500 lines).", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false}`}, CapabilityRead, w.prepareRead},
+		nativeTool{provider.ToolDefinition{Name: "write", Description: "Create or replace a UTF-8 file in an existing workspace directory.", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}`}, CapabilityWrite, w.prepareWrite},
+		nativeTool{provider.ToolDefinition{Name: "edit", Description: "Replace one unique exact text occurrence in a workspace file.", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string","minLength":1},"new_text":{"type":"string"}},"required":["path","old_text","new_text"],"additionalProperties":false}`}, CapabilityWrite, w.prepareEdit},
+		nativeTool{provider.ToolDefinition{Name: "shell", Description: "Execute a command in the workspace with the configured shell; not sandboxed.", ParametersJSON: `{"type":"object","properties":{"command":{"type":"string","minLength":1}},"required":["command"],"additionalProperties":false}`}, CapabilityShell, shell.prepare},
 	)
 }
 
@@ -98,26 +101,26 @@ func (w workspace) prepareRead(a Arguments) (Operation, error) {
 	if end < start || end-start >= maxReadLines {
 		return nil, fmt.Errorf("%w: invalid line range (maximum 500 lines)", ErrInvalidArguments)
 	}
-	return func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (Outcome, error) {
 		content, err := w.read(ctx, path)
 		if err != nil {
-			return "", err
+			return Outcome{}, err
 		}
 		lines := strings.SplitAfter(content, "\n")
 		if lines[len(lines)-1] == "" {
 			lines = lines[:len(lines)-1]
 		}
 		if len(lines) == 0 && start == 1 {
-			return "", nil
+			return success(""), nil
 		}
 		if start > len(lines) {
-			return "", errors.New("start_line exceeds file length")
+			return Outcome{}, errors.New("start_line exceeds file length")
 		}
 		result := strings.Join(lines[start-1:min(end, len(lines))], "")
 		if len(result) > maxReadBytes {
-			return "", errors.New("read output exceeds 64 KiB; request a smaller range")
+			return Outcome{}, errors.New("read output exceeds 64 KiB; request a smaller range")
 		}
-		return result, nil
+		return success(result), nil
 	}, nil
 }
 
@@ -133,11 +136,11 @@ func (w workspace) prepareWrite(a Arguments) (Operation, error) {
 	if err != nil {
 		return nil, err
 	}
-	return func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (Outcome, error) {
 		if err := w.replace(ctx, path, content, true, nil); err != nil {
-			return "", err
+			return Outcome{}, err
 		}
-		return "file written", nil
+		return success("file written"), nil
 	}, nil
 }
 
@@ -160,19 +163,19 @@ func (w workspace) prepareEdit(a Arguments) (Operation, error) {
 	if err != nil {
 		return nil, err
 	}
-	return func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (Outcome, error) {
 		content, err := w.read(ctx, path)
 		if err != nil {
-			return "", err
+			return Outcome{}, err
 		}
 		index := strings.Index(content, old)
 		if index < 0 || strings.Contains(content[index+1:], old) {
-			return "", errors.New("old_text must match exactly once")
+			return Outcome{}, errors.New("old_text must match exactly once")
 		}
 		updated := content[:index] + replacement + content[index+len(old):]
 		if err := w.replace(ctx, path, updated, false, &content); err != nil {
-			return "", err
+			return Outcome{}, err
 		}
-		return "file edited", nil
+		return success("file edited"), nil
 	}, nil
 }

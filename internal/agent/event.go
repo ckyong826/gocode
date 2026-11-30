@@ -1,6 +1,9 @@
 package agent
 
-import "github.com/ckyong826/gocode/internal/provider"
+import (
+	"github.com/ckyong826/gocode/internal/provider"
+	"github.com/ckyong826/gocode/internal/tool"
+)
 
 // EventType describes activity at the agent boundary, independently of the
 // provider protocol or the persisted diagnostic trace.
@@ -25,5 +28,5 @@ type AgentEvent struct {
 	Type   EventType
 	Text   string
 	Call   provider.ToolCall
-	Result provider.ToolResult
+	Result tool.Outcome
 }

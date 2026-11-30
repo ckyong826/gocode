@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
@@ -173,7 +174,7 @@ func TestL005_ShellFailureRepairAndVerify(t *testing.T) {
 		return provider.CompletionRequest{Messages: append([]provider.Message(nil), messages...), Tools: e.Definitions()}
 	}
 	turns := []scripted.Turn{{Want: request(), Events: callEvents(first)}}
-	messages = append(messages, assistantCall(first), resultMessage(first.ID, `{"stdout":"","stderr":"","exit_code":7,"truncated":false,"timed_out":false}`, true))
+	messages = append(messages, assistantCall(first), resultMessage(first.ID, `{"stdout":"","stderr":"","exit_code":7,"truncated":false,"timed_out":false,"failure":"nonzero_exit"}`, true))
 	turns = append(turns, scripted.Turn{Want: request(), Events: callEvents(edit)})
 	messages = append(messages, assistantCall(edit), resultMessage(edit.ID, "file edited", false))
 	turns = append(turns, scripted.Turn{Want: request(), Events: callEvents(last)})
@@ -224,5 +225,133 @@ func TestL007_ResponseSizeLimit(t *testing.T) {
 	err := agent.New(p).Run(context.Background(), "prompt", func(event agent.AgentEvent) { terminal = event.Type })
 	if !errors.Is(err, agent.ErrRunLimit) || terminal != agent.RunLimitReached {
 		t.Fatalf("error=%v terminal=%s", err, terminal)
+	}
+}
+
+func TestL008_InvalidToolRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		call    provider.ToolCall
+		message string
+		failure tool.Failure
+	}{
+		{"unknown", provider.ToolCall{ID: "x", Name: "missing", ArgumentsJSON: "{}"}, "unknown tool", tool.FailureUnknownTool},
+		{"arguments", provider.ToolCall{ID: "x", Name: "write", ArgumentsJSON: `{"path":"a.txt"}`}, "invalid tool arguments: content must be a string", tool.FailureArguments},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := testutil.Workspace(t, map[string]string{"a.txt": "old"})
+			e := nativeLoopExecutor(t, root, tool.ModeFullAccess, nil)
+			u := provider.UserMessage("fix")
+			p := scripted.NewSequence(
+				scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{u}, Tools: e.Definitions()}, Events: callEvents(tc.call)},
+				scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{u, assistantCall(tc.call), resultMessage("x", tc.message, true)}, Tools: e.Definitions()}, Events: []provider.StreamEvent{{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop}}},
+			)
+			a, err := agent.NewWithTools(p, e, agent.Limits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result tool.Outcome
+			err = a.Run(context.Background(), "fix", func(event agent.AgentEvent) {
+				if event.Type == agent.ToolCompleted {
+					result = event.Result
+				}
+			})
+			if err != nil || p.Verify() != nil || result.Failure != tc.failure {
+				t.Fatalf("recovery: %v %v %+v", err, p.Verify(), result)
+			}
+			if got, err := os.ReadFile(filepath.Join(root, "a.txt")); err != nil || string(got) != "old" {
+				t.Fatal("invalid call changed file")
+			}
+		})
+	}
+}
+
+func TestL010_CancelToolBatch(t *testing.T) {
+	root := testutil.Workspace(t, nil)
+	e := nativeLoopExecutor(t, root, tool.ModeFullAccess, nil)
+	first := provider.ToolCall{ID: "a", Name: "write", ArgumentsJSON: `{"path":"a.txt","content":"a"}`}
+	second := provider.ToolCall{ID: "b", Name: "write", ArgumentsJSON: `{"path":"b.txt","content":"b"}`}
+	events := append(callEvents(first)[:3], callEvents(second)...)
+	a, err := agent.NewWithTools(&scripted.Provider{Events: events}, e, agent.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	requests := 0
+	err = a.Run(ctx, "write both", func(event agent.AgentEvent) {
+		if event.Type == agent.ToolRequested {
+			requests++
+		}
+		if event.Type == agent.ToolCompleted {
+			cancel()
+		}
+	})
+	if !errors.Is(err, context.Canceled) || requests != 1 {
+		t.Fatalf("cancellation: %v requests=%d", err, requests)
+	}
+	if _, err := os.Stat(filepath.Join(root, "b.txt")); !os.IsNotExist(err) {
+		t.Fatal("second operation executed after cancellation")
+	}
+}
+
+func TestL011_DuplicateCallAcrossTurns(t *testing.T) {
+	root := testutil.Workspace(t, nil)
+	e := nativeLoopExecutor(t, root, tool.ModeFullAccess, nil)
+	c := provider.ToolCall{ID: "same", Name: "write", ArgumentsJSON: `{"path":"a.txt","content":"first"}`}
+	second := c
+	second.ArgumentsJSON = `{"path":"a.txt","content":"second"}`
+	u := provider.UserMessage("write")
+	p := scripted.NewSequence(
+		scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{u}, Tools: e.Definitions()}, Events: callEvents(c)},
+		scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{u, assistantCall(c), resultMessage(c.ID, "file written", false)}, Tools: e.Definitions()}, Events: callEvents(second)},
+	)
+	a, err := agent.NewWithTools(p, e, agent.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Run(context.Background(), "write", nil); !errors.Is(err, agent.ErrInvalidEvent) || p.Verify() != nil {
+		t.Fatalf("duplicate call: %v %v", err, p.Verify())
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "a.txt")); err != nil || string(got) != "first" {
+		t.Fatal("duplicate call executed")
+	}
+}
+
+func TestL012_CloseFailurePreventsExecution(t *testing.T) {
+	root := testutil.Workspace(t, nil)
+	e := nativeLoopExecutor(t, root, tool.ModeFullAccess, nil)
+	c := provider.ToolCall{ID: "x", Name: "write", ArgumentsJSON: `{"path":"a.txt","content":"new"}`}
+	cause := errors.New("close failed")
+	p := &trackingProvider{inner: &scripted.Provider{Events: callEvents(c)}, closeErr: cause}
+	a, err := agent.NewWithTools(p, e, agent.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Run(context.Background(), "write", nil); !errors.Is(err, cause) {
+		t.Fatalf("cleanup error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "a.txt")); !os.IsNotExist(err) {
+		t.Fatal("tool executed after stream cleanup failure")
+	}
+}
+
+type deadlineProvider struct{}
+
+func (deadlineProvider) Stream(ctx context.Context, _ provider.CompletionRequest) (provider.Stream, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestL013_RuntimeBudget(t *testing.T) {
+	e := nativeLoopExecutor(t, testutil.Workspace(t, nil), tool.ModeReadOnly, nil)
+	a, err := agent.NewWithTools(deadlineProvider{}, e, agent.Limits{MaxRuntime: 10 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var terminal agent.EventType
+	err = a.Run(context.Background(), "wait", func(event agent.AgentEvent) { terminal = event.Type })
+	if !errors.Is(err, agent.ErrRunLimit) || terminal != agent.RunLimitReached {
+		t.Fatalf("runtime budget: %v %s", err, terminal)
 	}
 }
