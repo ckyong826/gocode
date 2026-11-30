@@ -8,6 +8,7 @@ import (
 
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/tool"
+	"github.com/ckyong826/gocode/internal/trace"
 )
 
 var (
@@ -36,6 +37,13 @@ func New(p provider.Provider) *Agent {
 // observed on the run context takes precedence over successful completion;
 // a provider error without run-context cancellation is a failed run.
 func (a *Agent) Run(ctx context.Context, prompt string, emit func(AgentEvent)) error {
+	return a.RunWithTrace(ctx, prompt, emit, nil)
+}
+
+// RunWithTrace optionally records one run using a fresh recorder. The caller
+// owns its writer. A trace failure stops further work and is returned to the
+// caller; an already-executed action is never rolled back.
+func (a *Agent) RunWithTrace(ctx context.Context, prompt string, emit func(AgentEvent), recorder *trace.Recorder) error {
 	if emit == nil {
 		emit = func(AgentEvent) {}
 	}
@@ -43,32 +51,42 @@ func (a *Agent) Run(ctx context.Context, prompt string, emit func(AgentEvent)) e
 
 	runCtx, cancel := context.WithTimeout(ctx, a.limits.MaxRuntime)
 	defer cancel()
-	err := a.runLoop(runCtx, prompt, emit)
+	err := recordTrace(recorder, trace.Event{Type: trace.RunStarted})
+	if err == nil {
+		err = a.runLoop(runCtx, prompt, emit, recorder)
+	}
+	terminal := RunCompleted
 	if cancelled := ctx.Err(); cancelled != nil {
 		if !errors.Is(err, cancelled) {
 			err = errors.Join(err, cancelled)
 		}
-		emit(AgentEvent{Type: RunCancelled})
-		return err
-	}
-	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		terminal = RunCancelled
+	} else if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		if !errors.Is(err, ErrRunLimit) {
 			err = errors.Join(err, ErrRunLimit)
 		}
 	}
-	if errors.Is(err, ErrRunLimit) {
-		emit(AgentEvent{Type: RunLimitReached})
-		return err
+	if terminal != RunCancelled {
+		switch {
+		case errors.Is(err, ErrRunLimit):
+			terminal = RunLimitReached
+		case err != nil:
+			terminal = RunFailed
+		}
 	}
-	if err != nil {
-		emit(AgentEvent{Type: RunFailed})
-		return err
+	if !errors.Is(err, ErrTrace) {
+		if traceErr := recordTrace(recorder, trace.Event{Type: trace.EventType(terminal)}); traceErr != nil {
+			err = errors.Join(err, traceErr)
+			if terminal == RunCompleted {
+				terminal = RunFailed
+			}
+		}
 	}
-	emit(AgentEvent{Type: RunCompleted})
-	return nil
+	emit(AgentEvent{Type: terminal})
+	return err
 }
 
-func (a *Agent) runModel(ctx context.Context, req provider.CompletionRequest, emit func(AgentEvent)) (response modelResponse, err error) {
+func (a *Agent) runModel(ctx context.Context, req provider.CompletionRequest, emit func(AgentEvent), recorder *trace.Recorder, turn uint64) (response modelResponse, err error) {
 	if err := ctx.Err(); err != nil {
 		return modelResponse{}, err
 	}
@@ -109,6 +127,11 @@ func (a *Agent) runModel(ctx context.Context, req provider.CompletionRequest, em
 		}
 		if err := assembler.Accept(event); err != nil {
 			return modelResponse{}, err
+		}
+		if event.Type != provider.EventResponseCompleted {
+			if err := recordTrace(recorder, trace.Event{Type: trace.ModelDelta, Turn: turn}); err != nil {
+				return modelResponse{}, err
+			}
 		}
 		if event.Type == provider.EventTextDelta {
 			emit(AgentEvent{Type: TextDelta, Text: event.Text})

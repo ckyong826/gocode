@@ -3,10 +3,12 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/tool"
+	"github.com/ckyong826/gocode/internal/trace"
 )
 
 const maxResponseEvents = 100000
@@ -45,7 +47,7 @@ func NewWithTools(p provider.Provider, executor *tool.Executor, limits Limits) (
 	return &Agent{provider: p, executor: executor, limits: limits}, nil
 }
 
-func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent)) error {
+func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent), recorder *trace.Recorder) error {
 	req := provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage(prompt)}}
 	if a.executor != nil {
 		req.Tools = a.executor.Definitions()
@@ -53,11 +55,21 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 	seen := make(map[string]bool)
 	used := 0
 	for turn := 0; turn < a.limits.MaxModelTurns; turn++ {
-		response, err := a.runModel(ctx, req, emit)
+		modelTurn := uint64(turn + 1)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := recordTrace(recorder, trace.Event{Type: trace.ModelStarted, Turn: modelTurn}); err != nil {
+			return err
+		}
+		response, err := a.runModel(ctx, req, emit, recorder, modelTurn)
 		if err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := recordTrace(recorder, trace.Event{Type: trace.ModelCompleted, Turn: modelTurn}); err != nil {
 			return err
 		}
 		if response.FinishReason == provider.FinishStop {
@@ -85,11 +97,21 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 				return err
 			}
 			used++
+			// Locally generated ID avoids passing provider identifiers to the
+			// recorder; its own persisted ID mapping remains authoritative.
+			traceID := fmt.Sprintf("agent-%d", used)
+			if err := recordTrace(recorder, trace.Event{Type: trace.ToolRequested, Turn: modelTurn, CallID: traceID}); err != nil {
+				return err
+			}
 			emit(AgentEvent{Type: ToolRequested, Call: call})
 			result, err := a.executor.Execute(ctx, call)
+			traceErr := recordTrace(recorder, trace.Event{
+				Type: trace.ToolCompleted, Turn: modelTurn, CallID: traceID,
+				Status: trace.Status(result.Status), ExitCode: result.ExitCode,
+			})
 			emit(AgentEvent{Type: ToolCompleted, Result: result})
-			if err != nil {
-				return err
+			if err != nil || traceErr != nil {
+				return errors.Join(err, traceErr)
 			}
 			req.Messages = append(req.Messages, provider.Message{
 				Role:    provider.RoleTool,
