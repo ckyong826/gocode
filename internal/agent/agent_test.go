@@ -16,6 +16,7 @@ func TestA001_OrderedTextEvents(t *testing.T) {
 		{Type: provider.EventTextDelta, Text: "Hello"},
 		{Type: provider.EventTextDelta, Text: " "},
 		{Type: provider.EventTextDelta, Text: "world"},
+		{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop},
 	}}
 	var got []agent.AgentEvent
 	err := agent.New(p).Run(context.Background(), "Say hello", func(event agent.AgentEvent) {
@@ -42,7 +43,10 @@ func TestA002_PromptForwarding(t *testing.T) {
 			Role:    provider.RoleUser,
 			Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: "Inspect the repository"}},
 		}}},
-		Events: []provider.StreamEvent{{Type: provider.EventTextDelta, Text: "ok"}},
+		Events: []provider.StreamEvent{
+			{Type: provider.EventTextDelta, Text: "ok"},
+			{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop},
+		},
 	})
 	if err := agent.New(p).Run(context.Background(), "Inspect the repository", func(agent.AgentEvent) {}); err != nil {
 		t.Fatal(err)
@@ -54,7 +58,7 @@ func TestA002_PromptForwarding(t *testing.T) {
 
 func TestA003_EmptyResponse(t *testing.T) {
 	var got []agent.AgentEvent
-	err := agent.New(&scripted.Provider{}).Run(context.Background(), "", func(event agent.AgentEvent) {
+	err := agent.New(&scripted.Provider{Events: []provider.StreamEvent{{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop}}}).Run(context.Background(), "", func(event agent.AgentEvent) {
 		got = append(got, event)
 	})
 	if err != nil {
@@ -96,6 +100,7 @@ func (p *trackingProvider) Stream(ctx context.Context, req provider.CompletionRe
 func TestA004_CloseBeforeCompletion(t *testing.T) {
 	p := &trackingProvider{inner: &scripted.Provider{Events: []provider.StreamEvent{
 		{Type: provider.EventTextDelta, Text: "done"},
+		{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop},
 	}}}
 	completed := false
 	err := agent.New(p).Run(context.Background(), "finish", func(event agent.AgentEvent) {
@@ -143,7 +148,7 @@ func TestA006_ToA009_StreamFailures(t *testing.T) {
 		wantErr  error
 	}{
 		{"A006 midstream failure", []provider.StreamEvent{textEvent}, iterationErr, nil, iterationErr},
-		{"A007 close failure", []provider.StreamEvent{textEvent}, nil, closeErr, closeErr},
+		{"A007 close failure", []provider.StreamEvent{textEvent, {Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop}}, nil, closeErr, closeErr},
 		{"A008 invalid event", []provider.StreamEvent{textEvent, {Type: "unknown"}}, nil, nil, agent.ErrInvalidEvent},
 		{"A009 iteration and close failures", []provider.StreamEvent{textEvent}, iterationErr, closeErr, iterationErr},
 	}
