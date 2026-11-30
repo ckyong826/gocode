@@ -38,7 +38,10 @@ func TestA001_OrderedTextEvents(t *testing.T) {
 
 func TestA002_PromptForwarding(t *testing.T) {
 	p := scripted.NewSequence(scripted.Turn{
-		Want:   provider.CompletionRequest{Prompt: "Inspect the repository"},
+		Want: provider.CompletionRequest{Messages: []provider.Message{{
+			Role:    provider.RoleUser,
+			Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: "Inspect the repository"}},
+		}}},
 		Events: []provider.StreamEvent{{Type: provider.EventTextDelta, Text: "ok"}},
 	})
 	if err := agent.New(p).Run(context.Background(), "Inspect the repository", func(agent.AgentEvent) {}); err != nil {

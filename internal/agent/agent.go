@@ -59,7 +59,7 @@ func (a *Agent) runModel(ctx context.Context, prompt string, emit func(AgentEven
 	if a.provider == nil {
 		return ErrNoProvider
 	}
-	stream, err := a.provider.Stream(ctx, provider.CompletionRequest{Prompt: prompt})
+	stream, err := a.provider.Stream(ctx, provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage(prompt)}})
 	if err != nil {
 		return fmt.Errorf("open model stream: %w", err)
 	}

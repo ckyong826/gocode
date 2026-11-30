@@ -11,11 +11,6 @@ type Provider interface {
 	Stream(ctx context.Context, req CompletionRequest) (Stream, error)
 }
 
-// CompletionRequest is deliberately minimal until message semantics are defined.
-type CompletionRequest struct {
-	Prompt string
-}
-
 type EventType string
 
 const EventTextDelta EventType = "text_delta"

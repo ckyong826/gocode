@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 
 	"github.com/ckyong826/gocode/internal/provider"
@@ -37,6 +36,7 @@ type Sequence struct {
 func NewSequence(turns ...Turn) *Sequence {
 	copyTurns := slices.Clone(turns)
 	for i := range copyTurns {
+		copyTurns[i].Want = cloneRequest(copyTurns[i].Want)
 		copyTurns[i].Events = slices.Clone(copyTurns[i].Events)
 	}
 	return &Sequence{turns: copyTurns}
@@ -51,7 +51,7 @@ func (s *Sequence) Stream(ctx context.Context, req provider.CompletionRequest) (
 		return nil, s.failure
 	}
 	turn := s.turns[s.next]
-	if !reflect.DeepEqual(req, turn.Want) {
+	if !equalRequest(req, turn.Want) {
 		// Do not expose raw prompts in error messages.
 		s.failure = fmt.Errorf("%w: turn %d", ErrRequestMismatch, s.next+1)
 		return nil, s.failure
@@ -75,6 +75,25 @@ func (s *Sequence) Verify() error {
 		return fmt.Errorf("%w: %d remaining", ErrUnconsumedTurns, len(s.turns)-s.next)
 	}
 	return nil
+}
+
+// Snapshot all mutable request slices; content and schemas contain only values
+// and immutable strings. Nil and empty slices compare equally. JSON text is
+// compared exactly: the scripted provider tests the internal contract, not
+// vendor serialization or semantic JSON equivalence.
+func cloneRequest(req provider.CompletionRequest) provider.CompletionRequest {
+	req.Messages = slices.Clone(req.Messages)
+	for i := range req.Messages {
+		req.Messages[i].Content = slices.Clone(req.Messages[i].Content)
+	}
+	req.Tools = slices.Clone(req.Tools)
+	return req
+}
+
+func equalRequest(a, b provider.CompletionRequest) bool {
+	return slices.Equal(a.Tools, b.Tools) && slices.EqualFunc(a.Messages, b.Messages, func(x, y provider.Message) bool {
+		return x.Role == y.Role && slices.Equal(x.Content, y.Content)
+	})
 }
 
 var _ provider.Provider = (*Sequence)(nil)
