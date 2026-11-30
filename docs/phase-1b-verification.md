@@ -17,12 +17,12 @@ Call `Agent.RunWithTrace(ctx, prompt, emit, recorder)` with a fresh `trace.NewRe
 - D01: A001 / O001 — ordered streaming text.
 - D02: L001 / O005 — real file read/write and correlated results.
 - D03–D04: L001 / L005 — real file edit and shell failure/repair/verify.
-- D05: V001–V003 / G003 / L009-class recovery tests — strict JSON and tool errors.
-- D06: G001–G003 / N002 / L002 / TR006 — denied actions do not mutate files.
+- D05: V001–V003 / G003 / L008 — strict JSON and tool errors.
+- D06: G001–G003 / N002 / N012 / L002 / TR006 — denied actions do not mutate files.
 - D07: N004 / N008 — traversal, symlinks and Windows junctions.
-- D08: A010–A011 / N009 / O004 / TR004 — cancellation of agent, subprocess and blocked network reads.
-- D09: L003 / L006 / L007 / O003 / TR006 — run, batch, response and request limits.
-- D10: A013–A016 / L004 / O002 / O005 — fragmented or incomplete tool calls never execute.
+- D08: A010–A011 / N009 / O004 / L010 / TR004 — cancellation of agent, subprocess and blocked network reads.
+- D09: L003 / L006 / L007 / L013 / O003 / TR006 — run, batch, response and request limits.
+- D10: A013–A016 / L004 / L012 / O002 / O005 — fragmented or incomplete tool calls never execute.
 - D11: N003 — unique exact match required for edit.
 - D12: recorder tests / TR001–TR006 / O005 — lifecycle, correlation, privacy and writer errors.
 

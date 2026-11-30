@@ -26,19 +26,20 @@ type stream struct {
 	body    io.ReadCloser
 	scanner *bufio.Scanner
 
-	pending  []provider.StreamEvent
-	current  provider.StreamEvent
-	calls    map[int]callState
-	ids      map[string]bool
-	order    []int
-	reason   provider.FinishReason
-	usage    provider.Usage
-	bytes    int
-	frames   int
-	done     bool
-	closed   bool
-	err      error
-	closeErr error
+	pending   []provider.StreamEvent
+	current   provider.StreamEvent
+	calls     map[int]callState
+	ids       map[string]bool
+	order     []int
+	reason    provider.FinishReason
+	usage     provider.Usage
+	bytes     int
+	frames    int
+	done      bool
+	exhausted bool
+	closed    bool
+	err       error
+	closeErr  error
 }
 
 var _ provider.Stream = (*stream)(nil)
@@ -50,7 +51,7 @@ func newStream(ctx context.Context, body io.ReadCloser) *stream {
 }
 
 func (s *stream) Next() bool {
-	if s.closed || s.err != nil {
+	if s.closed || s.exhausted || s.err != nil {
 		return false
 	}
 	for {
@@ -64,6 +65,7 @@ func (s *stream) Next() bool {
 			return true
 		}
 		if s.done {
+			s.exhausted = true
 			return false
 		}
 		data, err := s.frame()

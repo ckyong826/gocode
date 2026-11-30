@@ -48,7 +48,8 @@ type Usage struct {
 // CallID identifies a tool call; Name is set on start only. FinishReason and
 // Usage belong to the final response event. Unused fields must be zero.
 // Calls may be interleaved; their start order defines content order.
-// A complete response requires a response-completed event and clean EOF.
+// A complete response requires a response-completed event and clean iterator
+// exhaustion. An adapter may define logical EOF using its protocol terminator.
 type StreamEvent struct {
 	Type         EventType
 	Text         string

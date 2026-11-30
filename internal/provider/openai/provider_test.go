@@ -151,13 +151,19 @@ func TestO004_CancelBlockedRead(t *testing.T) {
 		}
 		done <- s.Err()
 	}()
+	// No response data is available; Next must remain blocked until cancel.
+	select {
+	case err := <-done:
+		t.Fatalf("Next returned before cancellation: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
 	cancel()
 	select {
 	case err := <-done:
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("error=%v", err)
 		}
-	case <-time.After(3*time.Second):
+	case <-time.After(3 * time.Second):
 		t.Fatal("blocked Next did not unblock")
 	}
 }
@@ -192,5 +198,40 @@ func TestLiveSmoke(t *testing.T) {
 	}
 	if s.Err() != nil || !completed || text.Len() == 0 {
 		t.Fatal("live response did not complete")
+	}
+}
+
+func TestO006_StreamTerminalAndClose(t *testing.T) {
+	p := adapter(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s, err := p.Stream(ctx, provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage("x")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if !s.Next() || s.Event().Type != provider.EventResponseCompleted || s.Next() || s.Err() != nil {
+		t.Fatal("expected clean completion")
+	}
+	cancel()
+	if s.Next() || s.Err() != nil || s.Close() != nil || s.Close() != nil || s.Next() {
+		t.Fatal("exhaustion and close must be terminal and idempotent")
+	}
+}
+
+func TestO007_RedirectNotFollowed(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("redirect followed")
+	}))
+	defer target.Close()
+	p := adapter(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	})
+	_, err := events(t, p, provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage("x")}})
+	if err == nil || !strings.Contains(err.Error(), "307") {
+		t.Fatalf("expected redirect rejection: %v", err)
 	}
 }
