@@ -235,7 +235,7 @@ func TestA011_CancelDuringStream(t *testing.T) {
 }
 
 func TestA012_NilCallback(t *testing.T) {
-	if err := agent.New(&scripted.Provider{}).Run(context.Background(), "prompt", nil); err != nil {
+	if err := agent.New(&scripted.Provider{Events: []provider.StreamEvent{{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop}}}).Run(context.Background(), "prompt", nil); err != nil {
 		t.Fatal(err)
 	}
 }
