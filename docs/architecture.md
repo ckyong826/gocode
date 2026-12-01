@@ -7,7 +7,7 @@ Issues #2 and #3 own scope and acceptance criteria. [Phase 1A evaluation](phase-
 | Module | Responsibility / public contract | Direct internal dependencies |
 | --- | --- | --- |
 | cmd/gocode | Process entry point, interrupt context, exit code | client |
-| internal/client | One-shot CLI composition, validated flags/env, terminal output and child environment policy | agent, provider, provider/openai, tool |
+| internal/client | CLI composition, validated flags/env, bounded async run controller, terminal output and child environment policy | agent, provider, provider/openai, tool |
 | internal/provider | Provider, normalized request/messages, tool definitions and stream events | None |
 | internal/provider/openai | Chat Completions HTTP request encoding and SSE-to-normalized-event translation | provider |
 | internal/agent | Bounded synchronous run loop, response assembler, client events and optional trace integration | provider, tool, trace |
@@ -54,6 +54,8 @@ Dependency direction: scripted → provider; eval fixtures → testutil. The age
 - **ADR-10:** `RunWithTrace` takes a fresh optional recorder per run and leaves writer ownership to the caller; `Run` remains unchanged. Record model completion only after normalized assembly, logical EOF and cleanup; use local correlation IDs and typed outcome metadata. Trace errors are fail-closed: stop before the next side effect, preserve execution and cancellation errors, and never pretend to roll back a completed action. No retry after a trace write failure. An incomplete JSONL trace is possible on writer failure. The synchronous writer adds backpressure and must itself return promptly; the client owns durable file lifecycle.
 
 - **ADR-11:** Phase 1C.1 composes the existing synchronous agent in a thin CLI. Flags override provider/model environment defaults, keys come only from the selected provider environment variable, and cwd is validated before execution. No approval input yet; default mode fails closed. Full access requires an explicit flag and warns about unsandboxed execution. The client supplies a child environment excluding the two supported API key variables; this is not OS-level credential isolation. The shell accepts an explicit trusted environment snapshot (nil inherits for existing callers). Ctrl+C propagates through context. Terminal text strips control/format characters and output errors cancel execution. Client concurrency, interactive approvals and rendering are separate 1C increments.
+
+- **ADR-12:** The client owns one goroutine per active run. A bounded FIFO delivers agent events and per-call approval requests; the worker is the only producer. Approval responses are one-shot, tied to an individual request, and cancellation releases both event backpressure and approval waits. The terminal result is published separately after the worker returns, so shutdown does not depend on delivering a final UI event. A client must consume the queue or cancel before waiting; an abandoned, uncancelled consumer can stall progress. Cancelled runs may omit undelivered intermediate events. The core remains synchronous; no terminal UI dependency is introduced here. One-shot CLI uses the same controller without interactive approval.
 
 ## Deletion and duplication review
 

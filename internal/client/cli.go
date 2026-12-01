@@ -42,20 +42,19 @@ func RunCLI(ctx context.Context, args []string, out, diagnostics io.Writer) int 
 	return 0
 }
 
-func runPrompt(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) error {
+func newAgent(cfg config, p provider.Provider, approve tool.Approver) (*agent.Agent, error) {
 	registry, err := tool.NewNativeRegistry(cfg.cwd, tool.ShellConfig{Env: childEnvironment(os.Environ())})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	// No approver is supplied in one-shot mode; the default remains fail-closed.
-	executor, err := tool.NewExecutor(registry, cfg.mode, nil)
+	executor, err := tool.NewExecutor(registry, cfg.mode, approve)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	a, err := agent.NewWithTools(p, executor, agent.Limits{})
-	if err != nil {
-		return err
-	}
+	return agent.NewWithTools(p, executor, agent.Limits{})
+}
+
+func runPrompt(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var outputErr error
@@ -74,8 +73,18 @@ func runPrompt(ctx context.Context, cfg config, p provider.Provider, out, diagno
 	}
 	if cfg.mode == tool.ModeFullAccess {
 		write(diagnostics, "Warning: full-access permits unsandboxed shell commands and file changes.\n")
+		if outputErr != nil {
+			return outputErr
+		}
 	}
-	err = a.Run(runCtx, cfg.prompt, func(e agent.AgentEvent) {
+	// One-shot mode has no approval UI. Default permissions still fail closed.
+	run, err := startRun(runCtx, cfg, p, false)
+	if err != nil {
+		return err
+	}
+	defer run.Cancel()
+	for event := range run.events {
+		e := event.agent
 		switch e.Type {
 		case agent.TextDelta:
 			write(out, terminalText(e.Text))
@@ -84,9 +93,10 @@ func runPrompt(ctx context.Context, cfg config, p provider.Provider, out, diagno
 		case agent.ToolCompleted:
 			write(diagnostics, fmt.Sprintf("[tool] %s\n", terminalText(string(e.Result.Status))))
 		}
-	})
+	}
+	result := run.Wait()
 	write(out, "\n")
-	return errors.Join(err, outputErr)
+	return errors.Join(result.Err, outputErr)
 }
 
 // Model text and tool metadata are untrusted terminal input. Retain ordinary
