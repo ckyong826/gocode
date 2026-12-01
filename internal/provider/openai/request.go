@@ -83,7 +83,13 @@ func encodeRequest(dialect Dialect, model string, maxCompletionTokens int, req p
 		wire.MaxCompletionTokens = maxCompletionTokens
 	}
 	wire.StreamOptions.IncludeUsage = true
-	for _, m := range req.Messages {
+	lastUser := -1
+	for i, m := range req.Messages {
+		if m.Role == provider.RoleUser {
+			lastUser = i
+		}
+	}
+	for i, m := range req.Messages {
 		w := wireMessage{Role: m.Role}
 		var text, reasoning strings.Builder
 		switch m.Role {
@@ -130,10 +136,15 @@ func encodeRequest(dialect Dialect, model string, maxCompletionTokens int, req p
 			continue
 		}
 		if thinking && m.Role == provider.RoleAssistant {
-			// DeepSeek requires reasoning history when tools are present.
-			// Include an explicit empty field for older/non-thinking messages.
+			// Only a tool call in the current user turn requires its original
+			// reasoning. Completed earlier turns may lack reasoning.
 			r := reasoning.String()
-			w.ReasoningContent = &r
+			if i > lastUser && len(w.ToolCalls) > 0 && r == "" {
+				return nil, errors.New("thinking tool-call history lacks provider reasoning; start a new turn without replaying tools")
+			}
+			if r != "" {
+				w.ReasoningContent = &r
+			}
 		}
 		content := text.String()
 		if content != "" || len(w.ToolCalls) == 0 {

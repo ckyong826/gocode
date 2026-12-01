@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
 )
 
@@ -16,7 +18,7 @@ func completedTurn(prompt, response string) []provider.Message {
 }
 
 func TestC012_SessionResumeAndInterruptedTail(t *testing.T) {
-	dir, root := t.TempDir(), t.TempDir()
+	dir, root := filepath.Join(t.TempDir(), "sessions"), t.TempDir()
 	s, err := createSession(dir, root)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +64,7 @@ func TestC012_SessionResumeAndInterruptedTail(t *testing.T) {
 }
 
 func TestC013_SessionRejectsInvalidAndConcurrentResume(t *testing.T) {
-	dir, root := t.TempDir(), t.TempDir()
+	dir, root := filepath.Join(t.TempDir(), "sessions"), t.TempDir()
 	s, err := createSession(dir, root)
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +129,7 @@ func TestC024_ExistingSessionPermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix permission bits")
 	}
-	dir, root := t.TempDir(), t.TempDir()
+	dir, root := filepath.Join(t.TempDir(), "sessions"), t.TempDir()
 	s, err := createSession(dir, root)
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +148,7 @@ func TestC024_ExistingSessionPermissions(t *testing.T) {
 }
 
 func TestC025_HistoryRejectsInactivePayload(t *testing.T) {
-	dir, root := t.TempDir(), t.TempDir()
+	dir, root := filepath.Join(t.TempDir(), "sessions"), t.TempDir()
 	s, err := createSession(dir, root)
 	if err != nil {
 		t.Fatal(err)
@@ -185,5 +187,81 @@ func TestC026_RepositoryRootInstructionDiscovery(t *testing.T) {
 	global, repository, local := strings.Index(got, "Global AGENTS.md:"), strings.Index(got, "Repository AGENTS.md:"), strings.Index(got, "Workspace AGENTS.md:")
 	if err != nil || global < 0 || repository <= global || local <= repository || !strings.Contains(got, "repo-rules") {
 		t.Fatalf("incorrect instruction discovery: %q %v", got, err)
+	}
+}
+
+type failingSessionFile struct {
+	sessionFile
+	failWrite bool
+	failSync  bool
+}
+
+func (f *failingSessionFile) Write(data []byte) (int, error) {
+	if f.failWrite {
+		f.failWrite = false
+		n, _ := f.sessionFile.Write(data[:len(data)/2])
+		return n, errors.New("injected write failure")
+	}
+	return f.sessionFile.Write(data)
+}
+
+func (f *failingSessionFile) Sync() error {
+	if f.failSync {
+		f.failSync = false
+		return errors.New("injected sync failure")
+	}
+	return f.sessionFile.Sync()
+}
+
+func TestC027_CompletionPersistenceFailure(t *testing.T) {
+	for _, fault := range []string{"write", "sync", "size"} {
+		t.Run(fault, func(t *testing.T) {
+			dir, root := filepath.Join(t.TempDir(), "sessions"), t.TempDir()
+			s, err := createSession(dir, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if err := s.begin("first"); err != nil {
+				t.Fatal(err)
+			}
+			first := completedTurn("first", "durable")
+			if err := s.complete(first, provider.Usage{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.begin("second"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "effect.txt"), []byte("changed"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			answer := "not durable"
+			switch fault {
+			case "write", "sync":
+				s.file = &failingSessionFile{sessionFile: s.file, failWrite: fault == "write", failSync: fault == "sync"}
+			case "size":
+				answer = strings.Repeat("x", maxSessionBytes)
+			}
+			history := append(append([]provider.Message(nil), first...), completedTurn("second", answer)...)
+			err = finishSessionRun(s, runResult{Status: agent.RunCompleted, Conversation: agent.ConversationResult{Messages: history}})
+			if err == nil || !strings.Contains(err.Error(), "agent completed") || !equalHistory(s.history, first) {
+				t.Fatalf("incorrect persistence outcome: %v", err)
+			}
+			id := s.id
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			restored, err := resumeSession(dir, root, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer restored.Close()
+			if !restored.interrupted || !equalHistory(restored.history, first) {
+				t.Fatal("failed turn was restored as durable")
+			}
+			if data, err := os.ReadFile(filepath.Join(root, "effect.txt")); err != nil || string(data) != "changed" {
+				t.Fatal("unexpected side-effect rollback")
+			}
+		})
 	}
 }

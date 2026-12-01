@@ -1,10 +1,12 @@
 package openai_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/ckyong826/gocode/internal/provider"
@@ -48,5 +50,21 @@ func TestO010_ThinkingWireHistory(t *testing.T) {
 func TestO011_ThinkingRequiresSupportedDialect(t *testing.T) {
 	if _, err := openai.New(openai.Config{Model: "test", APIKey: "test", Thinking: true}); err == nil {
 		t.Fatal("unsupported thinking mode accepted")
+	}
+}
+
+func TestO012_ThinkingRejectsMissingCurrentToolReasoning(t *testing.T) {
+	p, err := openai.New(openai.Config{Dialect: openai.DialectDeepSeek, Endpoint: "http://127.0.0.1:1", Model: "test", APIKey: "test", Thinking: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := provider.ToolCall{ID: "c", Name: "read", ArgumentsJSON: "{}"}
+	req := provider.CompletionRequest{Messages: []provider.Message{
+		provider.UserMessage("read"),
+		{Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentToolCall, Call: call}}},
+		{Role: provider.RoleTool, Content: []provider.ContentBlock{{Kind: provider.ContentToolResult, Result: provider.ToolResult{CallID: "c", Content: "ok"}}}},
+	}}
+	if stream, err := p.Stream(context.Background(), req); stream != nil || err == nil || !strings.Contains(err.Error(), "lacks provider reasoning") {
+		t.Fatalf("incompatible request was not rejected locally: %v %v", stream, err)
 	}
 }

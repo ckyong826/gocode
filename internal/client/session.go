@@ -36,10 +36,20 @@ type sessionRecord struct {
 	Usage     provider.Usage     `json:"usage,omitempty"`
 }
 
+// sessionFile is the durable log boundary; tests inject write/sync failures.
+type sessionFile interface {
+	io.Reader
+	io.Writer
+	io.Seeker
+	Sync() error
+	Truncate(int64) error
+	Close() error
+}
+
 type session struct {
 	id          string
 	root        string
-	file        *os.File
+	file        sessionFile
 	lock        string
 	history     []provider.Message
 	usage       provider.Usage
@@ -142,7 +152,16 @@ func (s *session) append(r sessionRecord) error {
 		err = s.file.Sync()
 	}
 	if err != nil {
+		// A complete record that was written but not synced must not be
+		// mistaken for a committed turn on reopen if repair is possible.
 		s.broken = true
+		repairErr := s.file.Truncate(offset)
+		if repairErr == nil {
+			repairErr = s.file.Sync()
+		}
+		if repairErr != nil {
+			return errors.Join(err, fmt.Errorf("session log repair failed; durability uncertain: %w", repairErr))
+		}
 	}
 	return err
 }
@@ -300,6 +319,10 @@ func latestSession(dir, root string) (string, error) {
 		if !strings.HasSuffix(entry.Name(), ".jsonl") || !sessionID.MatchString(id) || !entry.Type().IsRegular() {
 			continue
 		}
+		info, err := entry.Info()
+		if err != nil || !privateMode(info) {
+			continue
+		}
 		f, err := os.Open(filepath.Join(dir, entry.Name()))
 		if err != nil {
 			continue
@@ -311,8 +334,7 @@ func latestSession(dir, root string) (string, error) {
 		if err != nil || !found || decodeErr != nil || r.Kind != "header" || r.Workspace != root || r.ID != id {
 			continue
 		}
-		info, err := entry.Info()
-		if err == nil && (latest == "" || info.ModTime().After(modified)) {
+		if latest == "" || info.ModTime().After(modified) {
 			latest, modified = id, info.ModTime()
 		}
 	}
