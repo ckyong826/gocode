@@ -34,7 +34,7 @@ func parseConfig(args []string, getenv func(string) string, diagnostics io.Write
 	cwd := flags.String("cwd", ".", "workspace directory")
 	mode := flags.String("mode", string(tool.ModeDefault), "permission mode: default, read-only, full-access")
 	flags.Usage = func() {
-		fmt.Fprintln(diagnostics, "Usage: gocode [options] prompt")
+		fmt.Fprintln(diagnostics, "Usage: gocode [--cwd dir] [--provider name] [--model name] [--mode mode] prompt")
 		flags.PrintDefaults()
 		fmt.Fprintln(diagnostics, "Default mode denies writes and shell until interactive approvals are implemented.")
 	}
