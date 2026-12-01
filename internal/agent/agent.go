@@ -95,7 +95,7 @@ func (a *Agent) run(ctx context.Context, prompt string, sink func(context.Contex
 	emit(AgentEvent{Type: RunStarted})
 	err := recordTrace(recorder, trace.Event{Type: trace.RunStarted})
 	if err == nil {
-		err = a.runLoop(runCtx, prompt, emit, recorder, input, result)
+		err = a.runLoop(runCtx, prompt, sink, recorder, input, result)
 	}
 	terminal := RunCompleted
 	if cancelled := ctx.Err(); cancelled != nil {

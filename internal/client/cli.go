@@ -96,6 +96,8 @@ func runPromptResult(ctx context.Context, cfg config, p provider.Provider, out, 
 			write(diagnostics, terminalText(e.Text))
 		case agent.ToolRequested:
 			write(diagnostics, fmt.Sprintf("\n[tool] %s\n", terminalText(e.Call.Name)))
+		case agent.ToolOutputDelta:
+			write(diagnostics, terminalText(e.Output.Text))
 		case agent.ToolCompleted:
 			write(diagnostics, fmt.Sprintf("[tool] %s\n", terminalText(string(e.Result.Status))))
 		}

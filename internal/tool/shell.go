@@ -9,7 +9,9 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const maxShellOutput = 32 << 10
@@ -55,12 +57,15 @@ func newShell(w workspace, cfg ShellConfig) (shellTool, error) {
 type cappedOutput struct {
 	data      []byte
 	truncated bool
+	delivered int
+	report    func(string)
 }
 
 func (b *cappedOutput) Write(p []byte) (int, error) {
 	n := min(len(p), maxShellOutput-len(b.data))
 	b.data = append(b.data, p[:n]...)
 	b.truncated = b.truncated || n < len(p)
+	b.flush(false)
 	return len(p), nil
 }
 
@@ -85,8 +90,23 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 		cmd.Env = s.config.Env
 		cmd.WaitDelay = time.Second
 		var stdout, stderr cappedOutput
+		if sink, ok := ctx.Value(outputSinkKey{}).(func(context.Context, string, string)); ok {
+			var mu sync.Mutex
+			report := func(stream string) func(string) {
+				return func(text string) {
+					mu.Lock()
+					defer mu.Unlock()
+					if runCtx.Err() == nil {
+						sink(runCtx, stream, text)
+					}
+				}
+			}
+			stdout.report, stderr.report = report("stdout"), report("stderr")
+		}
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		err = runProcess(cmd)
+		stdout.flush(true)
+		stderr.flush(true)
 		exit := -1
 		if cmd.ProcessState != nil {
 			exit = cmd.ProcessState.ExitCode()
@@ -131,4 +151,22 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 		}
 		return outcome, nil
 	}, nil
+}
+
+func (b *cappedOutput) flush(final bool) {
+	if b.report == nil {
+		return
+	}
+	end := b.delivered
+	for end < len(b.data) {
+		if !final && !utf8.FullRune(b.data[end:]) {
+			break
+		}
+		_, size := utf8.DecodeRune(b.data[end:])
+		end += size
+	}
+	if end > b.delivered {
+		b.report(strings.ToValidUTF8(string(b.data[b.delivered:end]), "�"))
+		b.delivered = end
+	}
 }

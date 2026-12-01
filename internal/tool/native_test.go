@@ -330,3 +330,60 @@ func TestN012_DeniedShellNeverLaunches(t *testing.T) {
 		}
 	}
 }
+
+func TestN014_ShellOutputBeforeCompletion(t *testing.T) {
+	root := t.TempDir()
+	e := nativeExecutor(t, root, tool.ModeFullAccess, nil)
+	command := "printf early; while [ ! -f release ]; do sleep 0.05; done; printf late"
+	if runtime.GOOS == "windows" {
+		command = "Write-Output early; while (!(Test-Path release)) { Start-Sleep -Milliseconds 50 }; Write-Output late"
+	}
+	raw, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	output := make(chan tool.OutputDelta, 16)
+	done := make(chan error, 1)
+	go func() {
+		result, err := e.ExecuteWithOutput(ctx, provider.ToolCall{ID: "stream", Name: "shell", ArgumentsJSON: string(raw)}, func(ctx context.Context, delta tool.OutputDelta) {
+			select {
+			case output <- delta:
+			case <-ctx.Done():
+			}
+		})
+		if err == nil && result.IsError() {
+			err = errors.New(result.Content)
+		}
+		done <- err
+	}()
+	select {
+	case delta := <-output:
+		if delta.CallID != "stream" || delta.Stream != "stdout" || !strings.Contains(delta.Text, "early") {
+			t.Fatalf("unexpected output: %+v", delta)
+		}
+	case err := <-done:
+		t.Fatalf("shell ended before streaming: %v", err)
+	case <-ctx.Done():
+		t.Fatal("no incremental output")
+	}
+	if err := os.WriteFile(filepath.Join(root, "release"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("shell did not complete")
+	}
+	denied := nativeExecutor(t, root, tool.ModeReadOnly, nil)
+	outcome, err := denied.ExecuteWithOutput(ctx, provider.ToolCall{ID: "deny", Name: "shell", ArgumentsJSON: string(raw)}, func(context.Context, tool.OutputDelta) {
+		t.Error("denied shell emitted output")
+	})
+	if err != nil || outcome.Status != tool.StatusDenied {
+		t.Fatalf("denied outcome: %+v %v", outcome, err)
+	}
+}

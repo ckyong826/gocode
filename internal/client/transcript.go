@@ -18,6 +18,7 @@ const (
 	entryReasoning
 	entryTool
 	entryOutput
+	entryToolStream
 )
 
 type transcriptEntry struct {
@@ -43,7 +44,7 @@ func (t *transcript) add(kind entryKind, text string) {
 		return
 	}
 	n := len(t.entries)
-	if !t.boundary && n > 0 && t.entries[n-1].kind == kind && (kind == entryAnswer || kind == entryReasoning) {
+	if !t.boundary && n > 0 && t.entries[n-1].kind == kind && (kind == entryAnswer || kind == entryReasoning || kind == entryToolStream) {
 		e := &t.entries[n-1]
 		e.text = append(e.text, runes...)
 		e.cache = nil
@@ -149,6 +150,8 @@ func (t *transcript) render(e *transcriptEntry, width int, verbose bool) []strin
 		} else {
 			text = "◆ " + text
 		}
+	case entryToolStream:
+		return styleLines(mutedStyle, wrapLines(text, width))
 	case entryOutput:
 		if !verbose {
 			text = ansi.Truncate(strings.ReplaceAll(text, "\n", " "), width, "…")

@@ -48,7 +48,12 @@ func NewWithTools(p provider.Provider, executor *tool.Executor, limits Limits) (
 	return &Agent{provider: p, executor: executor, limits: limits}, nil
 }
 
-func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent), recorder *trace.Recorder, input *ConversationInput, result *ConversationResult) error {
+func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Context, AgentEvent), recorder *trace.Recorder, input *ConversationInput, result *ConversationResult) error {
+	emit := func(e AgentEvent) {
+		if sink != nil {
+			sink(ctx, e)
+		}
+	}
 	req := provider.CompletionRequest{}
 	seen := make(map[string]bool)
 	prefix, budget := 0, DefaultContextBytes
@@ -158,7 +163,13 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 				return err
 			}
 			emit(AgentEvent{Type: ToolRequested, Call: call})
-			result, err := a.executor.Execute(ctx, call)
+			var output func(context.Context, tool.OutputDelta)
+			if input != nil && sink != nil {
+				output = func(outputCtx context.Context, delta tool.OutputDelta) {
+					sink(outputCtx, AgentEvent{Type: ToolOutputDelta, Output: delta})
+				}
+			}
+			result, err := a.executor.ExecuteWithOutput(ctx, call, output)
 			traceErr := recordTrace(recorder, trace.Event{
 				Type: trace.ToolCompleted, Turn: modelTurn, CallID: traceID,
 				Status: trace.Status(result.Status), ExitCode: result.ExitCode,

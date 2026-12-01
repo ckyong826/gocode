@@ -21,12 +21,14 @@ const (
 	RunLimitReached EventType = "run.limit_reached"
 	ToolRequested   EventType = "tool.requested"
 	ToolCompleted   EventType = "tool.completed"
+	ToolOutputDelta EventType = "tool.output_delta"
 	ModelUsage      EventType = "model.usage"
 	ContextMeasured EventType = "context.measured"
 )
 
-// AgentEvent is delivered synchronously to the caller. Text is populated only
-// for TextDelta; Call/Result belong to ToolRequested/ToolCompleted. Events may
+// AgentEvent callbacks are serialized, including during shell pipe writes.
+// Text belongs to text/reasoning deltas; Call/Result to tool request/completion;
+// Output belongs to ToolOutputDelta and is transient. Events may
 // contain sensitive content and are not the metadata-only diagnostic trace.
 // Terminal failures are returned by Run, not stored in the event.
 type AgentEvent struct {
@@ -34,6 +36,7 @@ type AgentEvent struct {
 	Text         string
 	Call         provider.ToolCall
 	Result       tool.Outcome
+	Output       tool.OutputDelta
 	Usage        provider.Usage
 	ContextBytes int
 }

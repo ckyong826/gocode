@@ -77,6 +77,21 @@ func (e *Executor) Definitions() []provider.ToolDefinition {
 // permission denials. Cancellation and approval infrastructure failures are
 // run errors. There is no retry or rollback. The agent must handle both.
 func (e *Executor) Execute(ctx context.Context, call provider.ToolCall) (Outcome, error) {
+	return e.ExecuteWithOutput(ctx, call, nil)
+}
+
+// OutputDelta is bounded, transient tool output, not an execution outcome.
+type OutputDelta struct {
+	CallID string
+	Stream string
+	Text   string
+}
+
+type outputSinkKey struct{}
+
+// ExecuteWithOutput uses the same authorization and execution pipeline.
+// The sink is serialized and must honor its supplied cancellation context.
+func (e *Executor) ExecuteWithOutput(ctx context.Context, call provider.ToolCall, sink func(context.Context, OutputDelta)) (Outcome, error) {
 	failure := func(status Status, kind Failure, message string) (Outcome, error) {
 		return Outcome{CallID: call.ID, Status: status, Failure: kind, Content: message}, nil
 	}
@@ -130,6 +145,11 @@ func (e *Executor) Execute(ctx context.Context, call provider.ToolCall) (Outcome
 	}
 	if err := ctx.Err(); err != nil {
 		return cancelled(err)
+	}
+	if sink != nil {
+		ctx = context.WithValue(ctx, outputSinkKey{}, func(outputCtx context.Context, stream, text string) {
+			sink(outputCtx, OutputDelta{CallID: call.ID, Stream: stream, Text: text})
+		})
 	}
 	outcome, err := op(ctx)
 	if err := ctx.Err(); err != nil {

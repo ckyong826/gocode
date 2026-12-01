@@ -316,6 +316,9 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case agent.ToolRequested:
 				m.activity = "Tool requested: " + terminalText(e.Call.Name)
 				m.appendEntry(entryTool, e.Call.Name+" "+e.Call.ArgumentsJSON)
+			case agent.ToolOutputDelta:
+				m.activity = "Running tool: " + e.Output.Stream
+				m.appendEntry(entryToolStream, e.Output.Text)
 			case agent.ToolCompleted:
 				m.approval = nil
 				m.activity = "Tool " + string(e.Result.Status)
