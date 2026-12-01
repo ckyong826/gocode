@@ -32,3 +32,7 @@ Run the executable in a real Windows/PowerShell or Linux terminal with a configu
 ## Limits
 
 No OS sandbox; native filesystem and child process limitations from Phase 1B remain. Provider credentials are not configuration/session fields; content may nevertheless contain arbitrary sensitive data. Session JSONL is not an encrypted vault. Diagnostic trace remains a separate core facility. Context cap measures serialized normalized request bytes (not exact provider token limits), and tool execution before a subsequent overflow is not rolled back. Failed-turn partial output is visible in the active UI but not restored as coherent history. Real terminal rendering, including Windows keyboard handling, requires manual verification. No skill engine, MCP, desktop, automatic compaction or token-specific model catalog.
+
+## 1C.7 — TUI polish and provider reasoning
+
+C019–C021 verify Markdown rendering, compact/expanded transcript, terminal control sanitization, display limits, spinner state and stale approval/tick handling. H004 verifies reasoning survives a tool loop and subsequent user turn; O010–O011 verify DeepSeek wire mapping and opt-in dialect validation. Manual acceptance: launch `gocode --thinking` with DeepSeek, check streamed reasoning, Markdown, spinner and tool approval; Ctrl+O switches detail views. Resume the session and check a follow-up with tools. Live reasoning-mode compatibility has not been established by the fake HTTP tests. Older non-thinking sessions may require /new. Reasoning history is sensitive local data.
