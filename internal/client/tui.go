@@ -13,10 +13,10 @@ import (
 	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/mattn/go-runewidth"
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
+	"github.com/mattn/go-runewidth"
 )
 
 const maxInputBytes = 64 << 10

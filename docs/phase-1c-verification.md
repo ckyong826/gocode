@@ -1,0 +1,34 @@
+# Phase 1C — Client implementation and verification
+
+## Design
+
+- 1C.1: executable composition, configuration flags and one-shot streaming.
+- 1C.2: bounded client event FIFO, one worker, one-shot correlated approval mailbox, terminal result independent of queue.
+- 1C.3: Bubble Tea message-driven terminal model. One receive command at a time consumes the active worker. Rendering does not own authorization. Plain streaming Markdown source, bounded display scrollback, multiline input/history, paginated original arguments and exact replacement preview. No full Markdown renderer, mouse support or general file diff engine.
+- 1C.4: session storage is client-owned. Core returns normalized complete history rather than reconstructing it from UI deltas. Each prompt writes a begin record; complete records append only the new coherent turn. Failed/cancelled runs write abort when possible; no tool replay. A truncated final record is discarded and repaired; other malformed records fail. Exclusive lock prevents concurrent writers; stale lock requires manual confirmation/removal. Session cap is 32 MiB. A failed/aborted turn can have modified files; its incomplete model context is not resumed.
+- 1C.5: settings JSON (no key field), environment and flags; workspace-root AGENTS.md overrides global guidance, read on each prompt. Both files limited to 64 KiB; nested discovery deferred. Instructions cannot grant tool access.
+- 1C.6: normalized request byte measurement/cap, warnings at 80%, last model usage if reported, built-in slash commands. No automatic compaction: preserve all complete tool pairs and requirements until explicit retention design. /new starts fresh. Future skills can extend command routing without importing UI into the agent.
+
+## Test evidence to verify
+
+| Requirement | Tests |
+| --- | --- |
+| CLI config, default deny, child env, output failure | C001–C007 |
+| Concurrent delivery, approval, cancellation, backpressure | C008–C011 |
+| Complete history, valid ordered tool pairs, context overflow before request | H001–H003 |
+| JSONL resume, partial tail, corrupt/locked/cross-workspace session | C012–C013 |
+| AGENTS.md precedence | C014 |
+| UI model streaming, approval and resume | C015 |
+| Multiline, slash commands and cancellation while awaiting approval | C016 |
+| One-shot continuation with fresh project instructions | C017 |
+| Settings precedence, plaintext-key rejection | C018 |
+
+CI includes Windows/Linux tests, formatting, vet, executable help smoke and Linux race detection. It downloads pinned dependencies using the public Go proxy and checksum database before running tests with GOPROXY=off. All model requests in these tests are scripted or local fake HTTP.
+
+## Manual acceptance (not covered by headless tests)
+
+Run the executable in a real Windows/PowerShell or Linux terminal with a configured provider, submit a harmless prompt in a disposable repo, check streaming and resize, deny a write, approve an exact edit, interrupt a run, exit and resume. Confirm the previous conversation is restored without re-executing its tools. Try /new, /model, /status and /exit. Do not use real secrets in prompts. Actual live model quality remains Phase 1D.
+
+## Limits
+
+No OS sandbox; native filesystem and child process limitations from Phase 1B remain. Provider credentials are not configuration/session fields; content may nevertheless contain arbitrary sensitive data. Session JSONL is not an encrypted vault. Diagnostic trace remains a separate core facility. Context cap measures serialized normalized request bytes (not exact provider token limits), and tool execution before a subsequent overflow is not rolled back. Failed-turn partial output is visible in the active UI but not restored as coherent history. Real terminal rendering, including Windows keyboard handling, requires manual verification. No skill engine, MCP, desktop, automatic compaction or token-specific model catalog.

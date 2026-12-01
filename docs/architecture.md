@@ -1,13 +1,13 @@
 # GoCode architecture
 
-Issues #2 and #3 own scope and acceptance criteria. [Phase 1A evaluation](phase-1a-evaluation.md) owns the test plan. This page records module boundaries, ownership and decisions for the implemented foundation; it does not claim that later phases exist.
+Issues #2, #3 and #4 own scope and acceptance criteria. [Phase 1A evaluation](phase-1a-evaluation.md) owns the test plan. This page records module boundaries, ownership and decisions for the implemented foundation; it does not claim that later phases exist.
 
 ## Module and dependency map
 
 | Module | Responsibility / public contract | Direct internal dependencies |
 | --- | --- | --- |
 | cmd/gocode | Process entry point, interrupt context, exit code | client |
-| internal/client | CLI composition, validated flags/env, bounded async run controller, terminal output and child environment policy | agent, provider, provider/openai, tool |
+| internal/client | CLI composition, asynchronous run controller, Bubble Tea terminal model, sessions, instructions, configuration and child environment policy | agent, provider, provider/openai, tool |
 | internal/provider | Provider, normalized request/messages, tool definitions and stream events | None |
 | internal/provider/openai | Chat Completions HTTP request encoding and SSE-to-normalized-event translation | provider |
 | internal/agent | Bounded synchronous run loop, response assembler, client events and optional trace integration | provider, tool, trace |
@@ -25,7 +25,7 @@ Dependency direction: scripted → provider; eval fixtures → testutil. The age
 | State / rule | Authority |
 | --- | --- |
 | Provider lifecycle and request/event shape | provider package |
-| Run-local conversation, tool call budget, duplicate IDs and terminal outcomes | agent |
+| Run-local conversation and validated completed history, context measurement, tool call budget, duplicate IDs and terminal outcomes | agent |
 | HTTP authentication, request encoding, SSE framing, normalized event translation and provider request limits | provider/openai |
 | Response block ordering, fragment assembly and completion validation | responseAssembler |
 | Advertised definitions, trusted capabilities and private tool lookup | tool.Registry |
@@ -33,6 +33,9 @@ Dependency direction: scripted → provider; eval fixtures → testutil. The age
 | Stream cursor, terminal flag and iteration error | scripted stream |
 | Expected turns, consumed count and sticky mismatch | scripted Sequence |
 | Run ID, sequence, turn state, pending calls, remapped call IDs and writer error | trace Recorder |
+| Persisted coherent conversation turns, session identity and locks | client session |
+| Input history, approvals, scrollback, command routing and UI state | client terminalModel |
+| Settings precedence, instructions and environment credentials | client configuration |
 | Temporary workspace and cleanup | testing.TB / testutil.Workspace |
 | Evaluation prompt, permitted changes, baseline, reference and acceptance | evals/fixtures/testdata/cases.json |
 | Minimum harness Go version | root go.mod |
@@ -44,7 +47,7 @@ Dependency direction: scripted → provider; eval fixtures → testutil. The age
 - **ADR-02:** Test doubles and fixture helpers are test-only. Sequence reuses the fixed provider's stream implementation instead of introducing a second iterator. Every call is checked for mismatch or excess before cancellation; a matching pre-cancelled call does not consume a turn.
 - **ADR-03:** Trace is a synchronous single-run recorder. Only allowlisted metadata persists; IDs are generated/remapped internally. No external telemetry stack or raw content.
 - **ADR-04:** Trusted offline fixture validation keeps original regression tests intact, validates independent acceptance on baseline and reference, and verifies the E05 regression detects the original bug. Candidate grading and isolation are not implemented here.
-- **ADR-05:** Stdlib-first, Go 1.23.0 minimum. CI enforces formatting, tests, vet, Linux race detection, and the test-support boundary. No model calls or module downloads during normal tests.
+- **ADR-05:** Stdlib-first, Go 1.23.0 minimum. CI enforces formatting, tests, vet, Linux race detection, and the test-support boundary. No model calls or module downloads during normal tests; Phase 1C adds pinned Bubble Tea dependencies downloaded in a distinct verified setup step.
 
 - **ADR-06:** The native tool executor resolves, decodes, prepares, authorizes and only then executes. Preparation does not perform side effects. Default mode allows read and asks for approval for write, edit and shell; absent approval denies. Full access is explicit and is not a sandbox. The registry snapshots advertised definitions and trusted capability metadata; permission decisions are capability-based and lookup is private. Unsupported capabilities are rejected at registration. The executor owns typed outcomes and verifies operation status, failure and exit-code consistency before projecting results to the model and client. Native tool schema conformance tests verify advertised fields, types, required arguments, minimum constraints and rejection of undeclared fields; native-specific constraints are tested directly. No generic schema framework is required. A registry public-surface test prevents direct resolution from other packages.
 - **ADR-07:** Native file operations use workspace-relative slash-separated paths, check existing components for links and junctions, and recheck at execution. Go 1.23 path checks are not race-proof against hostile concurrent filesystem changes. Existing parent directories are required; write and edit use temporary-file replacement. Native read and shell results are bounded. Shell defaults to Bash on Linux and PowerShell on Windows. Linux shell commands own their process group until the group leader exits; remaining members are killed before the leader is reaped, including normal exit. Background commands are not supported on Linux. Cleanup preserves wait and signal errors and avoids signalling a group after waitid reports ECHILD (the leader is no longer waitable). Descendants that deliberately escape the group and Windows descendants are not guaranteed to terminate. The shell reports the shell process exit code (PowerShell may normalize native command codes), not necessarily the original program code. Shell runs with the local OS user's authority.
@@ -56,6 +59,10 @@ Dependency direction: scripted → provider; eval fixtures → testutil. The age
 - **ADR-11:** Phase 1C.1 composes the existing synchronous agent in a thin CLI. Flags override provider/model environment defaults, keys come only from the selected provider environment variable, and cwd is validated before execution. No approval input yet; default mode fails closed. Full access requires an explicit flag and warns about unsandboxed execution. The client supplies a child environment excluding the two supported API key variables; this is not OS-level credential isolation. The shell accepts an explicit trusted environment snapshot (nil inherits for existing callers). Ctrl+C propagates through context. Terminal text strips control/format characters and output errors cancel execution. Client concurrency, interactive approvals and rendering are separate 1C increments.
 
 - **ADR-12:** The client owns one goroutine per active run. A bounded FIFO delivers agent events and per-call approval requests; the worker is the only producer. Approval responses are one-shot, tied to an individual request, and cancellation releases both event backpressure and approval waits. The terminal result is published separately after the worker returns, so shutdown does not depend on delivering a final UI event. A client must consume the queue or cancel before waiting; an abandoned, uncancelled consumer can stall progress. Cancelled runs may omit undelivered intermediate events. The core remains synchronous; no terminal UI dependency is introduced here. One-shot CLI uses the same controller without interactive approval.
+
+- **ADR-13:** Use pinned Bubble Tea v1.3.4 (Go 1.23-compatible) and terminal-width helper for the client only. One receive command per active worker; the update loop owns mutable UI state. Render plain streaming text/Markdown source and exact edit replacement previews. No heavy renderer or UI-specific state in the core. Shutdown cancels and joins the worker before returning.
+- **ADR-14:** The core exposes synchronous RunConversation with explicit history, instruction input, budget and completed history result. History is validated and historical tool pairs are never executed. Session append writes begin and complete/abort records, with per-session lock and recoverable final unterminated record. Store normalized history, not parsed display logs. Session content is sensitive and separate from metadata-only tracing. Failed turns are not resumed; partial effects may remain.
+- **ADR-15:** Load global and workspace-root AGENTS.md before each prompt; workspace guidance takes precedence but never changes executor permissions. Flags override environment provider/model and settings defaults; credentials environment-only. Context is measured in normalized JSON bytes before each request with a configurable cap; show actual last provider-reported usage separately. No tokenizer or silent compaction. Built-in slash commands are client dispatch, not skills.
 
 ## Deletion and duplication review
 
@@ -72,3 +79,5 @@ Keep the architecture rules aligned with code as modules are added. Changes to a
 - The Chat Completions adapter supports explicit OpenAI and DeepSeek dialects. Differences are confined to wire request encoding and final usage normalization; DeepSeek uses non-thinking mode until reasoning history is supported. See [verification](phase-1b-verification.md) for credentialed smoke configuration.
 
 - Phase 1B completed and merged; user-reported live DeepSeek smoke passed. Phase 1C.1 adds the first CLI entry point. Issue #4 tracks remaining client work.
+
+- Phase 1C PR #10 extends the headless CLI with the TUI, coherent local sessions, instruction discovery, context guard and slash commands. See [Phase 1C verification](phase-1c-verification.md) for manual and automated acceptance boundaries.
