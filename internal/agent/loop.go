@@ -100,6 +100,9 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 		if err := recordTrace(recorder, trace.Event{Type: trace.ModelStarted, Turn: modelTurn}); err != nil {
 			return err
 		}
+		if input != nil {
+			emit(AgentEvent{Type: ModelStarted})
+		}
 		response, err := a.runModel(ctx, req, emit, recorder, modelTurn)
 		if err != nil {
 			return err
@@ -112,6 +115,7 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 		}
 		if input != nil {
 			result.Usage = response.Usage
+			emit(AgentEvent{Type: ModelCompleted})
 			emit(AgentEvent{Type: ModelUsage, Usage: response.Usage})
 		}
 		if response.FinishReason == provider.FinishStop {

@@ -31,6 +31,7 @@ type ContentKind string
 
 const (
 	ContentText       ContentKind = "text"
+	ContentReasoning  ContentKind = "reasoning"
 	ContentToolCall   ContentKind = "tool_call"
 	ContentToolResult ContentKind = "tool_result"
 )

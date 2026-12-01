@@ -12,6 +12,9 @@ type EventType string
 const (
 	RunStarted      EventType = "run.started"
 	TextDelta       EventType = "text.delta"
+	ReasoningDelta  EventType = "reasoning.delta"
+	ModelStarted    EventType = "model.started"
+	ModelCompleted  EventType = "model.completed"
 	RunCompleted    EventType = "run.completed"
 	RunFailed       EventType = "run.failed"
 	RunCancelled    EventType = "run.cancelled"

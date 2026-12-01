@@ -29,13 +29,14 @@ type wireCall struct {
 }
 
 type wireMessage struct {
-	Role       provider.Role `json:"role"`
-	Content    *string       `json:"content,omitempty"`
-	ToolCalls  []wireCall    `json:"tool_calls,omitempty"`
-	ToolCallID string        `json:"tool_call_id,omitempty"`
+	Role             provider.Role `json:"role"`
+	Content          *string       `json:"content,omitempty"`
+	ToolCalls        []wireCall    `json:"tool_calls,omitempty"`
+	ToolCallID       string        `json:"tool_call_id,omitempty"`
+	ReasoningContent *string       `json:"reasoning_content,omitempty"`
 }
 
-func encodeRequest(dialect Dialect, model string, maxCompletionTokens int, req provider.CompletionRequest) ([]byte, error) {
+func encodeRequest(dialect Dialect, model string, maxCompletionTokens int, req provider.CompletionRequest, thinking bool) ([]byte, error) {
 	if len(req.Messages) == 0 {
 		return nil, errors.New("model request requires messages")
 	}
@@ -75,13 +76,16 @@ func encodeRequest(dialect Dialect, model string, maxCompletionTokens int, req p
 	if dialect == DialectDeepSeek {
 		wire.MaxTokens = maxCompletionTokens
 		wire.Thinking = json.RawMessage(`{"type":"disabled"}`)
+		if thinking {
+			wire.Thinking = json.RawMessage(`{"type":"enabled"}`)
+		}
 	} else {
 		wire.MaxCompletionTokens = maxCompletionTokens
 	}
 	wire.StreamOptions.IncludeUsage = true
 	for _, m := range req.Messages {
 		w := wireMessage{Role: m.Role}
-		var text strings.Builder
+		var text, reasoning strings.Builder
 		switch m.Role {
 		case provider.RoleSystem, provider.RoleUser, provider.RoleAssistant, provider.RoleTool:
 		default:
@@ -94,6 +98,11 @@ func encodeRequest(dialect Dialect, model string, maxCompletionTokens int, req p
 					return nil, errors.New("invalid tool message content")
 				}
 				text.WriteString(block.Text)
+			case provider.ContentReasoning:
+				if m.Role != provider.RoleAssistant {
+					return nil, errors.New("invalid reasoning content role")
+				}
+				reasoning.WriteString(block.Text)
 			case provider.ContentToolCall:
 				if m.Role != provider.RoleAssistant || block.Call.ID == "" || block.Call.Name == "" || !objectJSON(block.Call.ArgumentsJSON) {
 					return nil, errors.New("invalid assistant tool call")
@@ -119,6 +128,12 @@ func encodeRequest(dialect Dialect, model string, maxCompletionTokens int, req p
 				return nil, errors.New("empty tool message")
 			}
 			continue
+		}
+		if thinking && m.Role == provider.RoleAssistant {
+			// DeepSeek requires reasoning history when tools are present.
+			// Include an explicit empty field for older/non-thinking messages.
+			r := reasoning.String()
+			w.ReasoningContent = &r
 		}
 		content := text.String()
 		if content != "" || len(w.ToolCalls) == 0 {

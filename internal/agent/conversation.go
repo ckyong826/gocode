@@ -55,7 +55,7 @@ func ValidateHistory(messages []provider.Message) error {
 		case provider.RoleAssistant:
 			for _, b := range m.Content {
 				switch b.Kind {
-				case provider.ContentText:
+				case provider.ContentText, provider.ContentReasoning:
 				case provider.ContentToolCall:
 					if strings.TrimSpace(b.Call.ID) == "" || strings.TrimSpace(b.Call.Name) == "" || seen[b.Call.ID] ||
 						!strings.HasPrefix(strings.TrimSpace(b.Call.ArgumentsJSON), "{") || !json.Valid([]byte(b.Call.ArgumentsJSON)) {

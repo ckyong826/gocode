@@ -140,8 +140,11 @@ func (a *Agent) runModel(ctx context.Context, req provider.CompletionRequest, em
 				return modelResponse{}, err
 			}
 		}
-		if event.Type == provider.EventTextDelta {
+		switch event.Type {
+		case provider.EventTextDelta:
 			emit(AgentEvent{Type: TextDelta, Text: event.Text})
+		case provider.EventReasoningDelta:
+			emit(AgentEvent{Type: ReasoningDelta, Text: event.Text})
 		}
 	}
 	if err := stream.Err(); err != nil {

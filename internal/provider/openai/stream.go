@@ -40,14 +40,15 @@ type stream struct {
 	closed    bool
 	err       error
 	closeErr  error
+	thinking  bool
 }
 
 var _ provider.Stream = (*stream)(nil)
 
-func newStream(ctx context.Context, body io.ReadCloser) *stream {
+func newStream(ctx context.Context, body io.ReadCloser, thinking bool) *stream {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 4096), maxFrameBytes)
-	return &stream{ctx: ctx, body: body, scanner: scanner, calls: make(map[int]callState), ids: make(map[string]bool)}
+	return &stream{ctx: ctx, body: body, scanner: scanner, calls: make(map[int]callState), ids: make(map[string]bool), thinking: thinking}
 }
 
 func (s *stream) Next() bool {
@@ -200,8 +201,11 @@ func (s *stream) accept(data string) error {
 	}
 	choice := c.Choices[0]
 	delta := choice.Delta
-	if (delta.Role != "" && delta.Role != "assistant") || delta.ReasoningContent != "" {
+	if (delta.Role != "" && delta.Role != "assistant") || (!s.thinking && delta.ReasoningContent != "") {
 		return ErrProtocol
+	}
+	if delta.ReasoningContent != "" {
+		s.pending = append(s.pending, provider.StreamEvent{Type: provider.EventReasoningDelta, Text: delta.ReasoningContent})
 	}
 	if delta.Refusal != "" {
 		s.pending = append(s.pending, provider.StreamEvent{Type: provider.EventTextDelta, Text: delta.Refusal})

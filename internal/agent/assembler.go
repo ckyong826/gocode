@@ -56,7 +56,7 @@ func (a *responseAssembler) Accept(e provider.StreamEvent) error {
 	// Validate the tagged payload without including untrusted content in errors.
 	expected := provider.StreamEvent{Type: e.Type}
 	switch e.Type {
-	case provider.EventTextDelta:
+	case provider.EventTextDelta, provider.EventReasoningDelta:
 		expected.Text = e.Text
 	case provider.EventToolCallStart:
 		expected.CallID, expected.Name = e.CallID, e.Name
@@ -74,13 +74,17 @@ func (a *responseAssembler) Accept(e provider.StreamEvent) error {
 	}
 
 	switch e.Type {
-	case provider.EventTextDelta:
+	case provider.EventTextDelta, provider.EventReasoningDelta:
 		if e.Text == "" {
 			return nil
 		}
+		kind := provider.ContentText
+		if e.Type == provider.EventReasoningDelta {
+			kind = provider.ContentReasoning
+		}
 		n := len(a.blocks)
-		if n == 0 || a.blocks[n-1].kind != provider.ContentText {
-			a.blocks = append(a.blocks, &assemblyBlock{kind: provider.ContentText})
+		if n == 0 || a.blocks[n-1].kind != kind {
+			a.blocks = append(a.blocks, &assemblyBlock{kind: kind})
 		}
 		a.blocks[len(a.blocks)-1].buffer.WriteString(e.Text)
 	case provider.EventToolCallStart:
@@ -140,7 +144,7 @@ func (a *responseAssembler) Finish() (modelResponse, error) {
 	message := provider.Message{Role: provider.RoleAssistant}
 	for _, block := range a.blocks {
 		content := provider.ContentBlock{Kind: block.kind}
-		if block.kind == provider.ContentText {
+		if block.kind == provider.ContentText || block.kind == provider.ContentReasoning {
 			content.Text = block.buffer.String()
 		} else {
 			content.Call = provider.ToolCall{ID: block.id, Name: block.name, ArgumentsJSON: block.buffer.String()}

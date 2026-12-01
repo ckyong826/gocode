@@ -22,6 +22,7 @@ type EventType string
 
 const (
 	EventTextDelta          EventType = "text_delta"
+	EventReasoningDelta     EventType = "reasoning_delta"
 	EventToolCallStart      EventType = "tool_call_start"
 	EventToolArgumentsDelta EventType = "tool_arguments_delta"
 	EventToolCallEnd        EventType = "tool_call_end"
