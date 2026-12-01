@@ -6,7 +6,7 @@
 - 1C.2: bounded client event FIFO, one worker, one-shot correlated approval mailbox, terminal result independent of queue.
 - 1C.3: Bubble Tea message-driven terminal model. One receive command at a time consumes the active worker. Rendering does not own authorization. Plain streaming Markdown source, bounded display scrollback, multiline input/history, paginated original arguments and exact replacement preview. No full Markdown renderer, mouse support or general file diff engine.
 - 1C.4: session storage is client-owned. Core returns normalized complete history rather than reconstructing it from UI deltas. Each prompt writes a begin record; complete records append only the new coherent turn. Failed/cancelled runs write abort when possible; no tool replay. A truncated final record is discarded and repaired; other malformed records fail. Exclusive lock prevents concurrent writers; stale lock requires manual confirmation/removal. Session cap is 32 MiB. A failed/aborted turn can have modified files; its incomplete model context is not resumed.
-- 1C.5: settings JSON (no key field), environment and flags; workspace-root AGENTS.md overrides global guidance, read on each prompt. Both files limited to 64 KiB; nested discovery deferred. Instructions cannot grant tool access.
+- 1C.5: settings JSON (no key field), environment and flags; global, Git repository-root and workspace-root AGENTS.md are read in increasing precedence on each prompt. Each file is limited to 64 KiB; nested per-file discovery deferred. Instructions cannot grant tool access.
 - 1C.6: normalized request byte measurement/cap, warnings at 80%, last model usage if reported, built-in slash commands. No automatic compaction: preserve all complete tool pairs and requirements until explicit retention design. /new starts fresh. Future skills can extend command routing without importing UI into the agent.
 
 ## Test evidence to verify
@@ -36,3 +36,11 @@ No OS sandbox; native filesystem and child process limitations from Phase 1B rem
 ## 1C.7 — TUI polish and provider reasoning
 
 C019–C021 verify Markdown rendering, compact/expanded transcript, terminal control sanitization, display limits, spinner state and stale approval/tick handling. H004 verifies reasoning survives a tool loop and subsequent user turn; O010–O011 verify DeepSeek wire mapping and opt-in dialect validation. Manual acceptance: launch `gocode --thinking` with DeepSeek, check streamed reasoning, Markdown, spinner and tool approval; Ctrl+O switches detail views. Resume the session and check a follow-up with tools. Live reasoning-mode compatibility has not been established by the fake HTTP tests. Older non-thinking sessions may require /new. Reasoning history is sensitive local data.
+
+## Architecture remediation (PR #10)
+
+- C022 checks that the agent's own runtime deadline releases a backpressured client callback; terminal delivery is independent of the queue.
+- C023–C025 cover strict session records, existing Unix permissions and inactive tagged payloads.
+- C026 covers repository-root instruction discovery from a nested workspace; H005 checks canonical context measurement and typed overflow errors.
+- Core-to-client/UI imports are rejected by the architecture test. Transcript truncation is indicated; it does not delete session data.
+- Full CI and real-terminal acceptance remain required. Pending review: Windows process-tree ownership, asynchronous session I/O, bounded shell-output streaming, fault-injected persistence failure/recovery, and live reasoning-mode compatibility.

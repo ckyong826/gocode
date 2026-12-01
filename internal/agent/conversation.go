@@ -22,7 +22,7 @@ type ConversationInput struct {
 type ConversationResult struct {
 	Messages     []provider.Message
 	Usage        provider.Usage // Last reported model interaction; not cumulative.
-	ContextBytes int            // Last serialized normalized request size.
+	ContextBytes int            // Last request size, or completed conversation size on success.
 }
 
 // RunConversation returns only coherent, completed history. On failure the
@@ -123,4 +123,31 @@ func validContentBlock(b provider.ContentBlock) bool {
 	default:
 		return false
 	}
+}
+
+// conversationRequest is the canonical normalized request construction.
+func (a *Agent) conversationRequest(input ConversationInput, includePrompt bool) provider.CompletionRequest {
+	req := provider.CompletionRequest{}
+	if input.Instructions != "" {
+		req.Messages = append(req.Messages, provider.Message{Role: provider.RoleSystem, Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: input.Instructions}}})
+	}
+	req.Messages = append(req.Messages, cloneMessages(input.History)...)
+	if includePrompt {
+		req.Messages = append(req.Messages, provider.UserMessage(input.Prompt))
+	}
+	if a.executor != nil {
+		req.Tools = a.executor.Definitions()
+	}
+	return req
+}
+
+func measureRequest(req provider.CompletionRequest) (int, error) {
+	data, err := json.Marshal(req)
+	return len(data), err
+}
+
+// MeasureConversation reports normalized bytes without executing requests or
+// tools. An empty prompt measures retained context before new input.
+func (a *Agent) MeasureConversation(input ConversationInput) (int, error) {
+	return measureRequest(a.conversationRequest(input, input.Prompt != ""))
 }

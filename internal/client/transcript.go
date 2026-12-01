@@ -29,11 +29,12 @@ type transcriptEntry struct {
 }
 
 type transcript struct {
-	entries  []transcriptEntry
-	size     int
-	boundary bool
-	renderer *glamour.TermRenderer
-	width    int
+	entries   []transcriptEntry
+	size      int
+	boundary  bool
+	renderer  *glamour.TermRenderer
+	width     int
+	truncated bool
 }
 
 func (t *transcript) add(kind entryKind, text string) {
@@ -52,6 +53,7 @@ func (t *transcript) add(kind entryKind, text string) {
 	t.boundary = false
 	t.size += len(runes)
 	for t.size > maxDisplayRunes || len(t.entries) > 2048 {
+		t.truncated = true
 		first := &t.entries[0]
 		excess := t.size - maxDisplayRunes
 		if excess > 0 && excess < len(first.text) && len(t.entries) <= 2048 {

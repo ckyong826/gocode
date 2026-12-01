@@ -106,7 +106,7 @@ func (m *terminalModel) restoreView() {
 	m.transcript = transcript{}
 	m.scroll = 0
 	m.inputHistory = nil
-	m.contextBytes = 0
+	m.contextBytes = -1
 	m.usage = m.session.usage
 	m.appendLog("Session " + m.session.id + "\n")
 	m.appendLog("Local session history includes prompts, reasoning and tool results. Do not enter secrets.\n")
@@ -130,10 +130,16 @@ func (m *terminalModel) restoreView() {
 				}
 			}
 		case provider.RoleTool:
-			m.appendEntry(entryOutput, msg.Content[0].Result.Content)
+			result := msg.Content[0].Result
+			status := "succeeded"
+			if result.IsError {
+				status = "error"
+			}
+			m.appendEntry(entryOutput, "["+status+"] "+result.Content)
 		}
 	}
 	m.historyIndex = len(m.inputHistory)
+	m.refreshContext()
 	if m.session.interrupted {
 		m.appendLog("\nPrevious run interrupted; inspect workspace changes. No tools replayed.\n")
 	}
@@ -236,7 +242,7 @@ func (m *terminalModel) command(text string) tea.Cmd {
 		}
 		m.appendLog("Thinking " + arg)
 	case "/status":
-		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nContext: %d / %d bytes\nMode: %s\n", m.session.id, m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextBytes, m.cfg.contextBytes, m.cfg.mode))
+		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nContext: %s\nMode: %s\n", m.session.id, m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextStatus(), m.cfg.mode))
 	case "/exit":
 		return tea.Quit
 	default:
@@ -265,6 +271,13 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			result := m.run.Wait()
 			err := finishSessionRun(m.session, result)
 			m.run, m.approval = nil, nil
+			if err == nil {
+				m.contextBytes = result.Conversation.ContextBytes
+				m.usage = result.Conversation.Usage
+			} else {
+				m.refreshContext()
+				m.usage = m.session.usage
+			}
 			m.activity = ""
 			m.cancelling = false
 			m.appendLog("[" + string(result.Status) + "]")
@@ -486,9 +499,12 @@ func (m *terminalModel) View() string {
 		from := min(len(lines), page*n)
 		return fmt.Sprintf("Approval required — page %d/%d\n%s\nPgUp/PgDn • y allow on last page • n deny • Esc cancel\n", page+1, m.approvalPages(), strings.Join(lines[from:min(len(lines), from+n)], "\n"))
 	}
-	status := fmt.Sprintf("%s | %s | context %d/%d B", m.cfg.model, m.cfg.mode, m.contextBytes, m.cfg.contextBytes)
+	status := fmt.Sprintf("%s | %s | context %s", m.cfg.model, m.cfg.mode, m.contextStatus())
 	if m.usage.Known {
 		status += fmt.Sprintf(" | last usage %d in / %d out", m.usage.InputTokens, m.usage.OutputTokens)
+	}
+	if m.transcript.truncated {
+		status += " | older display omitted"
 	}
 	if m.contextBytes >= m.cfg.contextBytes*8/10 && m.cfg.contextBytes > 0 {
 		status += " | near budget"
@@ -508,4 +524,27 @@ func (m *terminalModel) View() string {
 	end := max(0, len(lines)-min(m.scroll, max(0, len(lines)-1)))
 	start := max(0, end-max(1, m.height-len(inputLines)-4))
 	return renderHeader("GoCode  ·  "+terminalText(status), m.width) + "\n" + strings.Join(lines[start:end], "\n") + "\n" + renderInput(strings.Join(inputLines, "\n")) + "\n" + renderFooter("Enter submit · /help · Ctrl+O details", m.width) + "\n"
+}
+
+func (m *terminalModel) refreshContext() {
+	m.contextBytes = -1
+	instructions, err := loadInstructions(m.cfg.home, m.cfg.cwd)
+	if err != nil {
+		return
+	}
+	a, err := newAgent(m.cfg, m.p, nil, agent.Limits{})
+	if err != nil {
+		return
+	}
+	size, err := a.MeasureConversation(agent.ConversationInput{History: m.session.history, Instructions: instructions})
+	if err == nil {
+		m.contextBytes = size
+	}
+}
+
+func (m *terminalModel) contextStatus() string {
+	if m.contextBytes < 0 {
+		return fmt.Sprintf("unknown / %d B", m.cfg.contextBytes)
+	}
+	return fmt.Sprintf("%d/%d B", m.contextBytes, m.cfg.contextBytes)
 }

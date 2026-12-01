@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -64,10 +63,9 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 			budget = input.MaxContextBytes
 		}
 		if input.Instructions != "" {
-			req.Messages = append(req.Messages, provider.Message{Role: provider.RoleSystem, Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: input.Instructions}}})
 			prefix = 1
 		}
-		req.Messages = append(req.Messages, cloneMessages(input.History)...)
+		req = a.conversationRequest(*input, true)
 		for _, m := range input.History {
 			for _, b := range m.Content {
 				if b.Kind == provider.ContentToolCall {
@@ -75,10 +73,8 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 				}
 			}
 		}
-	}
-	req.Messages = append(req.Messages, provider.UserMessage(prompt))
-	if a.executor != nil {
-		req.Tools = a.executor.Definitions()
+	} else {
+		req = a.conversationRequest(ConversationInput{Prompt: prompt}, true)
 	}
 	used := 0
 	for turn := 0; turn < a.limits.MaxModelTurns; turn++ {
@@ -87,14 +83,14 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 			return err
 		}
 		if input != nil {
-			data, err := json.Marshal(req)
+			size, err := measureRequest(req)
 			if err != nil {
 				return err
 			}
-			result.ContextBytes = len(data)
-			emit(AgentEvent{Type: ContextMeasured, ContextBytes: len(data)})
-			if len(data) > budget {
-				return ErrRunLimit
+			result.ContextBytes = size
+			emit(AgentEvent{Type: ContextMeasured, ContextBytes: size})
+			if size > budget {
+				return &LimitError{Reason: LimitContextBytes, Used: size, Limit: budget}
 			}
 		}
 		if err := recordTrace(recorder, trace.Event{Type: trace.ModelStarted, Turn: modelTurn}); err != nil {
@@ -122,6 +118,11 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 			if input != nil {
 				req.Messages = append(req.Messages, response.Message)
 				result.Messages = cloneMessages(req.Messages[prefix:])
+				size, err := measureRequest(req)
+				if err != nil {
+					return err
+				}
+				result.ContextBytes = size
 			}
 			return nil
 		}
@@ -138,8 +139,11 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 				calls = append(calls, block.Call)
 			}
 		}
-		if turn+1 >= a.limits.MaxModelTurns || len(calls) > a.limits.MaxToolCalls-used {
-			return ErrRunLimit
+		if turn+1 >= a.limits.MaxModelTurns {
+			return &LimitError{Reason: LimitModelTurns, Used: turn + 2, Limit: a.limits.MaxModelTurns}
+		}
+		if len(calls) > a.limits.MaxToolCalls-used {
+			return &LimitError{Reason: LimitToolCalls, Used: used + len(calls), Limit: a.limits.MaxToolCalls}
 		}
 		req.Messages = append(req.Messages, response.Message)
 		for _, call := range calls {
@@ -169,5 +173,5 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 			})
 		}
 	}
-	return ErrRunLimit
+	return &LimitError{Reason: LimitModelTurns, Used: a.limits.MaxModelTurns, Limit: a.limits.MaxModelTurns}
 }

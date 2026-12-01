@@ -164,3 +164,26 @@ func TestC025_HistoryRejectsInactivePayload(t *testing.T) {
 		t.Fatal("invalid history committed")
 	}
 }
+
+func TestC026_RepositoryRootInstructionDiscovery(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	workspace := filepath.Join(repo, "src")
+	if err := os.Mkdir(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range map[string]string{
+		filepath.Join(repo, ".git"):           "gitdir: fake-worktree",
+		filepath.Join(home, "AGENTS.md"):      "global-rules",
+		filepath.Join(repo, "AGENTS.md"):      "repo-rules",
+		filepath.Join(workspace, "AGENTS.md"): "workspace-rules",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := loadInstructions(home, workspace)
+	global, repository, local := strings.Index(got, "Global AGENTS.md:"), strings.Index(got, "Repository AGENTS.md:"), strings.Index(got, "Workspace AGENTS.md:")
+	if err != nil || global < 0 || repository <= global || local <= repository || !strings.Contains(got, "repo-rules") {
+		t.Fatalf("incorrect instruction discovery: %q %v", got, err)
+	}
+}

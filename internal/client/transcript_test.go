@@ -41,7 +41,7 @@ func TestC020_RendererControlSafety(t *testing.T) {
 	}
 	var tr transcript
 	tr.add(entryAnswer, strings.Repeat("x", maxDisplayRunes+1))
-	if tr.size > maxDisplayRunes {
+	if tr.size > maxDisplayRunes || !tr.truncated {
 		t.Fatal("display budget exceeded")
 	}
 }

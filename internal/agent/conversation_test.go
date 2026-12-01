@@ -73,3 +73,33 @@ func TestH003_HistoricalToolPairsAreNeverReplayed(t *testing.T) {
 		t.Fatal("unmatched historical tool call accepted")
 	}
 }
+
+func TestH005_ContextMeasurementAndLimitReason(t *testing.T) {
+	p := scripted.NewSequence(scripted.Turn{
+		Want: provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage("hello")}},
+		Events: []provider.StreamEvent{
+			{Type: provider.EventTextDelta, Text: "a longer answer"},
+			{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop},
+		},
+	})
+	a := agent.New(p)
+	input := agent.ConversationInput{Prompt: "hello"}
+	before, err := a.MeasureConversation(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.RunConversation(context.Background(), input, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := a.MeasureConversation(agent.ConversationInput{History: got.Messages})
+	if err != nil || after != got.ContextBytes || after <= before || p.Verify() != nil {
+		t.Fatalf("context measurement mismatch: before=%d after=%d result=%d err=%v", before, after, got.ContextBytes, err)
+	}
+	input.MaxContextBytes = 1
+	_, err = a.RunConversation(context.Background(), input, nil)
+	var limit *agent.LimitError
+	if !errors.Is(err, agent.ErrRunLimit) || !errors.As(err, &limit) || limit.Reason != agent.LimitContextBytes || limit.Used != before || limit.Limit != 1 {
+		t.Fatalf("incorrect context limit error: %v", err)
+	}
+}
