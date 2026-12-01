@@ -19,9 +19,14 @@ import (
 
 func adapter(t *testing.T, handler http.HandlerFunc) *openai.Provider {
 	t.Helper()
+	return dialectAdapter(t, openai.DialectOpenAI, handler)
+}
+
+func dialectAdapter(t *testing.T, dialect openai.Dialect, handler http.HandlerFunc) *openai.Provider {
+	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	p, err := openai.New(openai.Config{Endpoint: server.URL, Model: "test-model", APIKey: "test-key"})
+	p, err := openai.New(openai.Config{Dialect: dialect, Endpoint: server.URL, Model: "test-model", APIKey: "test-key"})
 	if err != nil {
 		t.Fatal(err)
 	}
