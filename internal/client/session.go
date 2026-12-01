@@ -28,6 +28,7 @@ type sessionRecord struct {
 	Kind      string             `json:"kind"`
 	Time      time.Time          `json:"time"`
 	Workspace string             `json:"workspace,omitempty"`
+	ID        string             `json:"id,omitempty"`
 	Prompt    string             `json:"prompt,omitempty"`
 	Messages  []provider.Message `json:"messages,omitempty"`
 	Usage     provider.Usage     `json:"usage,omitempty"`
@@ -96,7 +97,7 @@ func openSession(dir, root, id string, create bool) (*session, error) {
 		return nil, err
 	}
 	if create {
-		err = s.append(sessionRecord{Kind: "header", Workspace: root})
+		err = s.append(sessionRecord{Kind: "header", Workspace: root, ID: id})
 	} else {
 		err = s.restore()
 	}
@@ -151,7 +152,7 @@ func (s *session) begin(prompt string) error {
 func (s *session) complete(messages []provider.Message, usage provider.Usage) error {
 	if s.pending == "" || len(messages) <= len(s.history) ||
 		!equalHistory(messages[:len(s.history)], s.history) ||
-		!reflect.DeepEqual(messages[len(s.history)], provider.UserMessage(s.pending)) ||
+		!singleTurn(messages[len(s.history):], s.pending) ||
 		agent.ValidateHistory(messages) != nil {
 		return errors.New("invalid completed session history")
 	}
@@ -162,6 +163,18 @@ func (s *session) complete(messages []provider.Message, usage provider.Usage) er
 	s.history, s.usage, s.pending = messages, usage, ""
 	s.interrupted = false
 	return nil
+}
+
+func singleTurn(messages []provider.Message, prompt string) bool {
+	if len(messages) < 2 || !reflect.DeepEqual(messages[0], provider.UserMessage(prompt)) {
+		return false
+	}
+	for _, m := range messages[1:] {
+		if m.Role == provider.RoleUser {
+			return false
+		}
+	}
+	return true
 }
 
 func equalHistory(a, b []provider.Message) bool {
@@ -196,7 +209,7 @@ func (s *session) restore() error {
 			return fmt.Errorf("corrupt session record %d", i+1)
 		}
 		if i == 0 {
-			if r.Kind != "header" || r.Workspace != s.root {
+			if r.Kind != "header" || r.Workspace != s.root || r.ID != s.id {
 				return errors.New("session belongs to a different workspace or has invalid header")
 			}
 			continue
@@ -213,10 +226,11 @@ func (s *session) restore() error {
 		case "complete":
 			history := append(s.history, r.Messages...)
 			if s.pending == "" || len(r.Messages) == 0 ||
-				!reflect.DeepEqual(r.Messages[0], provider.UserMessage(s.pending)) || agent.ValidateHistory(history) != nil {
+				!singleTurn(r.Messages, s.pending) || agent.ValidateHistory(history) != nil {
 				return errors.New("corrupt session conversation")
 			}
 			s.history, s.usage, s.pending = history, r.Usage, ""
+			s.interrupted = false
 		case "abort":
 			if s.pending == "" {
 				return errors.New("corrupt session abort")
@@ -229,6 +243,9 @@ func (s *session) restore() error {
 	// Only an unterminated final record can be discarded. Repair before append.
 	if end != len(data) {
 		if err := s.file.Truncate(int64(end)); err != nil {
+			return err
+		}
+		if err := s.file.Sync(); err != nil {
 			return err
 		}
 		s.interrupted = true
@@ -276,7 +293,7 @@ func latestSession(dir, root string) (string, error) {
 		f.Close()
 		line, _, found := bytes.Cut(data, []byte{'\n'})
 		var r sessionRecord
-		if err != nil || !found || json.Unmarshal(line, &r) != nil || r.Kind != "header" || r.Workspace != root {
+		if err != nil || !found || json.Unmarshal(line, &r) != nil || r.Kind != "header" || r.Workspace != root || r.ID != id {
 			continue
 		}
 		info, err := entry.Info()

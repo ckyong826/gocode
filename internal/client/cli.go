@@ -104,7 +104,7 @@ func runPromptResult(ctx context.Context, cfg config, p provider.Provider, out, 
 	return result
 }
 
-func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) error {
+func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) (runErr error) {
 	dir := filepath.Join(cfg.home, "sessions")
 	var s *session
 	var err error
@@ -122,7 +122,7 @@ func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagno
 	if err != nil {
 		return err
 	}
-	defer func() { s.Close() }()
+	defer func() { runErr = errors.Join(runErr, s.Close()) }()
 	if cfg.prompt == "" {
 		return runInteractive(ctx, cfg, p, s, out)
 	}
@@ -144,9 +144,15 @@ func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagno
 
 func finishSessionRun(s *session, result runResult) error {
 	if result.Err != nil || result.Status != agent.RunCompleted {
+		if result.Err == nil {
+			result.Err = errors.New("run did not complete")
+		}
 		return errors.Join(result.Err, s.abort())
 	}
-	return s.complete(result.Conversation.Messages, result.Conversation.Usage)
+	if err := s.complete(result.Conversation.Messages, result.Conversation.Usage); err != nil {
+		return errors.Join(err, s.abort())
+	}
+	return nil
 }
 
 // Model text and tool metadata are untrusted terminal input. Retain ordinary

@@ -2,14 +2,18 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/mattn/go-runewidth"
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
@@ -53,7 +57,7 @@ func receiveEvent(run *runHandle) tea.Cmd {
 	}
 }
 
-func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *session, out io.Writer) error {
+func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *session, out io.Writer) (runErr error) {
 	info, err := os.Stdin.Stat()
 	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
 		return errors.New("interactive mode requires a terminal; provide a prompt for one-shot mode")
@@ -62,14 +66,14 @@ func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *ses
 	m.restoreView()
 	defer func() {
 		if m.session != s {
-			m.session.Close()
+			runErr = errors.Join(runErr, m.session.Close())
 		}
 	}()
 	defer func() {
 		if m.run != nil {
 			m.run.Cancel()
 			m.run.Wait()
-			m.session.abort()
+			runErr = errors.Join(runErr, m.session.abort())
 		}
 	}()
 	_, err = tea.NewProgram(m, tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(os.Stdin), tea.WithOutput(out), tea.WithAltScreen()).Run()
@@ -92,6 +96,10 @@ func (m *terminalModel) restoreView() {
 	m.contextBytes = 0
 	m.usage = m.session.usage
 	m.appendLog("Session " + m.session.id + "\n")
+	m.appendLog("Local session history includes prompts and tool results. Do not enter secrets.\n")
+	if string(m.cfg.mode) == "full-access" {
+		m.appendLog("Warning: full-access permits unsandboxed shell commands and file changes.\n")
+	}
 	for _, msg := range m.session.history {
 		switch msg.Role {
 		case provider.RoleUser:
@@ -204,6 +212,9 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(20, msg.Width), max(8, msg.Height)
+		if m.approval != nil {
+			m.approvalPage = min(m.approvalPage, m.approvalPages()-1)
+		}
 	case nextEvent:
 		if msg.run != m.run {
 			return m, nil
@@ -342,11 +353,16 @@ func wrapLines(text string, width int) []string {
 	var lines []string
 	for _, line := range strings.Split(text, "\n") {
 		runes := []rune(strings.ReplaceAll(line, "\t", "    "))
-		for len(runes) > width {
-			lines = append(lines, string(runes[:width]))
-			runes = runes[width:]
+		start, cells := 0, 0
+		for i, r := range runes {
+			w := runewidth.RuneWidth(r)
+			if i > start && cells+w > width {
+				lines = append(lines, string(runes[start:i]))
+				start, cells = i, 0
+			}
+			cells += w
 		}
-		lines = append(lines, string(runes))
+		lines = append(lines, string(runes[start:]))
 	}
 	return lines
 }
@@ -355,7 +371,36 @@ func (m *terminalModel) approvalLines() []string {
 	if m.approval == nil {
 		return nil
 	}
-	return wrapLines(terminalText(m.approval.Call.Name+"\n"+m.approval.Call.ArgumentsJSON), max(1, m.width-2))
+	call := m.approval.Call
+	text := visibleApprovalText(call.Name + "\n" + call.ArgumentsJSON)
+	if call.Name == "edit" {
+		var args struct {
+			Path string `json:"path"`
+			Old  string `json:"old_text"`
+			New  string `json:"new_text"`
+		}
+		if json.Unmarshal([]byte(call.ArgumentsJSON), &args) == nil {
+			text = "Exact replacement: " + visibleApprovalText(args.Path) + "\n- " +
+				strings.ReplaceAll(visibleApprovalText(args.Old), "\n", "\n- ") + "\n+ " +
+				strings.ReplaceAll(visibleApprovalText(args.New), "\n", "\n+ ") + "\n\nOriginal arguments:\n" + text
+		}
+	}
+	return wrapLines(text, max(1, m.width-2))
+}
+
+// Escape nonprinting characters visibly rather than dropping them from an
+// approval preview. The exact original JSON remains the executor's input.
+func visibleApprovalText(text string) string {
+	var b strings.Builder
+	for _, r := range text {
+		if r != '\n' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
+			q := strconv.QuoteRuneToASCII(r)
+			b.WriteString(q[1 : len(q)-1])
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func (m *terminalModel) approvalPages() int {
@@ -384,7 +429,9 @@ func (m *terminalModel) View() string {
 	}
 	inputLines := wrapLines(input, max(1, m.width-2))
 	if len(inputLines) > 4 {
-		inputLines = inputLines[len(inputLines)-4:]
+		cursorLine := len(wrapLines("> "+string(m.input[:m.cursor])+"▌", max(1, m.width-2))) - 1
+		start := max(0, min(cursorLine-3, len(inputLines)-4))
+		inputLines = inputLines[start : start+4]
 	}
 	lines := wrapLines(string(m.log), max(1, m.width-2))
 	end := max(0, len(lines)-m.scroll)

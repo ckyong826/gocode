@@ -1,0 +1,183 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/ckyong826/gocode/internal/agent"
+	"github.com/ckyong826/gocode/internal/provider"
+	"github.com/ckyong826/gocode/internal/provider/openai"
+	"github.com/ckyong826/gocode/internal/provider/scripted"
+	"github.com/ckyong826/gocode/internal/tool"
+)
+
+func TestC015_TUIApprovalStreamingAndResume(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := createSession(filepath.Join(home, "sessions"), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	p := writeSequence(t, root, true)
+	m := &terminalModel{ctx: context.Background(), cfg: config{home: home, cwd: root, mode: tool.ModeDefault, model: "test", contextBytes: agent.DefaultContextBytes}, p: p, session: s, width: 80, height: 24}
+	m.restoreView()
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("write")})
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil || m.run == nil {
+		t.Fatal("submit did not start worker")
+	}
+	run := m.run
+	defer run.Cancel()
+	var approved bool
+	for m.run != nil {
+		e, ok := nextClientEvent(t, run)
+		m.Update(nextEvent{run: run, event: e, done: !ok})
+		if m.approval != nil {
+			if !strings.Contains(m.View(), "Approval required") || !strings.Contains(m.View(), "a.txt") {
+				t.Fatal("missing approval details")
+			}
+			m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+			approved = true
+		}
+	}
+	if !approved || p.Verify() != nil || len(s.history) != 4 || !strings.Contains(m.View(), "done") {
+		t.Fatalf("client failed: approved=%v history=%d script=%v", approved, len(s.history), p.Verify())
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(data) != "new" {
+		t.Fatal("approved write not applied")
+	}
+	id := s.id
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := resumeSession(filepath.Join(home, "sessions"), root, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	if len(restored.history) != 4 || restored.history[2].Content[0].Result.CallID != "w" {
+		t.Fatal("session lost tool result")
+	}
+}
+
+func TestC016_TUIMultilineCommandsAndCancel(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	s, err := createSession(filepath.Join(home, "sessions"), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	m := &terminalModel{ctx: context.Background(), cfg: config{home: home, cwd: root, mode: tool.ModeDefault, model: "test", contextBytes: agent.DefaultContextBytes}, session: s, width: 80, height: 24}
+	m.restoreView()
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("line one")})
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlJ})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("line two")})
+	if string(m.input) != "line one\nline two" {
+		t.Fatalf("multiline input=%q", string(m.input))
+	}
+	m.input, m.cursor = []rune("/help"), 5
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.run != nil || !strings.Contains(string(m.log), "/resume ID") {
+		t.Fatal("slash command reached agent")
+	}
+	m.command("/new")
+	defer m.session.Close()
+	if m.session.id == s.id {
+		t.Fatal("/new did not create session")
+	}
+	m.command("/resume " + s.id)
+	defer m.session.Close()
+	if m.session.id != s.id {
+		t.Fatal("/resume did not restore session")
+	}
+	m.p = writeSequence(t, root, false)
+	m.input, m.cursor = []rune("write"), 5
+	m.submit()
+	run := m.run
+	if run == nil {
+		t.Fatal("run not started")
+	}
+	defer run.Cancel()
+	for m.approval == nil {
+		e, ok := nextClientEvent(t, run)
+		if !ok {
+			t.Fatal("no approval request")
+		}
+		m.Update(nextEvent{run: run, event: e})
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	for m.run != nil {
+		e, ok := nextClientEvent(t, run)
+		m.Update(nextEvent{run: run, event: e, done: !ok})
+	}
+	if !m.session.interrupted || len(m.session.history) != 0 {
+		t.Fatal("cancelled turn was committed")
+	}
+	if _, err := os.Stat(filepath.Join(root, "a.txt")); !os.IsNotExist(err) {
+		t.Fatal("cancelled approval executed")
+	}
+}
+
+func TestC017_OneShotResumeIncludesInstructions(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("project rules"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	instructions, err := loadInstructions(home, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	system := provider.Message{Role: provider.RoleSystem, Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: instructions}}}
+	p := scripted.NewSequence(
+		scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{system, provider.UserMessage("first")}, Tools: r.Definitions()}, Events: []provider.StreamEvent{
+			{Type: provider.EventTextDelta, Text: "answer"},
+			{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop},
+		}},
+		scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{system, provider.UserMessage("first"), {Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: "answer"}}}, provider.UserMessage("second")}, Tools: r.Definitions()}, Events: []provider.StreamEvent{
+			{Type: provider.EventTextDelta, Text: "continued"},
+			{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop},
+		}},
+	)
+	cfg := config{cwd: root, home: home, prompt: "first", mode: tool.ModeReadOnly}
+	ctx, cancel := context.WithTimeout(context.Background(), 5 * time.Second)
+	defer cancel()
+	var out, diagnostics bytes.Buffer
+	if err := runClient(ctx, cfg, p, &out, &diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	cfg.prompt, cfg.latest = "second", true
+	if err := runClient(ctx, cfg, p, &out, &diagnostics); err != nil || p.Verify() != nil || !strings.Contains(out.String(), "continued") {
+		t.Fatalf("resume failed: %v %v", err, p.Verify())
+	}
+}
+
+func TestC018_SettingsPrecedence(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"provider":"deepseek","model":"file-model","context_bytes":4096,"mode":"read-only"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"GOCODE_HOME": home, "GOCODE_MODEL": "env-model", "DEEPSEEK_API_KEY": "test-key"}
+	cfg, err := parseConfig([]string{"--model", "flag-model"}, func(key string) string { return env[key] }, &bytes.Buffer{})
+	if err != nil || cfg.dialect != openai.DialectDeepSeek || cfg.model != "flag-model" || cfg.mode != tool.ModeReadOnly || cfg.contextBytes != 4096 {
+		t.Fatalf("settings precedence: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"api_key":"secret"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseConfig(nil, func(key string) string { return env[key] }, &bytes.Buffer{}); err == nil {
+		t.Fatal("plaintext key configuration accepted")
+	}
+}

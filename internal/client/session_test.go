@@ -101,7 +101,7 @@ func TestC014_InstructionPrecedence(t *testing.T) {
 	}
 	got, err := loadInstructions(global, root)
 	if err != nil || !strings.Contains(got, "global guidance") || !strings.Contains(got, "project guidance") ||
-		strings.Index(got, "global guidance") >= strings.Index(got, "project guidance") {
+		strings.Index(got, "Global AGENTS.md:") >= strings.Index(got, "Workspace AGENTS.md:") {
 		t.Fatalf("instruction order: %q %v", got, err)
 	}
 }
