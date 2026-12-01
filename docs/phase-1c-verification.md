@@ -48,3 +48,6 @@ C019–C021 verify Markdown rendering, compact/expanded transcript, terminal con
 - C027 injects write, sync and size-cap failures after a simulated tool effect, verifying that only durable history resumes. O012 checks incompatible in-turn DeepSeek tool history before network transmission. Live provider acceptance is still separate.
 
 - Windows shell ownership uses a suspended process assigned to a Job Object before resume; a Windows integration test exercises normal exit and cancellation. Incompatible host job policies fail closed. This is process lifecycle containment, not a sandbox.
+
+- C028 verifies that local session I/O does not block resize and cancellation handling. Preparation, session switching and durable completion are serialized tasks; shutdown joins outstanding work before closing the session. OS filesystem calls themselves are not forcibly interruptible.
+- N014 checks actual incremental shell output before completion, including denied execution. Output deltas are bounded and transient; the final structured outcome remains authoritative and persisted.

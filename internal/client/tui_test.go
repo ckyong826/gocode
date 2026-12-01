@@ -32,7 +32,8 @@ func TestC015_TUIApprovalStreamingAndResume(t *testing.T) {
 	m.restoreView()
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("write")})
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if cmd == nil || m.run == nil {
+	awaitLocalIO(t, m, cmd)
+	if m.run == nil {
 		t.Fatal("submit did not start worker")
 	}
 	run := m.run
@@ -40,7 +41,10 @@ func TestC015_TUIApprovalStreamingAndResume(t *testing.T) {
 	var approved bool
 	for m.run != nil {
 		e, ok := nextClientEvent(t, run)
-		m.Update(nextEvent{run: run, event: e, done: !ok})
+		_, cmd := m.Update(nextEvent{run: run, event: e, done: !ok})
+		if !ok {
+			awaitLocalIO(t, m, cmd)
+		}
 		if m.approval != nil {
 			if !strings.Contains(m.View(), "Approval required") || !strings.Contains(m.View(), "a.txt") {
 				t.Fatal("missing approval details")
@@ -89,19 +93,19 @@ func TestC016_TUIMultilineCommandsAndCancel(t *testing.T) {
 	if m.run != nil || !strings.Contains(strings.Join(m.transcript.lines(80, true), "\n"), "/resume ID") {
 		t.Fatal("slash command reached agent")
 	}
-	m.command("/new")
+	awaitLocalIO(t, m, m.command("/new"))
 	defer m.session.Close()
 	if m.session.id == s.id {
 		t.Fatal("/new did not create session")
 	}
-	m.command("/resume " + s.id)
+	awaitLocalIO(t, m, m.command("/resume "+s.id))
 	defer m.session.Close()
 	if m.session.id != s.id {
 		t.Fatal("/resume did not restore session")
 	}
 	m.p = writeSequence(t, root, false)
 	m.input, m.cursor = []rune("write"), 5
-	m.submit()
+	awaitLocalIO(t, m, m.submit())
 	run := m.run
 	if run == nil {
 		t.Fatal("run not started")
@@ -117,7 +121,10 @@ func TestC016_TUIMultilineCommandsAndCancel(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	for m.run != nil {
 		e, ok := nextClientEvent(t, run)
-		m.Update(nextEvent{run: run, event: e, done: !ok})
+		_, cmd := m.Update(nextEvent{run: run, event: e, done: !ok})
+		if !ok {
+			awaitLocalIO(t, m, cmd)
+		}
 	}
 	if !m.session.interrupted || len(m.session.history) != 0 {
 		t.Fatal("cancelled turn was committed")
@@ -180,4 +187,40 @@ func TestC018_SettingsPrecedence(t *testing.T) {
 	if _, err := parseConfig(nil, func(key string) string { return env[key] }, &bytes.Buffer{}); err == nil {
 		t.Fatal("plaintext key configuration accepted")
 	}
+}
+
+func awaitLocalIO(t *testing.T, m *terminalModel, cmd tea.Cmd) {
+	t.Helper()
+	if cmd == nil || m.io == nil {
+		t.Fatal("expected a local I/O task")
+	}
+	select {
+	case <-m.io.done:
+		m.Update(cmd())
+	case <-time.After(10 * time.Second):
+		m.io.cancel()
+		t.Fatal("local I/O task did not finish")
+	}
+}
+
+func TestC028_LocalIODoesNotBlockUpdate(t *testing.T) {
+	m := &terminalModel{ctx: context.Background(), width: 80, height: 24}
+	release := make(chan struct{})
+	cmd := m.startIO(ioSwitch, func(ctx context.Context) localIOResult {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return localIOResult{}
+	})
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	if m.width != 100 || m.height != 30 {
+		t.Fatal("UI stopped processing resize during local I/O")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	awaitLocalIO(t, m, cmd)
+	if m.io != nil || m.cancelling {
+		t.Fatal("cancelled I/O state not cleared")
+	}
+	close(release)
 }

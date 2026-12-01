@@ -13,7 +13,7 @@ $env:DEEPSEEK_API_KEY = Read-Host "DeepSeek API key" -MaskInput
 
 Use PowerShell 7.2+ for masked input. Linux: build with `go build -o gocode ./cmd/gocode` and configure the environment in your shell. DeepSeek defaults to deepseek-flash. OpenAI requires OPENAI_API_KEY and GOCODE_MODEL (or --model). Flags precede a positional prompt.
 
-In the TUI, Enter submits, Ctrl+J or Alt+Enter inserts a newline, left/right edit, up/down recall prompts, PgUp/PgDn scroll. The agent streams text and tool activity. The approval screen shows exact arguments and old/new text for edits; y permits the displayed call, n denies. Page through long requests before approving. Esc or Ctrl+C cancels an active run; Ctrl+D cancels and exits after cleanup. /exit or Ctrl+C exits while idle.
+In the TUI, Enter submits, Ctrl+J or Alt+Enter inserts a newline, left/right edit, up/down recall prompts, PgUp/PgDn scroll. The agent streams text, reasoning when enabled, tool activity and bounded shell stdout/stderr. The approval screen shows exact arguments and old/new text for edits; y permits the displayed call, n denies. Page through long requests before approving. Windows shell processes are assigned to a Job Object before executing; Linux uses a process group. Neither is a security sandbox. Esc or Ctrl+C cancels an active run; Ctrl+D cancels and exits after cleanup. /exit or Ctrl+C exits while idle.
 
 | Command | Action |
 | --- | --- |

@@ -48,6 +48,8 @@ type terminalModel struct {
 	quitting     bool
 	cancelling   bool
 	err          error
+	io           *localIO
+	preview      approvalPreview
 }
 
 type nextEvent struct {
@@ -70,12 +72,28 @@ func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *ses
 	}
 	m := &terminalModel{ctx: ctx, cfg: cfg, p: p, session: s, width: 80, height: 24, verbose: cfg.thinking}
 	m.restoreView()
+	m.contextBytes = measureSessionContext(cfg, p, s)
 	defer func() {
 		if m.session != s {
 			runErr = errors.Join(runErr, m.session.Close())
 		}
 	}()
 	defer func() {
+		if m.io != nil {
+			m.io.cancel()
+			<-m.io.done
+			result := m.io.result
+			if result.session != nil {
+				m.session = result.session
+			}
+			if result.run != nil {
+				m.run = result.run
+			}
+			if m.io.kind == ioSave {
+				m.run = nil
+			}
+			runErr = errors.Join(runErr, result.err)
+		}
 		if m.run != nil {
 			m.run.Cancel()
 			m.run.Wait()
@@ -139,7 +157,6 @@ func (m *terminalModel) restoreView() {
 		}
 	}
 	m.historyIndex = len(m.inputHistory)
-	m.refreshContext()
 	if m.session.interrupted {
 		m.appendLog("\nPrevious run interrupted; inspect workspace changes. No tools replayed.\n")
 	}
@@ -158,26 +175,27 @@ func (m *terminalModel) submit() tea.Cmd {
 	m.historyIndex = len(m.inputHistory)
 	cfg := m.cfg
 	cfg.prompt, cfg.history = prompt, m.session.history
-	instructions, err := loadInstructions(cfg.home, cfg.cwd)
-	if err != nil {
-		m.appendLog("\n" + err.Error() + "\n")
-		return nil
-	}
-	cfg.instructions = instructions
-	if err := m.session.begin(prompt); err != nil {
-		m.appendLog("\n" + err.Error() + "\n")
-		return nil
-	}
-	run, err := startRun(m.ctx, cfg, m.p, true)
-	if err != nil {
-		m.appendLog("\n" + errors.Join(err, m.session.abort()).Error() + "\n")
-		return nil
-	}
-	m.appendEntry(entryUser, prompt)
-	m.run, m.approval = run, nil
-	m.started, m.frame, m.activity, m.scroll = time.Now(), 0, "Connecting", 0
+	s, provider := m.session, m.p
+	m.started, m.frame, m.activity, m.scroll = time.Now(), 0, "Preparing session", 0
 	m.cancelling = false
-	return tea.Batch(receiveEvent(run), tickSpinner(run))
+	return m.startIO(ioPrepare, func(ctx context.Context) localIOResult {
+		instructions, err := loadInstructions(cfg.home, cfg.cwd)
+		if err != nil {
+			return localIOResult{err: err}
+		}
+		if err := ctx.Err(); err != nil {
+			return localIOResult{err: err}
+		}
+		cfg.instructions = instructions
+		if err := s.begin(prompt); err != nil {
+			return localIOResult{err: err}
+		}
+		run, err := startRun(ctx, cfg, provider, true)
+		if err != nil {
+			return localIOResult{err: errors.Join(err, s.abort())}
+		}
+		return localIOResult{run: run, prompt: prompt}
+	})
 }
 
 func (m *terminalModel) command(text string) tea.Cmd {
@@ -187,28 +205,30 @@ func (m *terminalModel) command(text string) tea.Cmd {
 	case "/help":
 		m.appendLog("\n/help  /new  /resume ID  /model [name]  /status  /thinking  /exit\nCtrl+O expands reasoning and tool details. Enter submits; Ctrl+J adds a newline; arrows edit/history; PgUp/PgDn scroll.\n")
 	case "/new", "/resume":
-		dir := filepath.Join(m.cfg.home, "sessions")
-		var s *session
-		var err error
-		if command == "/new" {
-			s, err = createSession(dir, m.cfg.cwd)
-		} else {
-			if arg == m.session.id {
-				return nil
-			}
-			s, err = resumeSession(dir, m.cfg.cwd, arg)
-		}
-		if err != nil {
-			m.appendLog("\n" + err.Error() + "\n")
+		if command == "/resume" && arg == m.session.id {
 			return nil
 		}
-		if err := m.session.Close(); err != nil {
-			s.Close()
-			m.err = err
-			return tea.Quit
-		}
-		m.session = s
-		m.restoreView()
+		dir, cfg, previous, p := filepath.Join(m.cfg.home, "sessions"), m.cfg, m.session, m.p
+		m.activity = "Loading session"
+		return m.startIO(ioSwitch, func(ctx context.Context) localIOResult {
+			var next *session
+			var err error
+			if command == "/new" {
+				next, err = createSession(dir, cfg.cwd)
+			} else {
+				next, err = resumeSession(dir, cfg.cwd, arg)
+			}
+			if err != nil {
+				return localIOResult{err: err}
+			}
+			if err := ctx.Err(); err != nil {
+				return localIOResult{err: errors.Join(err, next.Close())}
+			}
+			if err := previous.Close(); err != nil {
+				return localIOResult{err: errors.Join(err, next.Close()), fatal: true}
+			}
+			return localIOResult{session: next, contextBytes: measureSessionContext(cfg, p, next)}
+		})
 	case "/model":
 		if arg == "" {
 			m.appendLog("\nModel: " + m.cfg.model + "\n")
@@ -253,6 +273,11 @@ func (m *terminalModel) command(text string) tea.Cmd {
 
 func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case localIOFinished:
+		if m.io != msg.task {
+			return m, nil
+		}
+		return m, m.finishIO(msg.task)
 	case spinnerTick:
 		if m.run != nil && msg.run == m.run {
 			m.frame++
@@ -268,26 +293,18 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if msg.done {
-			result := m.run.Wait()
-			err := finishSessionRun(m.session, result)
-			m.run, m.approval = nil, nil
-			if err == nil {
-				m.contextBytes = result.Conversation.ContextBytes
-				m.usage = result.Conversation.Usage
-			} else {
-				m.refreshContext()
-				m.usage = m.session.usage
-			}
-			m.activity = ""
-			m.cancelling = false
-			m.appendLog("[" + string(result.Status) + "]")
-			if err != nil {
-				m.appendLog(err.Error() + "\nInspect workspace; failed turns are not replayed.\n")
-			}
-			if m.quitting {
-				return m, tea.Quit
-			}
-			return m, nil
+			run, s, cfg, p := m.run, m.session, m.cfg, m.p
+			m.clearApproval()
+			m.activity = "Saving session"
+			return m, m.startIO(ioSave, func(_ context.Context) localIOResult {
+				result := run.Wait()
+				err := finishSessionRun(s, result)
+				size := result.Conversation.ContextBytes
+				if err != nil {
+					size = measureSessionContext(cfg, p, s)
+				}
+				return localIOResult{runResult: result, err: err, contextBytes: size}
+			})
 		}
 		if m.cancelling {
 			return m, receiveEvent(m.run)
@@ -320,7 +337,7 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.activity = "Running tool: " + e.Output.Stream
 				m.appendEntry(entryToolStream, e.Output.Text)
 			case agent.ToolCompleted:
-				m.approval = nil
+				m.clearApproval()
 				m.activity = "Tool " + string(e.Result.Status)
 				m.appendEntry(entryOutput, "["+string(e.Result.Status)+"] "+e.Result.Content)
 			case agent.ContextMeasured:
@@ -332,10 +349,19 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, receiveEvent(m.run)
 	case tea.KeyMsg:
 		key := msg.String()
+		if m.io != nil {
+			if key == "ctrl+c" || key == "esc" || key == "ctrl+d" {
+				m.io.cancel()
+				m.cancelling = true
+				m.quitting = m.quitting || key == "ctrl+d" || (key == "ctrl+c" && m.io.kind == ioSwitch)
+				m.activity = "Finishing local I/O"
+			}
+			return m, nil
+		}
 		if key == "ctrl+c" || key == "esc" || key == "ctrl+d" {
 			if m.run != nil {
 				m.run.Cancel()
-				m.approval = nil
+				m.clearApproval()
 				m.activity = "Cancelling"
 				m.cancelling = true
 				m.quitting = m.quitting || key == "ctrl+d"
@@ -355,9 +381,13 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "y", "n":
 				// Require the last page of a long request before permitting it.
 				if key == "n" || m.approvalPage == m.approvalPages()-1 {
-					m.approval.Respond(key == "y")
-					m.approval = nil
-					m.activity = "Decision submitted"
+					accepted := m.approval.Respond(key == "y")
+					m.clearApproval()
+					if accepted {
+						m.activity = "Decision submitted"
+					} else {
+						m.activity = "Approval expired"
+					}
 				}
 			}
 			return m, nil
@@ -457,6 +487,10 @@ func (m *terminalModel) approvalLines() []string {
 	if m.approval == nil {
 		return nil
 	}
+	width := max(1, m.width-2)
+	if m.preview.request == m.approval && m.preview.width == width {
+		return m.preview.lines
+	}
 	call := m.approval.Call
 	text := visibleApprovalText(call.Name + "\n" + call.ArgumentsJSON)
 	if call.Name == "edit" {
@@ -471,7 +505,9 @@ func (m *terminalModel) approvalLines() []string {
 				strings.ReplaceAll(visibleApprovalText(args.New), "\n", "\n+ ") + "\n\nOriginal arguments:\n" + text
 		}
 	}
-	return wrapLines(text, max(1, m.width-2))
+	lines := wrapLines(text, width)
+	m.preview = approvalPreview{request: m.approval, width: width, lines: lines}
+	return lines
 }
 
 // Escape nonprinting characters visibly rather than dropping them from an
@@ -513,7 +549,9 @@ func (m *terminalModel) View() string {
 		status += " | near budget"
 	}
 	input := "> " + string(m.input[:m.cursor]) + "▌" + string(m.input[m.cursor:])
-	if m.run != nil {
+	if m.io != nil {
+		input = m.activity + " · local I/O"
+	} else if m.run != nil {
 		frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 		input = fmt.Sprintf("%s %s · %s · Esc cancel", frames[m.frame%len(frames)], m.activity, time.Since(m.started).Truncate(time.Second))
 	}
@@ -529,20 +567,31 @@ func (m *terminalModel) View() string {
 	return renderHeader("GoCode  ·  "+terminalText(status), m.width) + "\n" + strings.Join(lines[start:end], "\n") + "\n" + renderInput(strings.Join(inputLines, "\n")) + "\n" + renderFooter("Enter submit · /help · Ctrl+O details", m.width) + "\n"
 }
 
-func (m *terminalModel) refreshContext() {
-	m.contextBytes = -1
-	instructions, err := loadInstructions(m.cfg.home, m.cfg.cwd)
+func measureSessionContext(cfg config, p provider.Provider, s *session) int {
+	instructions, err := loadInstructions(cfg.home, cfg.cwd)
 	if err != nil {
-		return
+		return -1
 	}
-	a, err := newAgent(m.cfg, m.p, nil, agent.Limits{})
+	a, err := newAgent(cfg, p, nil, agent.Limits{})
 	if err != nil {
-		return
+		return -1
 	}
-	size, err := a.MeasureConversation(agent.ConversationInput{History: m.session.history, Instructions: instructions})
-	if err == nil {
-		m.contextBytes = size
+	size, err := a.MeasureConversation(agent.ConversationInput{History: s.history, Instructions: instructions})
+	if err != nil {
+		return -1
 	}
+	return size
+}
+
+type approvalPreview struct {
+	request *approvalRequest
+	width   int
+	lines   []string
+}
+
+func (m *terminalModel) clearApproval() {
+	m.approval = nil
+	m.preview = approvalPreview{}
 }
 
 func (m *terminalModel) contextStatus() string {
