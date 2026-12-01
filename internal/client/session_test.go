@@ -3,8 +3,10 @@ package client
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ckyong826/gocode/internal/provider"
 )
@@ -103,5 +105,62 @@ func TestC014_InstructionPrecedence(t *testing.T) {
 	if err != nil || !strings.Contains(got, "global guidance") || !strings.Contains(got, "project guidance") ||
 		strings.Index(got, "Global AGENTS.md:") >= strings.Index(got, "Workspace AGENTS.md:") {
 		t.Fatalf("instruction order: %q %v", got, err)
+	}
+}
+
+func TestC023_StrictSessionRecord(t *testing.T) {
+	stamp := time.Now().UTC().Format(time.RFC3339Nano)
+	prefix := `{"version":1,"time":"` + stamp + `",`
+	for _, body := range []string{
+		`"kind":"begin","prompt":"x","Prompt":"y"}`,
+		`"kind":"abort","prompt":"unexpected"}`,
+		`"kind":"abort","unknown":true}`,
+		`"kind":"complete","messages":[{"Role":"user","Content":[{"Kind":"text","Text":"x"}]}],"usage":{"Known":true,"InputTokens":-1}}`,
+	} {
+		if _, err := decodeSessionRecord([]byte(prefix + body)); err == nil {
+			t.Fatalf("invalid record accepted: %s", body)
+		}
+	}
+}
+
+func TestC024_ExistingSessionPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits")
+	}
+	dir, root := t.TempDir(), t.TempDir()
+	s, err := createSession(dir, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := s.id
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(dir, id+".jsonl"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if reopened, err := resumeSession(dir, root, id); err == nil {
+		reopened.Close()
+		t.Fatal("non-private history reopened")
+	}
+}
+
+func TestC025_HistoryRejectsInactivePayload(t *testing.T) {
+	dir, root := t.TempDir(), t.TempDir()
+	s, err := createSession(dir, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.begin("x"); err != nil {
+		t.Fatal(err)
+	}
+	history := completedTurn("x", "answer")
+	history[1].Content[0].Call = provider.ToolCall{ID: "hidden", Name: "shell"}
+	if err := s.complete(history, provider.Usage{}); err == nil {
+		t.Fatal("inactive call payload accepted")
+	}
+	if len(s.history) != 0 {
+		t.Fatal("invalid history committed")
 	}
 }

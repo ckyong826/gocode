@@ -57,6 +57,11 @@ func ValidateHistory(messages []provider.Message) error {
 		if m.Role != want {
 			return errors.New("invalid conversation message order")
 		}
+		for _, block := range m.Content {
+			if !validContentBlock(block) {
+				return errors.New("invalid historical content payload")
+			}
+		}
 		switch m.Role {
 		case provider.RoleUser:
 			if len(m.Content) != 1 || m.Content[0].Kind != provider.ContentText || strings.TrimSpace(m.Content[0].Text) == "" {
@@ -104,4 +109,18 @@ func cloneMessages(messages []provider.Message) []provider.Message {
 		result[i].Content = slices.Clone(result[i].Content)
 	}
 	return result
+}
+
+// The tag determines which payload is populated. Inactive payloads must be zero.
+func validContentBlock(b provider.ContentBlock) bool {
+	switch b.Kind {
+	case provider.ContentText, provider.ContentReasoning:
+		return b.Call == (provider.ToolCall{}) && b.Result == (provider.ToolResult{})
+	case provider.ContentToolCall:
+		return b.Text == "" && b.Result == (provider.ToolResult{})
+	case provider.ContentToolResult:
+		return b.Text == "" && b.Call == (provider.ToolCall{})
+	default:
+		return false
+	}
 }

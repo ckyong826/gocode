@@ -124,7 +124,7 @@ func (a *responseAssembler) Accept(e provider.StreamEvent) error {
 		if a.openCalls != 0 || (e.FinishReason == provider.FinishToolCalls) != (len(a.calls) != 0) {
 			return a.reject(ErrInvalidEvent, "finish reason inconsistent with tool calls")
 		}
-		if e.Usage.InputTokens < 0 || e.Usage.OutputTokens < 0 || (!e.Usage.Known && e.Usage != (provider.Usage{})) {
+		if !e.Usage.Valid() {
 			return a.reject(ErrInvalidEvent, "invalid usage")
 		}
 		a.completed, a.reason, a.usage = true, e.FinishReason, e.Usage

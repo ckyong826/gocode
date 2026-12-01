@@ -152,7 +152,7 @@ func finishSessionRun(s *session, result runResult) error {
 		return errors.Join(result.Err, s.abort())
 	}
 	if err := s.complete(result.Conversation.Messages, result.Conversation.Usage); err != nil {
-		return errors.Join(err, s.abort())
+		return errors.Join(fmt.Errorf("agent completed, but session history was not saved; inspect workspace and resume only the last durable turn: %w", err), s.abort())
 	}
 	return nil
 }

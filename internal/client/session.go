@@ -12,8 +12,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
@@ -65,7 +67,11 @@ func openSession(dir, root, id string, create bool) (*session, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	root, err := filepath.EvalSymlinks(root)
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || !privateMode(info) {
+		return nil, errors.New("session directory must be a private directory (Unix permissions 0700)")
+	}
+	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, err
 	}
@@ -88,8 +94,8 @@ func openSession(dir, root, id string, create bool) (*session, error) {
 		flags |= os.O_CREATE | os.O_EXCL
 	} else {
 		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() {
-			return nil, errors.New("session file missing or not regular")
+		if err != nil || !info.Mode().IsRegular() || !privateMode(info) {
+			return nil, errors.New("session file missing, not regular or not private (Unix permissions 0600)")
 		}
 	}
 	s.file, err = os.OpenFile(path, flags, 0600)
@@ -113,6 +119,9 @@ func (s *session) append(r sessionRecord) error {
 		return errors.New("session unavailable")
 	}
 	r.Version, r.Time = 1, time.Now().UTC()
+	if !validSessionRecord(r) {
+		return errors.New("invalid session record")
+	}
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -142,6 +151,12 @@ func (s *session) begin(prompt string) error {
 	if strings.TrimSpace(prompt) == "" {
 		return errors.New("empty session prompt")
 	}
+	// A resumed unfinished turn must be closed explicitly before the next one.
+	if s.pending != "" {
+		if err := s.abort(); err != nil {
+			return err
+		}
+	}
 	if err := s.append(sessionRecord{Kind: "begin", Prompt: prompt}); err != nil {
 		return err
 	}
@@ -150,7 +165,7 @@ func (s *session) begin(prompt string) error {
 }
 
 func (s *session) complete(messages []provider.Message, usage provider.Usage) error {
-	if s.pending == "" || len(messages) <= len(s.history) ||
+	if !usage.Valid() || s.pending == "" || len(messages) <= len(s.history) ||
 		!equalHistory(messages[:len(s.history)], s.history) ||
 		!singleTurn(messages[len(s.history):], s.pending) ||
 		agent.ValidateHistory(messages) != nil {
@@ -204,8 +219,8 @@ func (s *session) restore() error {
 	}
 	lines := bytes.Split(data[:end-1], []byte{'\n'})
 	for i, line := range lines {
-		var r sessionRecord
-		if err := json.Unmarshal(line, &r); err != nil || r.Version != 1 || r.Time.IsZero() {
+		r, err := decodeSessionRecord(line)
+		if err != nil {
 			return fmt.Errorf("corrupt session record %d", i+1)
 		}
 		if i == 0 {
@@ -292,8 +307,8 @@ func latestSession(dir, root string) (string, error) {
 		data, err := io.ReadAll(io.LimitReader(f, 16<<10))
 		f.Close()
 		line, _, found := bytes.Cut(data, []byte{'\n'})
-		var r sessionRecord
-		if err != nil || !found || json.Unmarshal(line, &r) != nil || r.Kind != "header" || r.Workspace != root || r.ID != id {
+		r, decodeErr := decodeSessionRecord(line)
+		if err != nil || !found || decodeErr != nil || r.Kind != "header" || r.Workspace != root || r.ID != id {
 			continue
 		}
 		info, err := entry.Info()
@@ -305,4 +320,88 @@ func latestSession(dir, root string) (string, error) {
 		return "", errors.New("no session for this workspace")
 	}
 	return latest, nil
+}
+
+// Unix permission bits do not describe Windows ACLs. Do not claim to validate
+// those ACLs here; Windows relies on the user's protected configuration folder.
+func privateMode(info os.FileInfo) bool {
+	return runtime.GOOS == "windows" || info.Mode().Perm()&0077 == 0
+}
+
+func validSessionRecord(r sessionRecord) bool {
+	if r.Version != 1 || r.Time.IsZero() || !r.Usage.Valid() {
+		return false
+	}
+	noPayload := len(r.Messages) == 0 && r.Usage == (provider.Usage{})
+	switch r.Kind {
+	case "header":
+		return r.Workspace != "" && sessionID.MatchString(r.ID) && r.Prompt == "" && noPayload
+	case "begin":
+		return r.Workspace == "" && r.ID == "" && strings.TrimSpace(r.Prompt) != "" && noPayload
+	case "complete":
+		return r.Workspace == "" && r.ID == "" && r.Prompt == "" && len(r.Messages) > 0
+	case "abort":
+		return r.Workspace == "" && r.ID == "" && r.Prompt == "" && noPayload
+	default:
+		return false
+	}
+}
+
+func decodeSessionRecord(line []byte) (sessionRecord, error) {
+	var r sessionRecord
+	if !utf8.Valid(line) {
+		return r, errors.New("invalid session UTF-8")
+	}
+	// JSON permits repeated keys; the persisted record contract does not.
+	// Check nested objects too, including case aliases recognized by encoding/json.
+	keys := json.NewDecoder(bytes.NewReader(line))
+	if err := uniqueRecordValue(keys, 0); err != nil {
+		return r, err
+	}
+	d := json.NewDecoder(bytes.NewReader(line))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&r); err != nil || !validSessionRecord(r) {
+		return r, errors.New("invalid session record")
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return r, errors.New("trailing session record data")
+	}
+	return r, nil
+}
+
+func uniqueRecordValue(d *json.Decoder, depth int) error {
+	if depth > 64 {
+		return errors.New("session record nesting limit")
+	}
+	token, err := d.Token()
+	if err != nil {
+		return err
+	}
+	switch token {
+	case json.Delim('{'):
+		seen := make(map[string]bool)
+		for d.More() {
+			key, err := d.Token()
+			if err != nil {
+				return err
+			}
+			name, ok := key.(string)
+			if !ok || seen[strings.ToLower(name)] {
+				return errors.New("duplicate session record field")
+			}
+			seen[strings.ToLower(name)] = true
+			if err := uniqueRecordValue(d, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err = d.Token()
+	case json.Delim('['):
+		for d.More() {
+			if err := uniqueRecordValue(d, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err = d.Token()
+	}
+	return err
 }
