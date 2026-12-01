@@ -56,6 +56,10 @@ func (r *approvalRequest) Respond(allow bool) bool {
 }
 
 func startRun(ctx context.Context, cfg config, p provider.Provider, interactive bool) (*runHandle, error) {
+	return startRunWithLimits(ctx, cfg, p, interactive, agent.Limits{})
+}
+
+func startRunWithLimits(ctx context.Context, cfg config, p provider.Provider, interactive bool, limits agent.Limits) (*runHandle, error) {
 	runCtx, cancel := context.WithCancel(ctx)
 	run := &runHandle{
 		events: make(chan clientEvent, eventQueueCapacity),
@@ -66,7 +70,7 @@ func startRun(ctx context.Context, cfg config, p provider.Provider, interactive 
 	if interactive {
 		approve = run.approve
 	}
-	a, err := newAgent(cfg, p, approve)
+	a, err := newAgent(cfg, p, approve, limits)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -76,14 +80,14 @@ func startRun(ctx context.Context, cfg config, p provider.Provider, interactive 
 		defer close(run.done)
 		defer close(run.events)
 		defer cancel()
-		run.result.Conversation, run.result.Err = a.RunConversation(runCtx, agent.ConversationInput{
+		run.result.Conversation, run.result.Err = a.RunConversationWithEvents(runCtx, agent.ConversationInput{
 			History: cfg.history, Instructions: cfg.instructions, Prompt: cfg.prompt, MaxContextBytes: cfg.contextBytes,
-		}, func(e agent.AgentEvent) {
+		}, func(eventCtx context.Context, e agent.AgentEvent) {
 			switch e.Type {
 			case agent.RunCompleted, agent.RunFailed, agent.RunCancelled, agent.RunLimitReached:
 				run.result.Status = e.Type
 			default:
-				run.send(runCtx, clientEvent{agent: e})
+				run.send(eventCtx, clientEvent{agent: e})
 			}
 		})
 	}()

@@ -44,17 +44,22 @@ func (a *Agent) Run(ctx context.Context, prompt string, emit func(AgentEvent)) e
 // owns its writer. A trace failure stops further work and is returned to the
 // caller; an already-executed action is never rolled back.
 func (a *Agent) RunWithTrace(ctx context.Context, prompt string, emit func(AgentEvent), recorder *trace.Recorder) error {
-	return a.run(ctx, prompt, emit, recorder, nil, nil)
+	return a.run(ctx, prompt, func(_ context.Context, e AgentEvent) {
+		if emit != nil {
+			emit(e)
+		}
+	}, recorder, nil, nil)
 }
 
-func (a *Agent) run(ctx context.Context, prompt string, emit func(AgentEvent), recorder *trace.Recorder, input *ConversationInput, result *ConversationResult) error {
-	if emit == nil {
-		emit = func(AgentEvent) {}
-	}
-	emit(AgentEvent{Type: RunStarted})
-
+func (a *Agent) run(ctx context.Context, prompt string, sink func(context.Context, AgentEvent), recorder *trace.Recorder, input *ConversationInput, result *ConversationResult) error {
 	runCtx, cancel := context.WithTimeout(ctx, a.limits.MaxRuntime)
 	defer cancel()
+	emit := func(e AgentEvent) {
+		if sink != nil {
+			sink(runCtx, e)
+		}
+	}
+	emit(AgentEvent{Type: RunStarted})
 	err := recordTrace(recorder, trace.Event{Type: trace.RunStarted})
 	if err == nil {
 		err = a.runLoop(runCtx, prompt, emit, recorder, input, result)

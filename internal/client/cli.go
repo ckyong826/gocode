@@ -42,7 +42,7 @@ func RunCLI(ctx context.Context, args []string, out, diagnostics io.Writer) int 
 	return 0
 }
 
-func newAgent(cfg config, p provider.Provider, approve tool.Approver) (*agent.Agent, error) {
+func newAgent(cfg config, p provider.Provider, approve tool.Approver, limits agent.Limits) (*agent.Agent, error) {
 	registry, err := tool.NewNativeRegistry(cfg.cwd, tool.ShellConfig{Env: childEnvironment(os.Environ())})
 	if err != nil {
 		return nil, err
@@ -51,7 +51,7 @@ func newAgent(cfg config, p provider.Provider, approve tool.Approver) (*agent.Ag
 	if err != nil {
 		return nil, err
 	}
-	return agent.NewWithTools(p, executor, agent.Limits{})
+	return agent.NewWithTools(p, executor, limits)
 }
 
 func runPrompt(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) error {

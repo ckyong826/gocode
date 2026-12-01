@@ -28,6 +28,17 @@ type ConversationResult struct {
 // RunConversation returns only coherent, completed history. On failure the
 // caller retains the previous history; filesystem side effects may remain.
 func (a *Agent) RunConversation(ctx context.Context, input ConversationInput, emit func(AgentEvent)) (ConversationResult, error) {
+	return a.RunConversationWithEvents(ctx, input, func(_ context.Context, e AgentEvent) {
+		if emit != nil {
+			emit(e)
+		}
+	})
+}
+
+// RunConversationWithEvents exposes the effective run context to a synchronous
+// event sink, allowing backpressure to stop at the agent's own runtime deadline.
+// Terminal events are still emitted even when that context is done.
+func (a *Agent) RunConversationWithEvents(ctx context.Context, input ConversationInput, emit func(context.Context, AgentEvent)) (ConversationResult, error) {
 	var result ConversationResult
 	err := a.run(ctx, input.Prompt, emit, nil, &input, &result)
 	if err != nil {

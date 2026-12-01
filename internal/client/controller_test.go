@@ -211,3 +211,22 @@ func TestC011_ProviderFailureHasTerminalResult(t *testing.T) {
 		t.Fatalf("terminal result=%#v", result)
 	}
 }
+
+func TestC022_RuntimeLimitReleasesFullQueue(t *testing.T) {
+	events := make([]provider.StreamEvent, 1000)
+	for i := range events {
+		events[i] = provider.StreamEvent{Type: provider.EventTextDelta, Text: "x"}
+	}
+	run, err := startRunWithLimits(context.Background(), config{cwd: t.TempDir(), prompt: "x", mode: tool.ModeReadOnly}, &scripted.Provider{Events: events}, true, agent.Limits{MaxRuntime: 250 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer run.Cancel()
+	result := waitClientRun(t, run)
+	if !errors.Is(result.Err, agent.ErrRunLimit) || result.Status != agent.RunLimitReached {
+		t.Fatalf("runtime limit lost: %#v", result)
+	}
+	if len(run.events) != cap(run.events) {
+		t.Fatal("test did not reach full queue")
+	}
+}
