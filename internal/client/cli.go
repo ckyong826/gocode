@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -17,8 +18,7 @@ import (
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
-// RunCLI executes one prompt. Interactive input, approvals and session
-// persistence belong to later client increments.
+// RunCLI selects a one-shot prompt or an interactive terminal session.
 func RunCLI(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 	cfg, err := parseConfig(args, os.Getenv, diagnostics)
 	if errors.Is(err, flag.ErrHelp) {
@@ -30,7 +30,7 @@ func RunCLI(ctx context.Context, args []string, out, diagnostics io.Writer) int 
 	}
 	p, err := openai.New(openai.Config{Dialect: cfg.dialect, Model: cfg.model, APIKey: cfg.key})
 	if err == nil {
-		err = runPrompt(ctx, cfg, p, out, diagnostics)
+		err = runClient(ctx, cfg, p, out, diagnostics)
 	}
 	if err != nil {
 		fmt.Fprintln(diagnostics, "gocode:", terminalText(err.Error()))
@@ -55,6 +55,10 @@ func newAgent(cfg config, p provider.Provider, approve tool.Approver) (*agent.Ag
 }
 
 func runPrompt(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) error {
+	return runPromptResult(ctx, cfg, p, out, diagnostics).Err
+}
+
+func runPromptResult(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) runResult {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var outputErr error
@@ -74,13 +78,13 @@ func runPrompt(ctx context.Context, cfg config, p provider.Provider, out, diagno
 	if cfg.mode == tool.ModeFullAccess {
 		write(diagnostics, "Warning: full-access permits unsandboxed shell commands and file changes.\n")
 		if outputErr != nil {
-			return outputErr
+			return runResult{Err: outputErr}
 		}
 	}
 	// One-shot mode has no approval UI. Default permissions still fail closed.
 	run, err := startRun(runCtx, cfg, p, false)
 	if err != nil {
-		return err
+		return runResult{Err: err}
 	}
 	defer run.Cancel()
 	for event := range run.events {
@@ -96,7 +100,53 @@ func runPrompt(ctx context.Context, cfg config, p provider.Provider, out, diagno
 	}
 	result := run.Wait()
 	write(out, "\n")
-	return errors.Join(result.Err, outputErr)
+	result.Err = errors.Join(result.Err, outputErr)
+	return result
+}
+
+func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) error {
+	dir := filepath.Join(cfg.home, "sessions")
+	var s *session
+	var err error
+	if cfg.latest {
+		cfg.resume, err = latestSession(dir, cfg.cwd)
+		if err != nil {
+			return err
+		}
+	}
+	if cfg.resume != "" {
+		s, err = resumeSession(dir, cfg.cwd, cfg.resume)
+	} else {
+		s, err = createSession(dir, cfg.cwd)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { s.Close() }()
+	if cfg.prompt == "" {
+		return runInteractive(ctx, cfg, p, s, out)
+	}
+	if s.interrupted {
+		fmt.Fprintln(diagnostics, "Previous run interrupted; inspect workspace changes. No tools were replayed.")
+	}
+	fmt.Fprintln(diagnostics, "Session:", s.id)
+	cfg.history = s.history
+	cfg.instructions, err = loadInstructions(cfg.home, cfg.cwd)
+	if err != nil {
+		return err
+	}
+	if err := s.begin(cfg.prompt); err != nil {
+		return err
+	}
+	result := runPromptResult(ctx, cfg, p, out, diagnostics)
+	return finishSessionRun(s, result)
+}
+
+func finishSessionRun(s *session, result runResult) error {
+	if result.Err != nil || result.Status != agent.RunCompleted {
+		return errors.Join(result.Err, s.abort())
+	}
+	return s.complete(result.Conversation.Messages, result.Conversation.Usage)
 }
 
 // Model text and tool metadata are untrusted terminal input. Retain ordinary

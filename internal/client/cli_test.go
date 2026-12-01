@@ -37,7 +37,7 @@ func TestC001_Config(t *testing.T) {
 		{"--mode", "unknown", "x"},
 		{"--cwd", filepath.Join(root, "missing"), "x"},
 		{"--api-key", "x"},
-		{},
+		{"--context-bytes", "0", "x"},
 	} {
 		if _, err := parseConfig(args, func(key string) string { return env[key] }, &bytes.Buffer{}); err == nil {
 			t.Fatalf("accepted invalid args: %v", args)

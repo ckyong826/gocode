@@ -28,8 +28,9 @@ type clientEvent struct {
 }
 
 type runResult struct {
-	Status agent.EventType
-	Err    error
+	Status       agent.EventType
+	Err          error
+	Conversation agent.ConversationResult
 }
 
 type approvalRequest struct {
@@ -75,7 +76,9 @@ func startRun(ctx context.Context, cfg config, p provider.Provider, interactive 
 		defer close(run.done)
 		defer close(run.events)
 		defer cancel()
-		run.result.Err = a.Run(runCtx, cfg.prompt, func(e agent.AgentEvent) {
+		run.result.Conversation, run.result.Err = a.RunConversation(runCtx, agent.ConversationInput{
+			History: cfg.history, Instructions: cfg.instructions, Prompt: cfg.prompt, MaxContextBytes: cfg.contextBytes,
+		}, func(e agent.AgentEvent) {
 			switch e.Type {
 			case agent.RunCompleted, agent.RunFailed, agent.RunCancelled, agent.RunLimitReached:
 				run.result.Status = e.Type

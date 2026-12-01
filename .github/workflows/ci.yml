@@ -18,7 +18,6 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     env:
       GOPROXY: "off"
-      GOSUMDB: "off"
       GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v4
@@ -30,6 +29,11 @@ jobs:
           cache: false
       - name: Go version
         run: go version
+      - name: Download pinned modules
+        env:
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+        run: go mod download
       - name: Check formatting
         shell: pwsh
         run: |
