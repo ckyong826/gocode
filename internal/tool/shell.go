@@ -20,6 +20,7 @@ type ShellConfig struct {
 	Executable string
 	PrefixArgs []string
 	Timeout    time.Duration
+	Env        []string // Nil inherits the parent environment; otherwise explicit child environment.
 }
 
 type shellTool struct {
@@ -47,6 +48,7 @@ func newShell(w workspace, cfg ShellConfig) (shellTool, error) {
 		return shellTool{}, errors.New("invalid shell timeout")
 	}
 	cfg.PrefixArgs = slices.Clone(cfg.PrefixArgs)
+	cfg.Env = slices.Clone(cfg.Env)
 	return shellTool{workspace: w, config: cfg}, nil
 }
 
@@ -80,6 +82,7 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 		args := append(slices.Clone(s.config.PrefixArgs), command)
 		cmd := exec.CommandContext(runCtx, s.config.Executable, args...)
 		cmd.Dir = root
+		cmd.Env = s.config.Env
 		cmd.WaitDelay = time.Second
 		var stdout, stderr cappedOutput
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
