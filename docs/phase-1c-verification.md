@@ -46,3 +46,5 @@ C019–C021 verify Markdown rendering, compact/expanded transcript, terminal con
 - Full CI and real-terminal acceptance remain required. Pending review: Windows process-tree ownership, asynchronous session I/O, bounded shell-output streaming, fault-injected persistence failure/recovery, and live reasoning-mode compatibility.
 
 - C027 injects write, sync and size-cap failures after a simulated tool effect, verifying that only durable history resumes. O012 checks incompatible in-turn DeepSeek tool history before network transmission. Live provider acceptance is still separate.
+
+- Windows shell ownership uses a suspended process assigned to a Job Object before resume; a Windows integration test exercises normal exit and cancellation. Incompatible host job policies fail closed. This is process lifecycle containment, not a sandbox.
