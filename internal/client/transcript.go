@@ -123,9 +123,9 @@ func (t *transcript) render(e *transcriptEntry, width int, verbose bool) []strin
 			// blocks fall back to plain text to cap renderer work.
 			if len(text) <= 32<<10 {
 				if rendered, err := t.renderer.Render(text); err == nil {
-					lines := strings.Split(strings.TrimRight(safeStyled(rendered), "\n"), "\n")
+					lines := strings.Split(strings.TrimRight(ansi.Hardwrap(safeStyled(rendered), width, true), "\n"), "\n")
 					for i := range lines {
-						lines[i] = ansi.Truncate(lines[i], width, "…") + "\x1b[0m"
+						lines[i] += "\x1b[0m"
 					}
 					return lines
 				}

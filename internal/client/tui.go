@@ -46,6 +46,7 @@ type terminalModel struct {
 	contextBytes int
 	usage        provider.Usage
 	quitting     bool
+	cancelling   bool
 	err          error
 }
 
@@ -67,7 +68,7 @@ func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *ses
 	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
 		return errors.New("interactive mode requires a terminal; provide a prompt for one-shot mode")
 	}
-	m := &terminalModel{ctx: ctx, cfg: cfg, p: p, session: s, width: 80, height: 24}
+	m := &terminalModel{ctx: ctx, cfg: cfg, p: p, session: s, width: 80, height: 24, verbose: cfg.thinking}
 	m.restoreView()
 	defer func() {
 		if m.session != s {
@@ -108,7 +109,7 @@ func (m *terminalModel) restoreView() {
 	m.contextBytes = 0
 	m.usage = m.session.usage
 	m.appendLog("Session " + m.session.id + "\n")
-	m.appendLog("Local session history includes prompts and tool results. Do not enter secrets.\n")
+	m.appendLog("Local session history includes prompts, reasoning and tool results. Do not enter secrets.\n")
 	if string(m.cfg.mode) == "full-access" {
 		m.appendLog("Warning: full-access permits unsandboxed shell commands and file changes.\n")
 	}
@@ -169,6 +170,7 @@ func (m *terminalModel) submit() tea.Cmd {
 	m.appendEntry(entryUser, prompt)
 	m.run, m.approval = run, nil
 	m.started, m.frame, m.activity, m.scroll = time.Now(), 0, "Connecting", 0
+	m.cancelling = false
 	return tea.Batch(receiveEvent(run), tickSpinner(run))
 }
 
@@ -228,6 +230,10 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			return nil
 		}
 		m.cfg.thinking, m.p = arg == "on", p
+		if m.cfg.thinking {
+			m.verbose = true
+			m.appendLog("Reasoning is saved locally and returned to DeepSeek. Use /new if older history is incompatible.")
+		}
 		m.appendLog("Thinking " + arg)
 	case "/status":
 		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nContext: %d / %d bytes\nMode: %s\n", m.session.id, m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextBytes, m.cfg.contextBytes, m.cfg.mode))
@@ -260,6 +266,7 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			err := finishSessionRun(m.session, result)
 			m.run, m.approval = nil, nil
 			m.activity = ""
+			m.cancelling = false
 			m.appendLog("[" + string(result.Status) + "]")
 			if err != nil {
 				m.appendLog(err.Error() + "\nInspect workspace; failed turns are not replayed.\n")
@@ -269,7 +276,13 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if m.cancelling {
+			return m, receiveEvent(m.run)
+		}
 		if msg.event.approval != nil {
+			if msg.event.approval.ctx.Err() != nil {
+				return m, receiveEvent(m.run)
+			}
 			m.approval, m.approvalPage = msg.event.approval, 0
 			m.activity = "Awaiting approval"
 		} else {
@@ -288,7 +301,7 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.activity = "Responding"
 				m.appendEntry(entryAnswer, e.Text)
 			case agent.ToolRequested:
-				m.activity = "Executing " + terminalText(e.Call.Name)
+				m.activity = "Tool requested: " + terminalText(e.Call.Name)
 				m.appendEntry(entryTool, e.Call.Name+" "+e.Call.ArgumentsJSON)
 			case agent.ToolCompleted:
 				m.approval = nil
@@ -308,6 +321,7 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.run.Cancel()
 				m.approval = nil
 				m.activity = "Cancelling"
+				m.cancelling = true
 				m.quitting = m.quitting || key == "ctrl+d"
 				return m, nil
 			}

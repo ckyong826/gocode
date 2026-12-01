@@ -36,7 +36,7 @@ type Config struct {
 	Endpoint            string  // Full Chat Completions URL; empty selects dialect default.
 	Model               string
 	APIKey              string
-	MaxCompletionTokens int // Zero selects 8192.
+	MaxCompletionTokens int  // Zero selects 8192.
 	Thinking            bool // Opt-in DeepSeek reasoning stream.
 }
 

@@ -55,3 +55,11 @@ go vet ./...
 ```
 
 Bubble Tea is pinned; CI downloads verified modules before offline tests. No paid API calls in ordinary CI. Live smoke is explicitly opt-in. See [architecture](docs/architecture.md), [Phase 1B verification](docs/phase-1b-verification.md) and [Phase 1C verification](docs/phase-1c-verification.md).
+
+### Styled transcript and provider reasoning (1C.7)
+
+The interactive transcript renders assistant Markdown with Glamour, shows a live activity spinner and separates reasoning, answers, tool requests and results. Ctrl+O switches between compact and expanded details. DeepSeek thinking is opt-in (`--thinking` or `/thinking on`); use `--thinking=false` or `/thinking off` to disable it. Start a new session if older non-thinking history is incompatible. Reasoning returned by DeepSeek is saved in local conversation history and sent back in subsequent thinking requests, including tool-call follow-ups. It is never added to metadata-only trace logs. Other providers may not expose reasoning; this adapter does not invent it. Model text is sanitized and renderer output permits styling only, not arbitrary terminal commands.
+
+```powershell
+.\gocode.exe --provider deepseek --thinking
+```
