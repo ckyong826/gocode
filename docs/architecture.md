@@ -6,8 +6,9 @@ Issues #2 and #3 own scope and acceptance criteria. [Phase 1A evaluation](phase-
 
 | Module | Responsibility / public contract | Direct internal dependencies |
 | --- | --- | --- |
-| internal/provider | Provider, normalized request/messages, tool definitions and stream events; no concrete model implementation | None |
-| internal/agent | Bounded synchronous run loop, response assembler and client events | provider, tool |
+| internal/provider | Provider, normalized request/messages, tool definitions and stream events | None |
+| internal/provider/openai | Chat Completions HTTP request encoding and SSE-to-normalized-event translation | provider |
+| internal/agent | Bounded synchronous run loop, response assembler, client events and optional trace integration | provider, tool, trace |
 | internal/tool | Native tool registry, strict argument preparation, permission executor, workspace and shell operations | provider |
 | internal/provider/scripted | Test-only fixed response and strict request sequence; both share one stream implementation | provider |
 | internal/testutil | Test-only temporary workspace and portable child-process helpers | None |
@@ -15,7 +16,7 @@ Issues #2 and #3 own scope and acceptance criteria. [Phase 1A evaluation](phase-
 | evals/fixtures | Offline validation of the synthetic dataset, reference changes and independent tests | testutil (tests only) |
 | internal/architecture | Automated production/test-support dependency checks | None |
 
-Dependency direction: scripted → provider; eval fixtures → testutil. The agent consumes provider abstractions and calls tools only through the executor. No real model adapter or agent-to-trace wiring exists yet. The Go compiler rejects package import cycles. The architecture test rejects imports of scripted and testutil from production Go source (including build-tagged files); fixtures and vendor directories are outside that source scan.
+Dependency direction: scripted → provider; eval fixtures → testutil. The agent consumes provider abstractions and calls tools only through the executor. The OpenAI-compatible adapter implements the provider contract. Optional tracing records only allowlisted metadata; the recorder never receives prompt, model text, tool arguments, output or raw provider IDs. The Go compiler rejects package import cycles. The architecture test rejects imports of scripted and testutil from production Go source (including build-tagged files); fixtures and vendor directories are outside that source scan.
 
 ## State ownership
 
@@ -23,6 +24,7 @@ Dependency direction: scripted → provider; eval fixtures → testutil. The age
 | --- | --- |
 | Provider lifecycle and request/event shape | provider package |
 | Run-local conversation, tool call budget, duplicate IDs and terminal outcomes | agent |
+| HTTP authentication, request encoding, SSE framing, normalized event translation and provider request limits | provider/openai |
 | Response block ordering, fragment assembly and completion validation | responseAssembler |
 | Advertised definitions, trusted capabilities and private tool lookup | tool.Registry |
 | Permission mode, approval, operation invocation and structured outcomes | tool.Executor |
@@ -46,6 +48,9 @@ Dependency direction: scripted → provider; eval fixtures → testutil. The age
 - **ADR-07:** Native file operations use workspace-relative slash-separated paths, check existing components for links and junctions, and recheck at execution. Go 1.23 path checks are not race-proof against hostile concurrent filesystem changes. Existing parent directories are required; write and edit use temporary-file replacement. Native read and shell results are bounded. Shell defaults to Bash on Linux and PowerShell on Windows. Linux shell commands own their process group until the group leader exits; remaining members are killed before the leader is reaped, including normal exit. Background commands are not supported on Linux. Cleanup preserves wait and signal errors and avoids signalling a group after waitid reports ECHILD (the leader is no longer waitable). Descendants that deliberately escape the group and Windows descendants are not guaranteed to terminate. The shell reports the shell process exit code (PowerShell may normalize native command codes), not necessarily the original program code. Shell runs with the local OS user's authority.
 - **ADR-08:** Each model interaction must complete explicitly, exhaust cleanly and close successfully before tool execution. Tool results are correlated by ID and appended to conversation history; call IDs cannot repeat in a run. Runs are sequential with default limits of 32 model turns, 64 tool calls and five minutes; each response is bounded at 4 MiB of event payload and 100,000 events. No partial execution of a batch exceeding remaining limits. No automatic replay or rollback.
 
+- **ADR-09:** First real adapter uses the text/function-tool subset of OpenAI Chat Completions SSE. Configure model, full endpoint and API key explicitly; default endpoint is OpenAI, HTTPS required except loopback tests, redirects disabled. One choice per request. Finish reason plus `[DONE]` is required; `[DONE]` defines logical stream exhaustion and the caller still checks body closure. A missing marker, malformed data or unsupported event sequence fails the interaction. Text and calls are projected into Chat Completions' separate fields; arbitrary interleaving is not represented on its wire format. Tool-result failure is conveyed by a text prefix. No automatic retry. Per-request serialized cap is 8 MiB; per-frame cap 1 MiB; response wire cap 16 MiB / 100,000 frames; default completion token limit 8192 (configurable up to 32768). Byte caps are resource limits, not a model-specific context-window calculation. Unsupported API variants require separate adapters, not silent protocol fallbacks.
+- **ADR-10:** `RunWithTrace` takes a fresh optional recorder per run and leaves writer ownership to the caller; `Run` remains unchanged. Record model completion only after normalized assembly, logical EOF and cleanup; use local correlation IDs and typed outcome metadata. Trace errors are fail-closed: stop before the next side effect, preserve execution and cancellation errors, and never pretend to roll back a completed action. No retry after a trace write failure. An incomplete JSONL trace is possible on writer failure. The synchronous writer adds backpressure and must itself return promptly; the client owns durable file lifecycle.
+
 ## Deletion and duplication review
 
 Fixed and sequential scripted providers represent distinct test semantics and share a single iterator; retain both. Workspace and subprocess helpers encapsulate portability and cleanup. Recorder owns validation, ID mapping and serialization rather than spreading these across callers. No parallel production implementation or compatibility shim was identified. Fixture Go versions are independent dataset contracts, not duplicate harness configuration.
@@ -53,7 +58,9 @@ Fixed and sequential scripted providers represent distinct test semantics and sh
 ## Progress and remaining tasks
 
 - Phase 1A: testing foundation merged.
-- Phase 1B (#3): native headless loop, streaming assembly, permission gate and tool execution implemented in PR #8. Real model adapter selection and implementation, blocked HTTP cancellation, trace integration and trace-writer failure policy remain. Windows descendant cleanup and hostile filesystem races remain documented limitations; review before release. Total history/request size is not independently bounded; define a provider-compatible budget before real adapter integration, without introducing compaction.
+- Phase 1B (#3): PR #8 merged native loop and tools. PR #9 adds the real HTTP adapter, metadata trace and offline end-to-end verification. Live API smoke is opt-in and requires credentials; do not claim a live verification until actually run. Windows descendant cleanup, detached Linux descendants, hostile filesystem races, lack of shell sandboxing and model-specific context/token budgeting remain documented limitations; review before release. The adapter enforces a serialized request byte cap before sending; no compaction in this phase.
 - Phase 1D (#5): isolated candidate execution, independent grading and change/rubric enforcement, live baseline and budget.
 
 Keep the architecture rules aligned with code as modules are added. Changes to approved contracts require a documented decision and matching tests; avoid speculative abstractions.
+
+- The Chat Completions adapter supports explicit OpenAI and DeepSeek dialects. Differences are confined to wire request encoding and final usage normalization; DeepSeek uses non-thinking mode until reasoning history is supported. See [verification](phase-1b-verification.md) for credentialed smoke configuration.

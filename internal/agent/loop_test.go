@@ -154,11 +154,15 @@ func TestL004_IncompleteCallNeverExecutes(t *testing.T) {
 }
 
 func TestL005_ShellFailureRepairAndVerify(t *testing.T) {
-	root := testutil.Workspace(t, map[string]string{"a.txt": "old"})
-	e := nativeLoopExecutor(t, root, tool.ModeFullAccess, nil)
-	command := `if [ "$(cat a.txt)" = new ]; then exit 0; else exit 7; fi`
+	root := testutil.Workspace(t, map[string]string{"a.txt": "old", "unrelated.txt": "unchanged"})
+	approvals := 0
+	e := nativeLoopExecutor(t, root, tool.ModeDefault, func(context.Context, provider.ToolCall) (bool, error) {
+		approvals++
+		return true, nil
+	})
+	command := `printf check; if [ "$(cat a.txt)" = new ]; then exit 0; else exit 7; fi`
 	if runtime.GOOS == "windows" {
-		command = `if ((Get-Content -Raw a.txt) -ne 'new') { exit 7 }; exit 0`
+		command = `[Console]::Write('check'); if ((Get-Content -Raw a.txt) -ne 'new') { exit 7 }; exit 0`
 	}
 	// Build the exact JSON expected from the provider independently of shell output.
 	arguments, err := json.Marshal(map[string]string{"command": command})
@@ -174,22 +178,25 @@ func TestL005_ShellFailureRepairAndVerify(t *testing.T) {
 		return provider.CompletionRequest{Messages: append([]provider.Message(nil), messages...), Tools: e.Definitions()}
 	}
 	turns := []scripted.Turn{{Want: request(), Events: callEvents(first)}}
-	messages = append(messages, assistantCall(first), resultMessage(first.ID, `{"stdout":"","stderr":"","exit_code":7,"truncated":false,"timed_out":false,"failure":"nonzero_exit"}`, true))
+	messages = append(messages, assistantCall(first), resultMessage(first.ID, `{"stdout":"check","stderr":"","exit_code":7,"truncated":false,"timed_out":false,"failure":"nonzero_exit"}`, true))
 	turns = append(turns, scripted.Turn{Want: request(), Events: callEvents(edit)})
 	messages = append(messages, assistantCall(edit), resultMessage(edit.ID, "file edited", false))
 	turns = append(turns, scripted.Turn{Want: request(), Events: callEvents(last)})
-	messages = append(messages, assistantCall(last), resultMessage(last.ID, `{"stdout":"","stderr":"","exit_code":0,"truncated":false,"timed_out":false}`, false))
+	messages = append(messages, assistantCall(last), resultMessage(last.ID, `{"stdout":"check","stderr":"","exit_code":0,"truncated":false,"timed_out":false}`, false))
 	turns = append(turns, scripted.Turn{Want: request(), Events: []provider.StreamEvent{{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop}}})
 	p := scripted.NewSequence(turns...)
 	a, err := agent.NewWithTools(p, e, agent.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Run(context.Background(), "Make check pass", nil); err != nil || p.Verify() != nil {
+	if err := a.Run(context.Background(), "Make check pass", nil); err != nil || p.Verify() != nil || approvals != 3 {
 		t.Fatalf("error=%v script=%v", err, p.Verify())
 	}
 	if got, err := os.ReadFile(filepath.Join(root, "a.txt")); err != nil || string(got) != "new" {
 		t.Fatalf("file=%q error=%v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "unrelated.txt")); err != nil || string(got) != "unchanged" {
+		t.Fatal("unrelated file changed")
 	}
 }
 

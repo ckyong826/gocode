@@ -1,6 +1,13 @@
 package provider
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// ErrRequestLimit indicates that a request exceeds a provider's local budget.
+// No model request was sent.
+var ErrRequestLimit = errors.New("model request exceeds byte limit")
 
 // Provider opens one model response stream. On success it returns a non-nil
 // Stream owned by the caller, who must Close it even after iteration fails.
@@ -41,7 +48,8 @@ type Usage struct {
 // CallID identifies a tool call; Name is set on start only. FinishReason and
 // Usage belong to the final response event. Unused fields must be zero.
 // Calls may be interleaved; their start order defines content order.
-// A complete response requires a response-completed event and clean EOF.
+// A complete response requires a response-completed event and clean iterator
+// exhaustion. An adapter may define logical EOF using its protocol terminator.
 type StreamEvent struct {
 	Type         EventType
 	Text         string

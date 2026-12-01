@@ -316,3 +316,17 @@ func TestN011_NativeExitStatus(t *testing.T) {
 		t.Fatalf("shell exit status = %+v, want %d", result, want)
 	}
 }
+
+func TestN012_DeniedShellNeverLaunches(t *testing.T) {
+	root := testutil.Workspace(t, nil)
+	for _, mode := range []tool.Mode{tool.ModeDefault, tool.ModeReadOnly} {
+		e := nativeExecutor(t, root, mode, nil)
+		result := invoke(t, e, "shell", map[string]any{"command": "echo launched > marker.txt"})
+		if result.Status != tool.StatusDenied {
+			t.Fatalf("shell not denied: %#v", result)
+		}
+		if _, err := os.Stat(filepath.Join(root, "marker.txt")); !os.IsNotExist(err) {
+			t.Fatal("denied shell launched")
+		}
+	}
+}
