@@ -41,6 +41,8 @@ jobs:
           }
       - name: Test
         run: go test -count=1 -v ./...
+      - name: CLI smoke (no credentials)
+        run: go run ./cmd/gocode --help
       - name: Vet
         run: go vet ./...
       - name: Race detector

@@ -6,6 +6,8 @@ Issues #2 and #3 own scope and acceptance criteria. [Phase 1A evaluation](phase-
 
 | Module | Responsibility / public contract | Direct internal dependencies |
 | --- | --- | --- |
+| cmd/gocode | Process entry point, interrupt context, exit code | client |
+| internal/client | One-shot CLI composition, validated flags/env, terminal output and child environment policy | agent, provider, provider/openai, tool |
 | internal/provider | Provider, normalized request/messages, tool definitions and stream events | None |
 | internal/provider/openai | Chat Completions HTTP request encoding and SSE-to-normalized-event translation | provider |
 | internal/agent | Bounded synchronous run loop, response assembler, client events and optional trace integration | provider, tool, trace |
@@ -51,6 +53,8 @@ Dependency direction: scripted → provider; eval fixtures → testutil. The age
 - **ADR-09:** First real adapter uses the text/function-tool subset of OpenAI Chat Completions SSE. Configure model, full endpoint and API key explicitly; default endpoint is OpenAI, HTTPS required except loopback tests, redirects disabled. One choice per request. Finish reason plus `[DONE]` is required; `[DONE]` defines logical stream exhaustion and the caller still checks body closure. A missing marker, malformed data or unsupported event sequence fails the interaction. Text and calls are projected into Chat Completions' separate fields; arbitrary interleaving is not represented on its wire format. Tool-result failure is conveyed by a text prefix. No automatic retry. Per-request serialized cap is 8 MiB; per-frame cap 1 MiB; response wire cap 16 MiB / 100,000 frames; default completion token limit 8192 (configurable up to 32768). Byte caps are resource limits, not a model-specific context-window calculation. Unsupported API variants require separate adapters, not silent protocol fallbacks.
 - **ADR-10:** `RunWithTrace` takes a fresh optional recorder per run and leaves writer ownership to the caller; `Run` remains unchanged. Record model completion only after normalized assembly, logical EOF and cleanup; use local correlation IDs and typed outcome metadata. Trace errors are fail-closed: stop before the next side effect, preserve execution and cancellation errors, and never pretend to roll back a completed action. No retry after a trace write failure. An incomplete JSONL trace is possible on writer failure. The synchronous writer adds backpressure and must itself return promptly; the client owns durable file lifecycle.
 
+- **ADR-11:** Phase 1C.1 composes the existing synchronous agent in a thin CLI. Flags override provider/model environment defaults, keys come only from the selected provider environment variable, and cwd is validated before execution. No approval input yet; default mode fails closed. Full access requires an explicit flag and warns about unsandboxed execution. The client supplies a child environment excluding the two supported API key variables; this is not OS-level credential isolation. The shell accepts an explicit trusted environment snapshot (nil inherits for existing callers). Ctrl+C propagates through context. Terminal text strips control/format characters and output errors cancel execution. Client concurrency, interactive approvals and rendering are separate 1C increments.
+
 ## Deletion and duplication review
 
 Fixed and sequential scripted providers represent distinct test semantics and share a single iterator; retain both. Workspace and subprocess helpers encapsulate portability and cleanup. Recorder owns validation, ID mapping and serialization rather than spreading these across callers. No parallel production implementation or compatibility shim was identified. Fixture Go versions are independent dataset contracts, not duplicate harness configuration.
@@ -64,3 +68,5 @@ Fixed and sequential scripted providers represent distinct test semantics and sh
 Keep the architecture rules aligned with code as modules are added. Changes to approved contracts require a documented decision and matching tests; avoid speculative abstractions.
 
 - The Chat Completions adapter supports explicit OpenAI and DeepSeek dialects. Differences are confined to wire request encoding and final usage normalization; DeepSeek uses non-thinking mode until reasoning history is supported. See [verification](phase-1b-verification.md) for credentialed smoke configuration.
+
+- Phase 1B completed and merged; user-reported live DeepSeek smoke passed. Phase 1C.1 adds the first CLI entry point. Issue #4 tracks remaining client work.

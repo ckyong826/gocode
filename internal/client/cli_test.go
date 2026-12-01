@@ -3,10 +3,12 @@ package client
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -124,5 +126,64 @@ func TestC005_ChildEnvironment(t *testing.T) {
 	got := childEnvironment([]string{"PATH=/bin", "OPENAI_API_KEY=secret", "deepseek_api_key=secret", "GOCODE_MODEL=m", "OTHER=x"})
 	if !reflect.DeepEqual(got, []string{"PATH=/bin", "GOCODE_MODEL=m", "OTHER=x"}) {
 		t.Fatal("provider credentials inherited")
+	}
+}
+
+func TestC006_ShellDoesNotInheritProviderKeys(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "private-openai-key")
+	t.Setenv("DEEPSEEK_API_KEY", "private-deepseek-key")
+	t.Setenv("GOCODE_TEST_CHILD", "present")
+	root := t.TempDir()
+	reg, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := `if [ -z "${OPENAI_API_KEY+x}${DEEPSEEK_API_KEY+x}" ] && [ "$GOCODE_TEST_CHILD" = present ]; then exit 0; else exit 7; fi`
+	if runtime.GOOS == "windows" {
+		command = `if ((Test-Path Env:OPENAI_API_KEY) -or (Test-Path Env:DEEPSEEK_API_KEY) -or ($env:GOCODE_TEST_CHILD -ne 'present')) { exit 7 }; exit 0`
+	}
+	raw, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := provider.ToolCall{ID: "shell-1", Name: "shell", ArgumentsJSON: string(raw)}
+	user := provider.UserMessage("check environment")
+	assistant := provider.Message{Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentToolCall, Call: call}}}
+	result := provider.Message{Role: provider.RoleTool, Content: []provider.ContentBlock{{Kind: provider.ContentToolResult, Result: provider.ToolResult{
+		CallID: call.ID, Content: `{"stdout":"","stderr":"","exit_code":0,"truncated":false,"timed_out":false}`,
+	}}}}
+	p := scripted.NewSequence(
+		scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{user}, Tools: reg.Definitions()}, Events: []provider.StreamEvent{
+			{Type: provider.EventToolCallStart, CallID: call.ID, Name: call.Name},
+			{Type: provider.EventToolArgumentsDelta, CallID: call.ID, Text: call.ArgumentsJSON},
+			{Type: provider.EventToolCallEnd, CallID: call.ID},
+			{Type: provider.EventResponseCompleted, FinishReason: provider.FinishToolCalls},
+		}},
+		scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{user, assistant, result}, Tools: reg.Definitions()}, Events: []provider.StreamEvent{{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop}}},
+	)
+	var out, diagnostics bytes.Buffer
+	err = runPrompt(context.Background(), config{cwd: root, prompt: "check environment", mode: tool.ModeFullAccess}, p, &out, &diagnostics)
+	if err != nil || p.Verify() != nil {
+		t.Fatalf("child environment check failed: %v", err)
+	}
+	if !strings.Contains(diagnostics.String(), "Warning: full-access") || strings.Contains(diagnostics.String(), "private-") {
+		t.Fatal("missing warning or exposed key")
+	}
+}
+
+type brokenOutput struct{}
+
+func (brokenOutput) Write([]byte) (int, error) {
+	return 0, errors.New("output unavailable")
+}
+
+func TestC007_OutputFailureStopsRun(t *testing.T) {
+	p := &scripted.Provider{Events: []provider.StreamEvent{
+		{Type: provider.EventTextDelta, Text: "hello"},
+		{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop},
+	}}
+	err := runPrompt(context.Background(), config{cwd: t.TempDir(), prompt: "x", mode: tool.ModeDefault}, p, brokenOutput{}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "output unavailable") {
+		t.Fatal("output failure must stop run")
 	}
 }
