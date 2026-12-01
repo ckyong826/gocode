@@ -35,7 +35,7 @@ type wireMessage struct {
 	ToolCallID string        `json:"tool_call_id,omitempty"`
 }
 
-func encodeRequest(model string, maxCompletionTokens int, req provider.CompletionRequest) ([]byte, error) {
+func encodeRequest(dialect Dialect, model string, maxCompletionTokens int, req provider.CompletionRequest) ([]byte, error) {
 	if len(req.Messages) == 0 {
 		return nil, errors.New("model request requires messages")
 	}
@@ -61,15 +61,23 @@ func encodeRequest(model string, maxCompletionTokens int, req provider.Completio
 		}
 	}
 	wire := struct {
-		Model               string        `json:"model"`
-		Messages            []wireMessage `json:"messages"`
-		Tools               []wireTool    `json:"tools,omitempty"`
-		Stream              bool          `json:"stream"`
-		MaxCompletionTokens int           `json:"max_completion_tokens"`
+		Model               string          `json:"model"`
+		Messages            []wireMessage   `json:"messages"`
+		Tools               []wireTool      `json:"tools,omitempty"`
+		Stream              bool            `json:"stream"`
+		MaxCompletionTokens int             `json:"max_completion_tokens,omitempty"`
+		MaxTokens           int             `json:"max_tokens,omitempty"`
+		Thinking            json.RawMessage `json:"thinking,omitempty"`
 		StreamOptions       struct {
 			IncludeUsage bool `json:"include_usage"`
 		} `json:"stream_options"`
-	}{Model: model, Stream: true, MaxCompletionTokens: maxCompletionTokens}
+	}{Model: model, Stream: true}
+	if dialect == DialectDeepSeek {
+		wire.MaxTokens = maxCompletionTokens
+		wire.Thinking = json.RawMessage(`{"type":"disabled"}`)
+	} else {
+		wire.MaxCompletionTokens = maxCompletionTokens
+	}
 	wire.StreamOptions.IncludeUsage = true
 	for _, m := range req.Messages {
 		w := wireMessage{Role: m.Role}

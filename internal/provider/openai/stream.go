@@ -141,10 +141,11 @@ type chunk struct {
 	Choices []struct {
 		Index int `json:"index"`
 		Delta struct {
-			Role      string `json:"role"`
-			Content   string `json:"content"`
-			Refusal   string `json:"refusal"`
-			ToolCalls []struct {
+			Role             string `json:"role"`
+			Content          string `json:"content"`
+			Refusal          string `json:"refusal"`
+			ReasoningContent string `json:"reasoning_content"`
+			ToolCalls        []struct {
 				Index    *int   `json:"index"`
 				ID       string `json:"id"`
 				Type     string `json:"type"`
@@ -180,20 +181,26 @@ func (s *stream) accept(data string) error {
 	if err := json.Unmarshal([]byte(data), &c); err != nil || (len(c.Error) > 0 && string(c.Error) != "null") {
 		return ErrProtocol
 	}
-	if len(c.Choices) == 0 {
-		if c.Usage == nil || s.reason == "" || s.usage.Known || c.Usage.Prompt == nil || c.Usage.Completion == nil ||
+	// OpenAI emits usage separately; DeepSeek attaches it to the final
+	// choice chunk. Both normalize to the same completion event.
+	if c.Usage != nil {
+		finished := len(c.Choices) == 0 && s.reason != "" ||
+			len(c.Choices) == 1 && s.reason == "" && c.Choices[0].FinishReason != ""
+		if !finished || s.usage.Known || c.Usage.Prompt == nil || c.Usage.Completion == nil ||
 			*c.Usage.Prompt < 0 || *c.Usage.Completion < 0 {
 			return ErrProtocol
 		}
 		s.usage = provider.Usage{Known: true, InputTokens: *c.Usage.Prompt, OutputTokens: *c.Usage.Completion}
+	}
+	if len(c.Choices) == 0 && c.Usage != nil {
 		return nil
 	}
-	if len(c.Choices) != 1 || c.Choices[0].Index != 0 || s.reason != "" || c.Usage != nil {
+	if len(c.Choices) != 1 || c.Choices[0].Index != 0 || s.reason != "" {
 		return ErrProtocol
 	}
 	choice := c.Choices[0]
 	delta := choice.Delta
-	if delta.Role != "" && delta.Role != "assistant" {
+	if (delta.Role != "" && delta.Role != "assistant") || delta.ReasoningContent != "" {
 		return ErrProtocol
 	}
 	if delta.Refusal != "" {

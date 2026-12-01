@@ -62,3 +62,5 @@ Fixed and sequential scripted providers represent distinct test semantics and sh
 - Phase 1D (#5): isolated candidate execution, independent grading and change/rubric enforcement, live baseline and budget.
 
 Keep the architecture rules aligned with code as modules are added. Changes to approved contracts require a documented decision and matching tests; avoid speculative abstractions.
+
+- The Chat Completions adapter supports explicit OpenAI and DeepSeek dialects. Differences are confined to wire request encoding and final usage normalization; DeepSeek uses non-thinking mode until reasoning history is supported. See [verification](phase-1b-verification.md) for credentialed smoke configuration.

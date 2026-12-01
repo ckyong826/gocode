@@ -17,18 +17,30 @@ import (
 )
 
 const defaultEndpoint = "https://api.openai.com/v1/chat/completions"
+const deepSeekEndpoint = "https://api.deepseek.com/chat/completions"
 const maxRequestBytes = 8 << 20
 
 var ErrProtocol = errors.New("invalid or incomplete model stream")
 
+// Dialect selects the small wire-format differences of a compatible API.
+// It is trusted client configuration, not inferred from the model name.
+type Dialect string
+
+const (
+	DialectOpenAI   Dialect = "openai"
+	DialectDeepSeek Dialect = "deepseek"
+)
+
 type Config struct {
-	Endpoint            string // Full Chat Completions URL; empty selects OpenAI.
+	Dialect             Dialect // Zero selects OpenAI.
+	Endpoint            string  // Full Chat Completions URL; empty selects dialect default.
 	Model               string
 	APIKey              string
 	MaxCompletionTokens int // Zero selects 8192.
 }
 
 type Provider struct {
+	dialect             Dialect
 	endpoint            string
 	model               string
 	apiKey              string
@@ -39,8 +51,19 @@ type Provider struct {
 var _ provider.Provider = (*Provider)(nil)
 
 func New(cfg Config) (*Provider, error) {
+	if cfg.Dialect == "" {
+		cfg.Dialect = DialectOpenAI
+	}
+	switch cfg.Dialect {
+	case DialectOpenAI, DialectDeepSeek:
+	default:
+		return nil, errors.New("unsupported Chat Completions dialect")
+	}
 	if cfg.Endpoint == "" {
 		cfg.Endpoint = defaultEndpoint
+		if cfg.Dialect == DialectDeepSeek {
+			cfg.Endpoint = deepSeekEndpoint
+		}
 	}
 	u, err := url.Parse(cfg.Endpoint)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" {
@@ -61,7 +84,7 @@ func New(cfg Config) (*Provider, error) {
 		return nil, errors.New("invalid completion token limit")
 	}
 	return &Provider{
-		endpoint: u.String(), model: cfg.Model, apiKey: cfg.APIKey,
+		dialect: cfg.Dialect, endpoint: u.String(), model: cfg.Model, apiKey: cfg.APIKey,
 		maxCompletionTokens: cfg.MaxCompletionTokens,
 		client: &http.Client{
 			Timeout: 5 * time.Minute,
@@ -76,7 +99,7 @@ func (p *Provider) Stream(ctx context.Context, req provider.CompletionRequest) (
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	data, err := encodeRequest(p.model, p.maxCompletionTokens, req)
+	data, err := encodeRequest(p.dialect, p.model, p.maxCompletionTokens, req)
 	if err != nil {
 		return nil, err
 	}
