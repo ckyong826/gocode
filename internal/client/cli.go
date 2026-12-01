@@ -28,7 +28,7 @@ func RunCLI(ctx context.Context, args []string, out, diagnostics io.Writer) int 
 		fmt.Fprintln(diagnostics, "gocode:", terminalText(err.Error()))
 		return 2
 	}
-	p, err := openai.New(openai.Config{Dialect: cfg.dialect, Model: cfg.model, APIKey: cfg.key})
+	p, err := openai.New(openai.Config{Dialect: cfg.dialect, Model: cfg.model, APIKey: cfg.key, Thinking: cfg.thinking})
 	if err == nil {
 		err = runClient(ctx, cfg, p, out, diagnostics)
 	}
@@ -92,6 +92,8 @@ func runPromptResult(ctx context.Context, cfg config, p provider.Provider, out, 
 		switch e.Type {
 		case agent.TextDelta:
 			write(out, terminalText(e.Text))
+		case agent.ReasoningDelta:
+			write(diagnostics, terminalText(e.Text))
 		case agent.ToolRequested:
 			write(diagnostics, fmt.Sprintf("\n[tool] %s\n", terminalText(e.Call.Name)))
 		case agent.ToolCompleted:

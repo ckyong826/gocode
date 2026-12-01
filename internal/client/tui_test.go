@@ -86,7 +86,7 @@ func TestC016_TUIMultilineCommandsAndCancel(t *testing.T) {
 	}
 	m.input, m.cursor = []rune("/help"), 5
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if m.run != nil || !strings.Contains(string(m.log), "/resume ID") {
+	if m.run != nil || !strings.Contains(strings.Join(m.transcript.lines(80, true), "\n"), "/resume ID") {
 		t.Fatal("slash command reached agent")
 	}
 	m.command("/new")

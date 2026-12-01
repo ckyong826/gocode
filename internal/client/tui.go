@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -33,7 +34,11 @@ type terminalModel struct {
 	cursor       int
 	inputHistory []string
 	historyIndex int
-	log          []rune
+	transcript   transcript
+	verbose      bool
+	activity     string
+	started      time.Time
+	frame        int
 	width        int
 	height       int
 	scroll       int
@@ -83,15 +88,22 @@ func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *ses
 func (m *terminalModel) Init() tea.Cmd { return nil }
 
 func (m *terminalModel) appendLog(text string) {
-	m.log = append(m.log, []rune(terminalText(text))...)
-	if len(m.log) > maxDisplayRunes {
-		m.log = append([]rune(nil), m.log[len(m.log)-maxDisplayRunes:]...)
-	}
-	m.scroll = 0
+	m.transcript.add(entryInfo, text)
+}
+
+func (m *terminalModel) appendEntry(kind entryKind, text string) {
+	m.transcript.add(kind, text)
+}
+
+type spinnerTick struct{ run *runHandle }
+
+func tickSpinner(run *runHandle) tea.Cmd {
+	return tea.Tick(90*time.Millisecond, func(time.Time) tea.Msg { return spinnerTick{run: run} })
 }
 
 func (m *terminalModel) restoreView() {
-	m.log = nil
+	m.transcript = transcript{}
+	m.scroll = 0
 	m.inputHistory = nil
 	m.contextBytes = 0
 	m.usage = m.session.usage
@@ -105,17 +117,19 @@ func (m *terminalModel) restoreView() {
 		case provider.RoleUser:
 			text := msg.Content[0].Text
 			m.inputHistory = append(m.inputHistory, text)
-			m.appendLog("\nYou: " + text + "\n")
+			m.appendEntry(entryUser, text)
 		case provider.RoleAssistant:
 			for _, b := range msg.Content {
 				if b.Kind == provider.ContentText {
-					m.appendLog(b.Text)
+					m.appendEntry(entryAnswer, b.Text)
+				} else if b.Kind == provider.ContentReasoning {
+					m.appendEntry(entryReasoning, b.Text)
 				} else if b.Kind == provider.ContentToolCall {
-					m.appendLog("\n[tool] " + b.Call.Name + "\n")
+					m.appendEntry(entryTool, b.Call.Name+" "+b.Call.ArgumentsJSON)
 				}
 			}
 		case provider.RoleTool:
-			m.appendLog("\n[output] " + msg.Content[0].Result.Content + "\n")
+			m.appendEntry(entryOutput, msg.Content[0].Result.Content)
 		}
 	}
 	m.historyIndex = len(m.inputHistory)
@@ -152,9 +166,10 @@ func (m *terminalModel) submit() tea.Cmd {
 		m.appendLog("\n" + errors.Join(err, m.session.abort()).Error() + "\n")
 		return nil
 	}
-	m.appendLog("\nYou: " + prompt + "\n\n")
+	m.appendEntry(entryUser, prompt)
 	m.run, m.approval = run, nil
-	return receiveEvent(run)
+	m.started, m.frame, m.activity, m.scroll = time.Now(), 0, "Connecting", 0
+	return tea.Batch(receiveEvent(run), tickSpinner(run))
 }
 
 func (m *terminalModel) command(text string) tea.Cmd {
@@ -162,7 +177,7 @@ func (m *terminalModel) command(text string) tea.Cmd {
 	arg = strings.TrimSpace(arg)
 	switch command {
 	case "/help":
-		m.appendLog("\n/help  /new  /resume ID  /model [name]  /status  /exit\nEnter submits; Ctrl+J adds a newline; arrows edit/history; PgUp/PgDn scroll.\n")
+		m.appendLog("\n/help  /new  /resume ID  /model [name]  /status  /thinking  /exit\nCtrl+O expands reasoning and tool details. Enter submits; Ctrl+J adds a newline; arrows edit/history; PgUp/PgDn scroll.\n")
 	case "/new", "/resume":
 		dir := filepath.Join(m.cfg.home, "sessions")
 		var s *session
@@ -191,13 +206,29 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			m.appendLog("\nModel: " + m.cfg.model + "\n")
 			return nil
 		}
-		p, err := openai.New(openai.Config{Dialect: m.cfg.dialect, Model: arg, APIKey: m.cfg.key})
+		p, err := openai.New(openai.Config{Dialect: m.cfg.dialect, Model: arg, APIKey: m.cfg.key, Thinking: m.cfg.thinking})
 		if err != nil {
 			m.appendLog("\n" + err.Error() + "\n")
 			return nil
 		}
 		m.cfg.model, m.p = arg, p
 		m.appendLog("\nModel: " + arg + "\n")
+	case "/thinking":
+		if arg == "" {
+			m.appendLog(fmt.Sprintf("DeepSeek thinking: %t (use /thinking on or off)", m.cfg.thinking))
+			return nil
+		}
+		if arg != "on" && arg != "off" {
+			m.appendLog("Usage: /thinking on|off")
+			return nil
+		}
+		p, err := openai.New(openai.Config{Dialect: m.cfg.dialect, Model: m.cfg.model, APIKey: m.cfg.key, Thinking: arg == "on"})
+		if err != nil {
+			m.appendLog(err.Error())
+			return nil
+		}
+		m.cfg.thinking, m.p = arg == "on", p
+		m.appendLog("Thinking " + arg)
 	case "/status":
 		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nContext: %d / %d bytes\nMode: %s\n", m.session.id, m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextBytes, m.cfg.contextBytes, m.cfg.mode))
 	case "/exit":
@@ -210,6 +241,11 @@ func (m *terminalModel) command(text string) tea.Cmd {
 
 func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case spinnerTick:
+		if m.run != nil && msg.run == m.run {
+			m.frame++
+			return m, tickSpinner(m.run)
+		}
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(20, msg.Width), max(8, msg.Height)
 		if m.approval != nil {
@@ -223,7 +259,8 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			result := m.run.Wait()
 			err := finishSessionRun(m.session, result)
 			m.run, m.approval = nil, nil
-			m.appendLog("\n[" + string(result.Status) + "]\n")
+			m.activity = ""
+			m.appendLog("[" + string(result.Status) + "]")
 			if err != nil {
 				m.appendLog(err.Error() + "\nInspect workspace; failed turns are not replayed.\n")
 			}
@@ -234,16 +271,29 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.event.approval != nil {
 			m.approval, m.approvalPage = msg.event.approval, 0
+			m.activity = "Awaiting approval"
 		} else {
 			e := msg.event.agent
 			switch e.Type {
+			case agent.ModelStarted:
+				m.activity = "Waiting for model"
+				m.transcript.boundary = true
+			case agent.ModelCompleted:
+				m.activity = "Model response complete"
+				m.transcript.boundary = true
+			case agent.ReasoningDelta:
+				m.activity = "Thinking"
+				m.appendEntry(entryReasoning, e.Text)
 			case agent.TextDelta:
-				m.appendLog(e.Text)
+				m.activity = "Responding"
+				m.appendEntry(entryAnswer, e.Text)
 			case agent.ToolRequested:
-				m.appendLog("\n[tool] " + e.Call.Name + "\n")
+				m.activity = "Executing " + terminalText(e.Call.Name)
+				m.appendEntry(entryTool, e.Call.Name+" "+e.Call.ArgumentsJSON)
 			case agent.ToolCompleted:
 				m.approval = nil
-				m.appendLog("\n[" + string(e.Result.Status) + "] " + e.Result.Content + "\n")
+				m.activity = "Tool " + string(e.Result.Status)
+				m.appendEntry(entryOutput, "["+string(e.Result.Status)+"] "+e.Result.Content)
 			case agent.ContextMeasured:
 				m.contextBytes = e.ContextBytes
 			case agent.ModelUsage:
@@ -257,6 +307,7 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.run != nil {
 				m.run.Cancel()
 				m.approval = nil
+				m.activity = "Cancelling"
 				m.quitting = m.quitting || key == "ctrl+d"
 				return m, nil
 			}
@@ -276,8 +327,14 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if key == "n" || m.approvalPage == m.approvalPages()-1 {
 					m.approval.Respond(key == "y")
 					m.approval = nil
+					m.activity = "Decision submitted"
 				}
 			}
+			return m, nil
+		}
+		if key == "ctrl+o" {
+			m.verbose = !m.verbose
+			m.scroll = 0
 			return m, nil
 		}
 		if key == "pgup" || key == "pgdown" {
@@ -286,7 +343,7 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else {
 				m.scroll = max(0, m.scroll-max(1, m.height/2))
 			}
-			m.scroll = min(m.scroll, len(m.log))
+			m.scroll = min(m.scroll, len(m.transcript.lines(max(1, m.width-2), m.verbose)))
 			return m, nil
 		}
 		if m.run != nil {
@@ -347,8 +404,7 @@ func (m *terminalModel) insert(text string) {
 	m.cursor += len(runes)
 }
 
-// Width-limited plain text. Markdown remains literal while streaming; no
-// terminal escape sequences from model/tool content are interpreted.
+// Width-limited plain text for input and approval previews.
 func wrapLines(text string, width int) []string {
 	var lines []string
 	for _, line := range strings.Split(text, "\n") {
@@ -425,7 +481,8 @@ func (m *terminalModel) View() string {
 	}
 	input := "> " + string(m.input[:m.cursor]) + "▌" + string(m.input[m.cursor:])
 	if m.run != nil {
-		input = "Running… Esc/Ctrl+C cancel"
+		frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+		input = fmt.Sprintf("%s %s · %s · Esc cancel", frames[m.frame%len(frames)], m.activity, time.Since(m.started).Truncate(time.Second))
 	}
 	inputLines := wrapLines(input, max(1, m.width-2))
 	if len(inputLines) > 4 {
@@ -433,8 +490,8 @@ func (m *terminalModel) View() string {
 		start := max(0, min(cursorLine-3, len(inputLines)-4))
 		inputLines = inputLines[start : start+4]
 	}
-	lines := wrapLines(string(m.log), max(1, m.width-2))
-	end := max(0, len(lines)-m.scroll)
+	lines := m.transcript.lines(max(1, m.width-2), m.verbose)
+	end := max(0, len(lines)-min(m.scroll, max(0, len(lines)-1)))
 	start := max(0, end-max(1, m.height-len(inputLines)-4))
-	return terminalText(status) + "\n" + strings.Join(lines[start:end], "\n") + "\n" + strings.Join(inputLines, "\n") + "\n"
+	return renderHeader("GoCode  ·  "+terminalText(status), m.width) + "\n" + strings.Join(lines[start:end], "\n") + "\n" + renderInput(strings.Join(inputLines, "\n")) + "\n" + renderFooter("Enter submit · /help · Ctrl+O details", m.width) + "\n"
 }

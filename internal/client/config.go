@@ -29,6 +29,7 @@ type config struct {
 	contextBytes int
 	history      []provider.Message
 	instructions string
+	thinking     bool
 }
 
 type localSettings struct {
@@ -36,6 +37,7 @@ type localSettings struct {
 	Model        string `json:"model"`
 	Mode         string `json:"mode"`
 	ContextBytes int    `json:"context_bytes"`
+	Thinking     bool   `json:"thinking"`
 }
 
 func loadSettings(home string) (localSettings, error) {
@@ -109,6 +111,7 @@ func parseConfig(args []string, getenv func(string) string, diagnostics io.Write
 	resume := flags.String("resume", "", "resume session by ID")
 	latest := flags.Bool("continue", false, "resume latest workspace session")
 	contextBytes := flags.Int("context-bytes", budget, "normalized request byte limit")
+	thinking := flags.Bool("thinking", settings.Thinking, "enable DeepSeek provider reasoning")
 	flags.Usage = func() {
 		fmt.Fprintln(diagnostics, "Usage: gocode [--cwd dir] [options] [prompt]")
 		flags.PrintDefaults()
@@ -128,9 +131,12 @@ func parseConfig(args []string, getenv func(string) string, diagnostics io.Write
 		return config{}, errors.New("invalid context byte budget")
 	}
 	cfg := config{dialect: openai.Dialect(*selected), model: *model, mode: tool.Mode(*mode), prompt: prompt,
-		home: home, resume: *resume, latest: *latest, contextBytes: *contextBytes}
+		home: home, resume: *resume, latest: *latest, contextBytes: *contextBytes, thinking: *thinking}
 	switch cfg.dialect {
 	case openai.DialectOpenAI:
+		if cfg.thinking {
+			return config{}, errors.New("--thinking is supported only for DeepSeek")
+		}
 		cfg.key = getenv("OPENAI_API_KEY")
 		if strings.TrimSpace(cfg.key) == "" {
 			return config{}, errors.New("OPENAI_API_KEY is required")
