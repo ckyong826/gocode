@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ckyong826/gocode/internal/provider"
@@ -47,17 +49,53 @@ func NewWithTools(p provider.Provider, executor *tool.Executor, limits Limits) (
 	return &Agent{provider: p, executor: executor, limits: limits}, nil
 }
 
-func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent), recorder *trace.Recorder) error {
-	req := provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage(prompt)}}
+func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent), recorder *trace.Recorder, input *ConversationInput, result *ConversationResult) error {
+	req := provider.CompletionRequest{}
+	seen := make(map[string]bool)
+	prefix, budget := 0, DefaultContextBytes
+	if input != nil {
+		if err := ValidateHistory(input.History); err != nil {
+			return err
+		}
+		if strings.TrimSpace(prompt) == "" || input.MaxContextBytes < 0 || input.MaxContextBytes > DefaultContextBytes {
+			return errors.New("invalid conversation input")
+		}
+		if input.MaxContextBytes > 0 {
+			budget = input.MaxContextBytes
+		}
+		if input.Instructions != "" {
+			req.Messages = append(req.Messages, provider.Message{Role: provider.RoleSystem, Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: input.Instructions}}})
+			prefix = 1
+		}
+		req.Messages = append(req.Messages, cloneMessages(input.History)...)
+		for _, m := range input.History {
+			for _, b := range m.Content {
+				if b.Kind == provider.ContentToolCall {
+					seen[b.Call.ID] = true
+				}
+			}
+		}
+	}
+	req.Messages = append(req.Messages, provider.UserMessage(prompt))
 	if a.executor != nil {
 		req.Tools = a.executor.Definitions()
 	}
-	seen := make(map[string]bool)
 	used := 0
 	for turn := 0; turn < a.limits.MaxModelTurns; turn++ {
 		modelTurn := uint64(turn + 1)
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if input != nil {
+			data, err := json.Marshal(req)
+			if err != nil {
+				return err
+			}
+			result.ContextBytes = len(data)
+			emit(AgentEvent{Type: ContextMeasured, ContextBytes: len(data)})
+			if len(data) > budget {
+				return ErrRunLimit
+			}
 		}
 		if err := recordTrace(recorder, trace.Event{Type: trace.ModelStarted, Turn: modelTurn}); err != nil {
 			return err
@@ -72,7 +110,15 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 		if err := recordTrace(recorder, trace.Event{Type: trace.ModelCompleted, Turn: modelTurn}); err != nil {
 			return err
 		}
+		if input != nil {
+			result.Usage = response.Usage
+			emit(AgentEvent{Type: ModelUsage, Usage: response.Usage})
+		}
 		if response.FinishReason == provider.FinishStop {
+			if input != nil {
+				req.Messages = append(req.Messages, response.Message)
+				result.Messages = cloneMessages(req.Messages[prefix:])
+			}
 			return nil
 		}
 		if a.executor == nil {
