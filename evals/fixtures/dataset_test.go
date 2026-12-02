@@ -13,18 +13,29 @@ func TestE101_DatasetCanonicalAndIndependent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cases) != 5 {
-		t.Fatalf("want five cases, got %d", len(cases))
+	// Preserve the original benchmark tasks, while allowing new cases
+	// using the existing policies without modifying the loader or tests.
+	seen := map[string]bool{}
+	for _, f := range cases {
+		seen[f.ID] = true
 	}
-	for i, f := range cases {
-		if f.ID != []string{"E01", "E02", "E03", "E04", "E05"}[i] {
-			t.Fatal("unexpected dataset order")
+	for _, id := range []string{"E01", "E02", "E03", "E04", "E05"} {
+		if !seen[id] {
+			t.Fatalf("original benchmark case %s missing", id)
 		}
 	}
-	cases[0].Workspace["price.go"] = "changed"
+	before, err := fixtures.NewSnapshot(cases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases[0].Workspace["go.mod"] = "changed"
 	again, err := fixtures.Load()
-	if err != nil || again[0].Workspace["price.go"] == "changed" {
+	if err != nil || again[0].Workspace["go.mod"] == "changed" {
 		t.Fatal("dataset shared mutable state")
+	}
+	after, err := fixtures.NewSnapshot(again)
+	if err != nil || after.Revision() != before.Revision() {
+		t.Fatal("dataset loading is not deterministic")
 	}
 }
 

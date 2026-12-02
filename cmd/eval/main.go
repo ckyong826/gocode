@@ -203,7 +203,7 @@ func execute(ctx context.Context, args []string, out io.Writer) (err error) {
 		fmt.Fprintf(out, "%s attempt %d: %s\n", a.ID, a.Repeat, a.Status)
 	}
 	fmt.Fprintf(out, "%s: %d/%d passed, %d awaiting manual rubric\n", strings.ReplaceAll(cfg.Kind, "_", " "), counts[evaluation.Passed], len(report.Attempts), counts[evaluation.ManualReview])
-	fmt.Fprintln(out, "Report saved; includes candidate edits and E01 answer. Treat as private.")
+	fmt.Fprintln(out, "Report saved; includes candidate edits and manual-review answers. Treat as private.")
 	if *control && counts[evaluation.Passed]+counts[evaluation.ManualReview] != len(report.Attempts) {
 		return errors.New("reference control did not achieve expected grades")
 	}
