@@ -62,11 +62,11 @@ func (d *Docker) createArgs(name, root, command string, readonly bool) []string 
 	}
 	return []string{"create", "--name", name, "--pull", "never", "--network", "none",
 		"--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--pids-limit", "128", "--ulimit", "fsize=2097152:2097152", "--memory", "768m", "--cpus", "1", "--user", d.user,
+		"--pids-limit", "128", "--ulimit", "fsize=67108864:67108864", "--memory", "768m", "--cpus", "1", "--user", d.user,
 		"--tmpfs", "/tmp:rw,nosuid,nodev,exec,size=512m", "--mount", mount, "--workdir", "/workspace",
 		"--env", "HOME=/tmp", "--env", "GOCACHE=/tmp/go-cache", "--env", "GOPATH=/tmp/go",
 		"--env", "GOPROXY=off", "--env", "GOSUMDB=off", "--env", "GOTOOLCHAIN=local",
-		"--env", "GOWORK=off", "--env", "GOFLAGS=", "--env", "CGO_ENABLED=0",
+		"--env", "GOMAXPROCS=2", "--env", "GOWORK=off", "--env", "GOFLAGS=", "--env", "CGO_ENABLED=0",
 		"--entrypoint", "/bin/bash", d.image, "-c", command}
 }
 

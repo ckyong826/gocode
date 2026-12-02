@@ -23,6 +23,8 @@ type SpendGate struct {
 	Provider                    provider.Provider
 	CapMicros, PerRequestMicros int64
 	ReservedMicros              int64
+	InputPriceMicrosPerMillion  int64
+	OutputPriceMicrosPerMillion int64
 	Requests                    int
 }
 
@@ -91,10 +93,9 @@ func (d *Docker) CandidateRunner(p *SpendGate) CandidateRunner {
 		if err != nil {
 			return candidate, err
 		}
-		before := p.Requests
+		before, reservedBefore := p.Requests, p.ReservedMicros
 		var known, input, output int64
-		var answer strings.Builder
-		_, runErr := a.RunConversation(runCtx, agent.ConversationInput{
+		conversation, runErr := a.RunConversation(runCtx, agent.ConversationInput{
 			Prompt: task.Prompt, Instructions: task.Workspace["AGENTS.md"],
 		}, func(e agent.AgentEvent) {
 			switch e.Type {
@@ -110,17 +111,29 @@ func (d *Docker) CandidateRunner(p *SpendGate) CandidateRunner {
 					input += e.Usage.InputTokens
 					output += e.Usage.OutputTokens
 				}
-			case agent.TextDelta:
-				if task.ID == "E01" && answer.Len()+len(e.Text) <= 64<<10 {
-					answer.WriteString(e.Text)
-				}
 			}
 		})
 		candidate.Metrics.ModelRequests = p.Requests - before
+		candidate.Metrics.ReservedMicrosUSD = p.ReservedMicros - reservedBefore
 		if known > 0 && known == int64(candidate.Metrics.ModelRequests) {
 			candidate.Metrics.InputTokens, candidate.Metrics.OutputTokens = &input, &output
 		}
-		candidate.Answer = answer.String()
+		if task.ID == "E01" && len(conversation.Messages) != 0 {
+			var answer strings.Builder
+			for _, block := range conversation.Messages[len(conversation.Messages)-1].Content {
+				if block.Kind == provider.ContentText && answer.Len()+len(block.Text) <= 64<<10 {
+					answer.WriteString(block.Text)
+				}
+			}
+			candidate.Answer = answer.String()
+		}
+		if candidate.Metrics.InputTokens != nil && p.InputPriceMicrosPerMillion > 0 && p.OutputPriceMicrosPerMillion > 0 {
+			if input >= 0 && output >= 0 && input <= 1_000_000_000 && output <= 1_000_000_000 &&
+				p.InputPriceMicrosPerMillion <= 1_000_000_000 && p.OutputPriceMicrosPerMillion <= 1_000_000_000 {
+				cost := (input*p.InputPriceMicrosPerMillion + output*p.OutputPriceMicrosPerMillion + 999_999) / 1_000_000
+				candidate.Metrics.CostMicrosUSD = &cost
+			}
+		}
 		if d.poisoned {
 			return candidate, errors.New("isolated backend cleanup failure")
 		}

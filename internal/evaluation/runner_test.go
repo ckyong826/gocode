@@ -48,3 +48,14 @@ func TestE111_RunnerBudgetAndPolicy(t *testing.T) {
 		t.Fatal("tool budget not enforced")
 	}
 }
+
+func TestE114_CandidateCannotAssignItsOwnGrade(t *testing.T) {
+	f := fixture(t, "E02")
+	run := func(context.Context, Task) (Candidate, error) {
+		return Candidate{Files: maps.Clone(f.Workspace), Status: Passed}, nil
+	}
+	report, err := Run(context.Background(), []fixtures.Case{f}, Options{Repeats: 1, Timeout: time.Second, ToolLimit: 30}, run, nil)
+	if err != nil || report.Attempts[0].Status != InfrastructureFailed {
+		t.Fatal("candidate assigned its own passing grade")
+	}
+}
