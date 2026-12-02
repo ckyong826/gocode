@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -99,13 +100,38 @@ func TestExplicitUpdateDecision(t *testing.T) {
 	}
 }
 
-func TestInvalidCacheNeverBlocksNotice(t *testing.T) {
+func TestInvalidCacheAndDevBuild(t *testing.T) {
 	dir := t.TempDir()
-	_ = filepath.Join(dir, "update-check.json")
+	if err := os.WriteFile(filepath.Join(dir, "update-check.json"), []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := notice(context.Background(), "v0.1.0", dir, time.Now(), func(context.Context) (string, error) {
+		return "v0.2.0", nil
+	}); !strings.Contains(got, "v0.2.0") {
+		t.Fatal("invalid cache prevented check:", got)
+	}
 	if got := notice(context.Background(), "dev", dir, time.Now(), func(context.Context) (string, error) {
 		t.Fatal("dev must never check network")
 		return "", nil
 	}); got != "" {
 		t.Fatal(got)
+	}
+}
+
+func TestExplicitUpdateFailureAndOptOut(t *testing.T) {
+	t.Setenv("GOCODE_NO_UPDATE_CHECK", "1")
+	dir := t.TempDir()
+	if got := Notice(context.Background(), "v0.1.0", dir); got != "" {
+		t.Fatal(got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "update-check.json")); !os.IsNotExist(err) {
+		t.Fatal("disabled check wrote cache")
+	}
+	want := errors.New("installer failure")
+	changed, err := perform(context.Background(), "v0.1.0", func(context.Context) (string, error) {
+		return "v0.2.0", nil
+	}, func(context.Context, string) error { return want })
+	if changed || !errors.Is(err, want) {
+		t.Fatal("failed update reported success")
 	}
 }

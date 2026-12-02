@@ -22,8 +22,8 @@ try {
         Copy-Item -LiteralPath (Join-Path $ReleaseDirectory "$archive.sha256") -Destination $checksum
     } else {
         $base = "https://github.com/ckyong826/gocode/releases/download/$Version"
-        Invoke-WebRequest -UseBasicParsing -Uri "$base/$archive" -OutFile $zip
-        Invoke-WebRequest -UseBasicParsing -Uri "$base/$archive.sha256" -OutFile $checksum
+        Invoke-WebRequest -UseBasicParsing -Uri "$base/$archive" -OutFile $zip -TimeoutSec 120
+        Invoke-WebRequest -UseBasicParsing -Uri "$base/$archive.sha256" -OutFile $checksum -TimeoutSec 30
     }
     $line = (Get-Content -LiteralPath $checksum -Raw).Trim()
     $parts = $line -split '\s+'

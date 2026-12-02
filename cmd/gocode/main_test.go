@@ -35,3 +35,17 @@ func TestReleaseVersionIncludesBuildIdentity(t *testing.T) {
 		t.Fatalf("missing build identity misrepresented: %s", got)
 	}
 }
+
+func TestDevelopmentUpdateRequiresStableBuild(t *testing.T) {
+	var out, diagnostics bytes.Buffer
+	if releaseVersion != "dev" {
+		t.Skip("source-build test")
+	}
+	if code := run(context.Background(), []string{"update"}, &out, &diagnostics); code != 1 || !strings.Contains(diagnostics.String(), "stable release") {
+		t.Fatalf("development update: %d %s", code, diagnostics.String())
+	}
+	diagnostics.Reset()
+	if code := run(context.Background(), []string{"update", "extra"}, &out, &diagnostics); code != 2 {
+		t.Fatalf("update accepted unexpected argument: %d", code)
+	}
+}

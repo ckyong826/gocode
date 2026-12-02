@@ -25,8 +25,8 @@ if [[ -n "$assets" ]]; then
     cp -- "$assets/$archive" "$assets/$archive.sha256" "$work/"
 else
     base="https://github.com/ckyong826/gocode/releases/download/$version"
-    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --output "$work/$archive" "$base/$archive"
-    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --output "$work/$archive.sha256" "$base/$archive.sha256"
+    curl --fail --silent --show-error --location --connect-timeout 10 --max-time 120 --proto '=https' --proto-redir '=https' --output "$work/$archive" "$base/$archive"
+    curl --fail --silent --show-error --location --connect-timeout 10 --max-time 120 --proto '=https' --proto-redir '=https' --output "$work/$archive.sha256" "$base/$archive.sha256"
 fi
 # Check the digest for exactly the expected filename; never follow arbitrary
 # paths from a downloaded checksum file.
