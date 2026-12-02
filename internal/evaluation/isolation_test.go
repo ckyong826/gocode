@@ -59,7 +59,7 @@ func TestE117_IsolatedCandidateAndGrader(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := "printf %s '" + f.Reference["sum.go"] + "' > sum.go"
-	call := provider.ToolCall{ID: "shell", Name: "shell", ArgumentsJSON: "{\"command\":"+strconv.Quote(command)+"}"}
+	call := provider.ToolCall{ID: "shell", Name: "shell", ArgumentsJSON: "{\"command\":" + strconv.Quote(command) + "}"}
 	user := provider.UserMessage(f.Prompt)
 	assistant := provider.Message{Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentToolCall, Call: call}}}
 	result := provider.Message{Role: provider.RoleTool, Content: []provider.ContentBlock{{Kind: provider.ContentToolResult, Result: provider.ToolResult{
