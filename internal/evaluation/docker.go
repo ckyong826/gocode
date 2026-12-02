@@ -30,6 +30,7 @@ var errSnapshot = errors.New("candidate snapshot violates file policy")
 // Container isolation is not a defense against a compromised kernel/daemon.
 type Docker struct {
 	path, image, user string
+	poisoned          bool
 }
 
 func NewDocker(image string) (*Docker, error) {
@@ -61,7 +62,7 @@ func (d *Docker) createArgs(name, root, command string, readonly bool) []string 
 	}
 	return []string{"create", "--name", name, "--pull", "never", "--network", "none",
 		"--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--pids-limit", "128", "--memory", "768m", "--cpus", "1", "--user", d.user,
+		"--pids-limit", "128", "--ulimit", "fsize=2097152:2097152", "--memory", "768m", "--cpus", "1", "--user", d.user,
 		"--tmpfs", "/tmp:rw,nosuid,nodev,exec,size=512m", "--mount", mount, "--workdir", "/workspace",
 		"--env", "HOME=/tmp", "--env", "GOCACHE=/tmp/go-cache", "--env", "GOPATH=/tmp/go",
 		"--env", "GOPROXY=off", "--env", "GOSUMDB=off", "--env", "GOTOOLCHAIN=local",
@@ -82,20 +83,34 @@ func (d *Docker) remove(name string) error {
 // create before start so the exact owned container is known on cancellation.
 // Cleanup is completed before returning; a failed cleanup is infrastructure failure.
 func (d *Docker) execute(ctx context.Context, root, command string, readonly bool, stdout, stderr io.Writer) (exit int, err error) {
+	if d.poisoned {
+		return -1, errors.New("isolation backend unavailable after cleanup failure")
+	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return -1, err
 	}
 	name := "gocode-eval-" + hex.EncodeToString(nonce[:])
-	defer func() { err = errors.Join(err, d.remove(name)) }()
+	defer func() {
+		if cleanup := d.remove(name); cleanup != nil {
+			d.poisoned = true
+			err = errors.Join(err, cleanup)
+		}
+	}()
 	if strings.ContainsAny(root, ",\r\n") {
 		return -1, errors.New("unsupported workspace mount path")
 	}
-	out, err := d.command(ctx, d.createArgs(name, root, command, readonly)...).Output()
+	createCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := d.command(createCtx, d.createArgs(name, root, command, readonly)...).Output()
 	if err != nil || !containerID.MatchString(strings.TrimSpace(string(out))) {
+		d.poisoned = true
 		return -1, errors.New("isolated container creation failed")
 	}
 	id := strings.TrimSpace(string(out))
+	if err := ctx.Err(); err != nil {
+		return -1, err
+	}
 	cmd := d.command(ctx, "start", "-a", id)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	startErr := cmd.Run()

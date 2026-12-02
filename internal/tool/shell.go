@@ -116,8 +116,10 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 			stdout.report, stderr.report = report("stdout"), report("stderr")
 		}
 		exit := -1
+		hasExit := false
 		if s.config.Run != nil {
 			exit, err = s.config.Run(runCtx, command, &stdout, &stderr)
+			hasExit = exit >= 0
 			if err == nil && exit < 0 {
 				err = errors.New("shell backend returned invalid exit status")
 			}
@@ -129,6 +131,7 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 			err = runProcess(runCtx, cmd)
 			if cmd.ProcessState != nil {
 				exit = cmd.ProcessState.ExitCode()
+				hasExit = true
 			}
 		}
 		stdout.flush(true)
@@ -146,7 +149,7 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 			result.Failure = FailureCancelled
 		case result.TimedOut:
 			result.Failure = FailureTimeout
-		case err != nil && exit == -1:
+		case err != nil && !hasExit:
 			result.Failure = FailureLaunch
 		case errors.As(err, &exitErr) || (err == nil && exit != 0):
 			result.Failure = FailureExit
@@ -158,7 +161,7 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 			return Outcome{}, errors.New("cannot encode shell result")
 		}
 		outcome := success(string(data))
-		if exit != -1 {
+		if hasExit {
 			outcome.ExitCode = &exit
 		}
 		if result.Failure != "" {
