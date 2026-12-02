@@ -49,15 +49,16 @@ $env:DEEPSEEK_API_KEY = Read-Host "DeepSeek API key" -MaskInput
 
 Use PowerShell 7.2+ for masked input. Linux: build with `go build -o gocode ./cmd/gocode` and configure the environment in your shell. DeepSeek defaults to deepseek-flash. OpenAI requires OPENAI_API_KEY and GOCODE_MODEL (or --model). Flags precede a positional prompt.
 
-In the TUI, Enter submits, Ctrl+J or Alt+Enter inserts a newline, left/right edit, up/down recall prompts, PgUp/PgDn scroll. The agent streams text, reasoning when enabled, tool activity and bounded shell stdout/stderr. Each call retains its own output streams and final outcome without duplicating streamed text. The approval screen shows exact arguments and old/new text for edits; y permits the displayed call, n denies. Page through long requests before approving. Windows shell processes are assigned to a Job Object before executing; Linux uses a process group. Neither is a security sandbox. Esc or Ctrl+C cancels an active run; Ctrl+D cancels and exits after cleanup. /exit or Ctrl+C exits while idle.
+In the TUI, type `/` to discover commands, use Up/Down to select and Tab to complete. Enter completes a partial suggestion before submitting; an exact command can be submitted with Enter. Esc closes suggestions without clearing the draft. Enter sends a prompt, Ctrl+J or Alt+Enter inserts a newline, Up/Down moves between wrapped input lines and recalls history at the edges, Home/End or Ctrl+A/E moves to line edges, Alt+Left/Right moves by word, and PgUp/PgDn scrolls the transcript. Unsent drafts survive history recall. You may edit a draft during a run, but Enter does not submit it until the agent is idle. Ctrl+C clears a nonempty idle draft, interrupts an active run, or exits while idle with an empty draft. The agent streams text, reasoning when enabled, and tool activity. Each call shows its command or file path, requested/approval/completion state, exit code when available, and bounded stdout/stderr previews. Ctrl+O or /details expands the bounded arguments and output; final results replace provisional streaming output without duplication. Compact mode keeps recent live output and a short completed preview. The approval screen shows exact arguments and old/new text for edits; y permits the displayed call, n denies. Page through long requests before approving. Windows shell processes are assigned to a Job Object before executing; Linux uses a process group. Neither is a security sandbox. Esc or Ctrl+C cancels an active run; Ctrl+D cancels and exits after cleanup. /exit or Ctrl+C exits while idle.
 
 | Command | Action |
 | --- | --- |
 | /help | Show available commands and keys |
 | /new | Start a new local session |
-| /resume ID | Restore a session for the current workspace |
+| /resume [ID] | Browse sessions for this workspace, or restore a specific ID |
 | /model [name] | Show or change model within the current provider |
 | /thinking on/off | Configure DeepSeek thinking mode |
+| /details | Toggle expanded tool and reasoning details |
 | /status | Show session, workspace, model, permission mode and context |
 | /exit | Exit while idle |
 

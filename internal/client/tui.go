@@ -141,7 +141,7 @@ func (m *terminalModel) restoreView() {
 	m.resetMenu()
 	m.contextBytes = -1
 	m.usage = m.session.usage
-	m.appendLog("Session " + m.session.id + "\n")
+	m.appendLog("Workspace: " + m.cfg.cwd + "\nSession: " + m.session.id + "\n")
 	m.appendLog("Local session history includes prompts, reasoning and tool results. Do not enter secrets.\n")
 	if string(m.cfg.mode) == "full-access" {
 		m.appendLog("Warning: full-access permits unsandboxed shell commands and file changes.\n")
@@ -300,6 +300,21 @@ func (m *terminalModel) command(text string) tea.Cmd {
 }
 
 func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	// When reading older output, new stream events should not pull the
+	// viewport toward the newest activity. Follow the tail only at scroll 0.
+	if m.scroll > 0 {
+		switch msg.(type) {
+		case nextEvent, startupNotice, localIOFinished:
+			width := max(1, m.width-2)
+			before := len(m.transcript.lines(width, m.verbose))
+			defer func() {
+				if m.scroll > 0 {
+					after := len(m.transcript.lines(width, m.verbose))
+					m.scroll = min(max(0, m.scroll+after-before), max(0, after-1))
+				}
+			}()
+		}
+	}
 	switch msg := msg.(type) {
 	case startupNotice:
 		if msg != "" {
@@ -461,7 +476,9 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scroll = min(m.scroll, len(m.transcript.lines(max(1, m.width-2), m.verbose)))
 			return m, nil
 		}
-		if m.run != nil {
+		// The composer stays editable during execution. Enter never queues
+		// or submits a second prompt while the existing turn owns the agent.
+		if m.run != nil && msg.Type == tea.KeyEnter && !msg.Alt {
 			return m, nil
 		}
 		if m.menuKey(msg) {
@@ -621,7 +638,7 @@ func (m *terminalModel) View() string {
 		footer := strings.Join(styleLines(mutedStyle, wrapLines("PgUp/PgDn · y allow on last page · n deny · Esc cancel", max(1, m.width-2))), "\n")
 		return header + "\n" + strings.Join(lines[from:min(len(lines), from+n)], "\n") + "\n" + footer + "\n"
 	}
-	status := fmt.Sprintf("%s | %s | context %s", m.cfg.model, m.cfg.mode, m.contextStatus())
+	status := fmt.Sprintf("%s/%s | %s | context %s", m.cfg.dialect, m.cfg.model, m.cfg.mode, m.contextStatus())
 	if m.usage.Known {
 		status += fmt.Sprintf(" | last usage %d in / %d out", m.usage.InputTokens, m.usage.OutputTokens)
 	}
@@ -632,27 +649,35 @@ func (m *terminalModel) View() string {
 		status += " | near budget"
 	}
 	width, height := max(20, m.width), max(8, m.height)
-	inputLines := m.composerLines(min(6, max(1, height/3)))
+	var activity []string
 	if m.io != nil {
-		inputLines = wrapLines(m.activity+" · local I/O", width-2)
+		activity = wrapLines(m.activity+" · local I/O", width-2)
 	} else if m.run != nil {
 		frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-		inputLines = wrapLines(fmt.Sprintf("%s %s · %s · Esc cancel", frames[m.frame%len(frames)], m.activity, time.Since(m.started).Truncate(time.Second)), width-2)
+		activity = wrapLines(fmt.Sprintf("%s %s · %s · Esc cancel", frames[m.frame%len(frames)], m.activity, time.Since(m.started).Truncate(time.Second)), width-2)
 	}
-	inputLines = inputLines[:min(len(inputLines), max(1, height-4))]
-	menu := m.menuLines(width-2, max(0, min(8, height-len(inputLines)-4)))
+	if len(activity) > 2 {
+		activity = activity[:2]
+	}
+	inputLines := m.composerLines(min(6, max(1, (height-len(activity))/3)))
+	menu := m.menuLines(width-2, max(0, min(8, height-len(inputLines)-len(activity)-4)))
 	lines := m.transcript.lines(width-2, m.verbose)
 	end := max(0, len(lines)-min(m.scroll, max(0, len(lines)-1)))
-	start := max(0, end-max(0, height-len(inputLines)-len(menu)-3))
+	start := max(0, end-max(0, height-len(inputLines)-len(menu)-len(activity)-3))
 	footer := "Enter send · / commands · Ctrl+J newline · Ctrl+O details"
 	if len(menu) != 0 {
 		footer = "↑↓ select · Tab/Enter complete · Esc close"
+	} else if m.run != nil {
+		footer = "Draft while running · Enter waits for idle · Esc cancel"
+	} else if m.io != nil {
+		footer = "Finishing local I/O · Esc cancel"
 	} else if m.scroll > 0 {
 		footer = "Scrolled · PgDn return to latest · Ctrl+O details"
 	}
 	var view []string
 	view = append(view, renderHeader("GoCode  ·  "+terminalText(status), width))
 	view = append(view, lines[start:end]...)
+	view = append(view, styleLines(mutedStyle, activity)...)
 	view = append(view, renderInput(strings.Join(inputLines, "\n")))
 	view = append(view, menu...)
 	view = append(view, renderFooter(footer, width))

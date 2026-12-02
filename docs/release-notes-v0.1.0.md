@@ -16,6 +16,6 @@ Initial supported packages: Windows amd64 ZIP and Linux amd64 tar.gz. Each candi
 
 ## Known limitations
 
-Normal shell execution is unsandboxed and runs with the user's OS authority. Cancellation cannot undo completed changes. Sessions are sensitive local data, not encrypted. Terminal wrapping and slash-command completion are MVP limitations. Context measurement is not exact tokenization. Docker evaluation is limited to trusted disposable Linux environments and is not a hostile-code security service.
+Normal shell execution is unsandboxed and runs with the user's OS authority. Cancellation cannot undo completed changes. Sessions are sensitive local data, not encrypted. Terminal input now supports slash-command completion, multiline navigation and a workspace session picker. Compact tool history shows commands/paths, status and bounded output; Ctrl+O expands details. Real terminal rendering and usability still require manual verification, including Windows and narrow terminals. Context measurement is not exact tokenization. Docker evaluation is limited to trusted disposable Linux environments and is not a hostile-code security service.
 
 Actual live model baseline, credentialed thinking-mode/manual terminal verification, vulnerability review and final release approval remain release gates. Reference controls validate the grader, not model capability. No performance or security guarantee is claimed.

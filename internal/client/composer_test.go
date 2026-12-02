@@ -5,9 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/scripted"
 	"github.com/ckyong826/gocode/internal/tool"
@@ -164,5 +166,57 @@ func TestE206_ApprovalNarrowViewPreservesExactArguments(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(m.approvalLines(), ""), "go test ./...") || !strings.Contains(strings.Join(m.approvalLines(), ""), "Original arguments") {
 		t.Fatal("approval lost exact action")
+	}
+}
+
+func TestE207_DraftDuringRunAndStableScrolledView(t *testing.T) {
+	m := &terminalModel{width: 80, height: 24, started: time.Now(), historyIndex: 0}
+	run := &runHandle{}
+	m.run = run
+	for i := 0; i < 30; i++ {
+		m.appendLog("older activity")
+	}
+	m.scroll = 10
+	before := len(m.transcript.lines(78, false)) - m.scroll
+	m.Update(nextEvent{run: run, event: clientEvent{agent: agent.AgentEvent{Type: agent.TextDelta, Text: "new answer"}}})
+	if len(m.transcript.lines(78, false))-m.scroll != before {
+		t.Fatal("new activity moved scrolled viewport")
+	}
+	typeText(m, "next prompt")
+	key(m, tea.KeyEnter)
+	if string(m.input) != "next prompt" || m.run != run || m.io != nil {
+		t.Fatal("draft was submitted or lost during active run")
+	}
+	if !strings.Contains(ansi.Strip(m.View()), "next prompt") {
+		t.Fatal("active run hid composer")
+	}
+	m.run = nil
+	if string(m.input) != "next prompt" {
+		t.Fatal("draft lost after completion")
+	}
+}
+
+func TestE208_RenderedUXExamples(t *testing.T) {
+	m := &terminalModel{width: 80, height: 24, cfg: config{model: "deepseek-flash", mode: tool.ModeDefault, contextBytes: agent.DefaultContextBytes}}
+	m.appendEntry(entryUser, "Fix login validation")
+	m.transcript.requestTool(provider.ToolCall{ID: "r", Name: "read", ArgumentsJSON: `{"path":"auth/login.go"}`})
+	m.transcript.finishTool("r", "succeeded", "func validate() { ... }")
+	m.transcript.requestTool(provider.ToolCall{ID: "s", Name: "shell", ArgumentsJSON: `{"command":"go test ./..."}`})
+	m.transcript.finishTool("s", "succeeded", `{"stdout":"ok auth","stderr":"","exit_code":0}`)
+	m.appendEntry(entryAnswer, "Validation fixed. Tests passed.")
+	typeText(m, "/re")
+	for _, size := range [][2]int{{80, 24}, {40, 12}, {24, 8}} {
+		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		view := m.View()
+		lines := strings.Split(strings.TrimSuffix(view, "\n"), "\n")
+		if len(lines) > size[1] {
+			t.Fatalf("view has %d rows at height %d", len(lines), size[1])
+		}
+		for _, line := range lines {
+			if ansi.StringWidth(line) > size[0] {
+				t.Fatalf("view exceeds width %d: %q", size[0], line)
+			}
+		}
+		t.Logf("Rendered model view %dx%d:\n%s", size[0], size[1], ansi.Strip(view))
 	}
 }
