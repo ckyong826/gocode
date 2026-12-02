@@ -34,8 +34,8 @@ jobs:
           GOPROXY: https://proxy.golang.org
           GOSUMDB: sum.golang.org
         run: go mod download
-      - name: Report dependency metadata changes
-        run: git diff -- go.mod go.sum
+      - name: Require committed dependency metadata
+        run: git diff --exit-code -- go.mod go.sum
       - name: Check formatting
         shell: pwsh
         run: |
@@ -170,6 +170,33 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Reinstall failed" }
           }
           if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Reinstall mismatch" }
+      - name: Verify Windows running-image update and recovery
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $assets = Join-Path $env:RUNNER_TEMP "gocode-dist"
+          $dest = Join-Path $env:RUNNER_TEMP "gocode running update"
+          New-Item -ItemType Directory -Path $dest | Out-Null
+          $exe = Join-Path $dest "gocode.exe"
+          $source = Join-Path $env:RUNNER_TEMP "hold.go"
+          @'
+          package main
+          import "time"
+          func main() { time.Sleep(2*time.Minute) }
+          '@ | Set-Content -LiteralPath $source -Encoding ascii
+          go build -mod=readonly -o $exe $source
+          if ($LASTEXITCODE -ne 0) { throw "Cannot build running-image fixture" }
+          $process = Start-Process -FilePath $exe -PassThru
+          try {
+            if ($process.HasExited) { throw "Running-image fixture unexpectedly exited" }
+            ./scripts/install.ps1 -Version $env:GOCODE_BUILD_VERSION -InstallDirectory $dest -ReleaseDirectory $assets -NoPath
+            $identity = & $exe --version
+            if ($LASTEXITCODE -ne 0 -or $identity -ne "gocode $env:GOCODE_BUILD_VERSION (commit $env:GITHUB_SHA)") { throw "Running-image replacement failed" }
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id; $process.WaitForExit() }
+            $process.Dispose()
+            Get-ChildItem -LiteralPath $dest -Filter ".gocode-previous-*.exe" | Remove-Item -Force
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: gocode-${{ matrix.os }}-amd64
