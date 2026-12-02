@@ -101,3 +101,7 @@ The interactive transcript renders assistant Markdown with Glamour, shows a live
 ```powershell
 .\gocode.exe --provider deepseek --thinking
 ```
+
+### Approval-free workspace exploration
+
+The agent can use native `read` (file content), `list` (directory contents), and `search` (literal text matches with file and line numbers) without asking permission. Prefer these tools to `ls`, `Get-ChildItem`, `rg`, `grep` and similar shell commands. Writes, edits and arbitrary shell execution still require approval in default mode. Read-only mode denies mutation and shell. Approval appears above the composer; page through exact arguments, then press `y` to allow, `n` to deny or Esc to cancel. The mascot stays in the top-left header.

@@ -15,6 +15,7 @@ const maxExploreEntries = 2000
 const maxSearchFiles = 200
 const maxSearchMatches = 100
 const maxSearchDepth = 16
+const maxSearchBytes = 16 << 20
 
 func directoryArg(a Arguments) (string, error) {
 	path, err := a.RequiredString("path")
@@ -113,13 +114,14 @@ func (w workspace) prepareSearch(a Arguments) (Operation, error) {
 	return func(ctx context.Context) (Outcome, error) {
 		var out strings.Builder
 		files, matches, entriesLeft := 0, 0, maxExploreEntries
+		bytesRead := 0
 		truncated := false
 		var walk func(string, int) error
 		walk = func(dir string, depth int) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if depth > maxSearchDepth || entriesLeft <= 0 || files >= maxSearchFiles || matches >= maxSearchMatches {
+			if depth > maxSearchDepth || entriesLeft <= 0 || files >= maxSearchFiles || bytesRead >= maxSearchBytes || matches >= maxSearchMatches {
 				truncated = true
 				return nil
 			}
@@ -133,7 +135,7 @@ func (w workspace) prepareSearch(a Arguments) (Operation, error) {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				if files >= maxSearchFiles || matches >= maxSearchMatches || out.Len() >= maxReadBytes-128 {
+				if files >= maxSearchFiles || bytesRead >= maxSearchBytes || matches >= maxSearchMatches || out.Len() >= maxReadBytes-128 {
 					truncated = true
 					break
 				}
@@ -145,8 +147,11 @@ func (w workspace) prepareSearch(a Arguments) (Operation, error) {
 					continue
 				}
 				if entry.IsDir() {
-					if err := walk(rel, depth+1); err != nil && ctx.Err() != nil {
-						return ctx.Err()
+					if err := walk(rel, depth+1); err != nil {
+						if ctx.Err() != nil {
+							return ctx.Err()
+						}
+						truncated = true
 					}
 					continue
 				}
@@ -156,9 +161,14 @@ func (w workspace) prepareSearch(a Arguments) (Operation, error) {
 				files++
 				content, err := w.read(ctx, rel)
 				if err != nil {
+					truncated = true
 					continue
 				}
+				bytesRead += len(content)
 				for i, line := range strings.Split(content, "\n") {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
 					if !strings.Contains(line, query) {
 						continue
 					}

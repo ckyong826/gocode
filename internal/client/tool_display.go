@@ -152,6 +152,7 @@ func toolTarget(call provider.ToolCall) string {
 	var args struct {
 		Command string `json:"command"`
 		Path    string `json:"path"`
+		Query   string `json:"query"`
 	}
 	if json.Unmarshal([]byte(call.ArgumentsJSON), &args) != nil {
 		return "Arguments unavailable in preview (Ctrl+O)"
@@ -159,7 +160,9 @@ func toolTarget(call provider.ToolCall) string {
 	switch call.Name {
 	case "shell":
 		return args.Command
-	case "read", "write", "edit", "list", "search":
+	case "search":
+		return fmt.Sprintf("%q in %s", args.Query, args.Path)
+	case "read", "write", "edit", "list":
 		return args.Path
 	}
 	return ""

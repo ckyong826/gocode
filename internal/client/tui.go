@@ -749,7 +749,7 @@ func (m *terminalModel) conversationLayout() conversationLayout {
 	}
 	input := m.composerLines(min(6, max(1, (height-len(layout.activity)-m.mascotHeight()-len(layout.popup))/3)))
 	if m.approval != nil {
-		input = []string{ansi.Truncate("› "+string(m.input), width-2, "…")}
+		input = []string{ansi.Truncate("› "+strings.ReplaceAll(string(m.input), "\n", " "), width-2, "…")}
 	}
 	layout.panel = renderInput(strings.Join(input, "\n"))
 	panelHeight := strings.Count(layout.panel, "\n") + 1
