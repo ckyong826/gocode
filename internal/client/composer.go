@@ -188,7 +188,7 @@ func composerLayout(input []rune, width int) ([]string, []cursorPoint) {
 	return lines, points
 }
 
-func (m *terminalModel) composerWidth() int { return max(2, m.width-4-m.mascotWidth()) }
+func (m *terminalModel) composerWidth() int { return max(2, m.width-5-m.mascotWidth()) }
 
 func (m *terminalModel) moveVertical(delta int) bool {
 	_, points := composerLayout(m.input, m.composerWidth())
