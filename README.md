@@ -6,6 +6,38 @@ A local-first coding harness written in Go. Go 1.23 or newer.
 
 Windows amd64 and Linux amd64 packages are produced by the CI packaging job after tests pass. Download the matching archive and its `.sha256` file from the approved run's artifacts, verify its SHA-256, and extract to a folder you control. No public v0.1.0 release is published yet. `gocode --version` prints version and build commit without credentials. The evaluator remains a separate source-built tool; see [evaluation](docs/phase-1d-evaluation.md) and [release readiness](docs/phase-1e-release.md).
 
+## Install from the terminal (planned for the approved release)
+
+GoCode uses a native executable; no Go compiler, Node.js, Docker, administrator rights or package manager is required for ordinary CLI use. Only Windows amd64 and Linux amd64 are supported by these installers. The shell tool requires Bash on Linux or PowerShell on Windows. Docker is needed only for isolated evaluation.
+
+**The commands below are release instructions for v0.1.0 after the maintainer publishes that tag and its matching assets. They will not work before publication.** Inspect the installer source before running it. The explicit version prevents accidentally selecting a different release.
+
+Linux (Bash):
+
+```bash
+curl -fsSLo /tmp/gocode-install.sh https://raw.githubusercontent.com/ckyong826/gocode/v0.1.0/scripts/install.sh
+bash /tmp/gocode-install.sh v0.1.0
+export PATH="$HOME/.local/bin:$PATH"
+gocode --version
+```
+
+Add the PATH export to your shell's startup file if needed. The installer deliberately does not modify shell configuration files. It uses curl, tar and sha256sum.
+
+Windows (64-bit PowerShell):
+
+```powershell
+$installer = Join-Path $env:TEMP "gocode-install.ps1"
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/ckyong826/gocode/v0.1.0/scripts/install.ps1 -OutFile $installer
+& $installer -Version v0.1.0
+gocode --version
+```
+
+The installer installs to `%LOCALAPPDATA%\GoCode\bin` and adds that directory to the user and current process PATH. If script execution is blocked by your local policy, use the archive installation method instead; do not disable your organization's security policy. Linux installs to `~/.local/bin`.
+
+Both scripts download version-specific release assets, check the published SHA-256, extract only the native executable, verify its version/build identity, and replace the previous executable only after verification. Close GoCode before reinstalling on Windows. Upgrade by running the installer from the newer approved tag with that version; no background auto-update. A checksum detects corruption but is not an independent signature or protection against a compromised publisher.
+
+To uninstall, remove the installed executable and optionally its PATH entry. Configuration and sessions remain intact. For manual archive installation or CI candidates, download the corresponding archive/checksum, verify using `sha256sum` on Linux or `Get-FileHash -Algorithm SHA256` on Windows, extract and add its folder to PATH.
+
 ## Start an interactive session (Phase 1C)
 
 ```powershell

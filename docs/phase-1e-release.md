@@ -25,3 +25,9 @@ The destination must not exist. Source builds report dev; --version requires no 
 - Finish installation/troubleshooting and release notes, then maintainer approves tag and publication.
 
 No macOS or arm64 claim. No auto-updater, installer framework, new agent capability, or published release in this increment.
+
+## Native command-line installation
+
+Use the same versioned release assets as packaging, not a second distribution pipeline. Linux Bash and Windows PowerShell installers are pinned to the requested release version. They download the archive and checksum, validate the expected filename/digest, extract only the executable to a temporary file in the destination, verify its version and replace the installed executable. Linux leaves shell startup files untouched; Windows adds the user PATH entry unless NoPath is set. No elevation, package registry, auto-update service or Go/Node runtime. Local asset overrides exist for credential-free CI tests of the real installer; CI verifies initial install, rejection of a corrupt checksum without replacing the executable, and reinstall. The hosted download path and Windows user PATH mutation are not exercised in CI. GitHub release tag and assets must be published together after maintainer approval; no release exists yet. Checksums are integrity checks, not cryptographic signatures.
+
+Distribution also requires a maintainer-approved project license and any applicable third-party attribution/notice files. The repository currently has no declared license; do not assume public visibility grants redistribution rights.
