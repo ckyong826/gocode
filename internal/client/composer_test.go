@@ -1,0 +1,114 @@
+package client
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/ckyong826/gocode/internal/provider"
+	"github.com/ckyong826/gocode/internal/tool"
+)
+
+func key(m *terminalModel, k tea.KeyType) {
+	m.Update(tea.KeyMsg{Type: k})
+}
+
+func typeText(m *terminalModel, text string) {
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(text)})
+}
+
+func TestE201_SlashDiscoveryAndCompletion(t *testing.T) {
+	m := &terminalModel{ctx: context.Background(), width: 80, height: 24}
+	typeText(m, "/")
+	view := ansi.Strip(m.View())
+	for _, command := range slashCommands {
+		if !strings.Contains(view, command.name) {
+			t.Fatalf("missing command %s: %s", command.name, view)
+		}
+	}
+	typeText(m, "re")
+	key(m, tea.KeyTab)
+	if string(m.input) != "/resume " || m.run != nil || m.io != nil {
+		t.Fatalf("completion executed a command or lost argument space: %q", m.input)
+	}
+	m.input, m.cursor = nil, 0
+	typeText(m, "/thinking ")
+	typeText(m, "o")
+	key(m, tea.KeyDown)
+	key(m, tea.KeyTab)
+	if string(m.input) != "/thinking off" {
+		t.Fatalf("argument completion: %q", m.input)
+	}
+	m.input, m.cursor = nil, 0
+	typeText(m, "/ex")
+	key(m, tea.KeyEnter)
+	if string(m.input) != "/exit" {
+		t.Fatal("partial command should complete, not exit")
+	}
+	key(m, tea.KeyEsc)
+	if string(m.input) != "/exit" || len(m.suggestions()) != 0 {
+		t.Fatal("Escape must close menu without deleting draft")
+	}
+}
+
+func TestE202_MultilineNavigationAndHistoryDraft(t *testing.T) {
+	m := &terminalModel{width: 80, height: 24, inputHistory: []string{"previous"}, historyIndex: 1}
+	typeText(m, "first\nsecond")
+	key(m, tea.KeyUp)
+	if m.cursor != 5 || string(m.input) != "first\nsecond" {
+		t.Fatalf("up did not navigate multiline input: %d %q", m.cursor, m.input)
+	}
+	key(m, tea.KeyHome)
+	if m.cursor != 0 {
+		t.Fatal("home should move to start of current line")
+	}
+	key(m, tea.KeyDown)
+	if m.cursor != 6 {
+		t.Fatal("down did not retain visual column")
+	}
+	m.input, m.cursor = []rune("draft"), 5
+	key(m, tea.KeyUp)
+	if string(m.input) != "previous" {
+		t.Fatal("history recall failed")
+	}
+	key(m, tea.KeyDown)
+	if string(m.input) != "draft" || m.cursor != 5 {
+		t.Fatal("history recall discarded draft")
+	}
+}
+
+func TestE203_CompactToolActivityShowsAction(t *testing.T) {
+	var tr transcript
+	tr.requestTool(provider.ToolCall{ID: "s", Name: "shell", ArgumentsJSON: `{"command":"go test ./..."}`})
+	tr.requestTool(provider.ToolCall{ID: "r", Name: "read", ArgumentsJSON: `{"path":"auth/login.go"}`})
+	tr.toolOutput(tool.OutputDelta{CallID: "s", Stream: "stdout", Text: strings.Repeat("line\n", 40) + "recent result"})
+	view := ansi.Strip(strings.Join(tr.lines(80, false), "\n"))
+	for _, want := range []string{"go test ./...", "auth/login.go", "recent result", "running"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("compact transcript lost %s: %s", want, view)
+		}
+	}
+	if strings.Count(view, "line\n") > 5 {
+		t.Fatal("live tool preview floods transcript")
+	}
+	tr.finishTool("s", "succeeded", `{"stdout":"ok","stderr":"","exit_code":0}`)
+	view = ansi.Strip(strings.Join(tr.lines(80, false), "\n"))
+	if !strings.Contains(view, "exit 0") || strings.Contains(view, "recent result") {
+		t.Fatal("final outcome not reconciled")
+	}
+}
+
+func TestE204_NarrowComposerAndMenuStayInsideViewport(t *testing.T) {
+	m := &terminalModel{width: 24, height: 8}
+	typeText(m, "/")
+	for _, line := range strings.Split(strings.TrimSuffix(m.View(), "\n"), "\n") {
+		if ansi.StringWidth(line) > m.width {
+			t.Fatalf("line exceeds terminal width: %q", line)
+		}
+	}
+	if n := len(strings.Split(strings.TrimSuffix(m.View(), "\n"), "\n")); n > m.height {
+		t.Fatalf("menu exceeds height: %d", n)
+	}
+}
