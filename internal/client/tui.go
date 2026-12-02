@@ -144,7 +144,7 @@ func (m *terminalModel) restoreView() {
 				} else if b.Kind == provider.ContentReasoning {
 					m.appendEntry(entryReasoning, b.Text)
 				} else if b.Kind == provider.ContentToolCall {
-					m.appendEntry(entryTool, b.Call.Name+" "+b.Call.ArgumentsJSON)
+					m.transcript.requestTool(b.Call)
 				}
 			}
 		case provider.RoleTool:
@@ -153,7 +153,7 @@ func (m *terminalModel) restoreView() {
 			if result.IsError {
 				status = "error"
 			}
-			m.appendEntry(entryOutput, "["+status+"] "+result.Content)
+			m.transcript.finishTool(result.CallID, status, result.Content)
 		}
 	}
 	m.historyIndex = len(m.inputHistory)
@@ -332,14 +332,14 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.appendEntry(entryAnswer, e.Text)
 			case agent.ToolRequested:
 				m.activity = "Tool requested: " + terminalText(e.Call.Name)
-				m.appendEntry(entryTool, e.Call.Name+" "+e.Call.ArgumentsJSON)
+				m.transcript.requestTool(e.Call)
 			case agent.ToolOutputDelta:
 				m.activity = "Running tool: " + e.Output.Stream
-				m.appendEntry(entryToolStream, e.Output.Text)
+				m.transcript.toolOutput(e.Output)
 			case agent.ToolCompleted:
 				m.clearApproval()
 				m.activity = "Tool " + string(e.Result.Status)
-				m.appendEntry(entryOutput, "["+string(e.Result.Status)+"] "+e.Result.Content)
+				m.transcript.finishTool(e.Result.CallID, string(e.Result.Status), e.Result.Content)
 			case agent.ContextMeasured:
 				m.contextBytes = e.ContextBytes
 			case agent.ModelUsage:

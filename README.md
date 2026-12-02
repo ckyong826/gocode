@@ -13,7 +13,7 @@ $env:DEEPSEEK_API_KEY = Read-Host "DeepSeek API key" -MaskInput
 
 Use PowerShell 7.2+ for masked input. Linux: build with `go build -o gocode ./cmd/gocode` and configure the environment in your shell. DeepSeek defaults to deepseek-flash. OpenAI requires OPENAI_API_KEY and GOCODE_MODEL (or --model). Flags precede a positional prompt.
 
-In the TUI, Enter submits, Ctrl+J or Alt+Enter inserts a newline, left/right edit, up/down recall prompts, PgUp/PgDn scroll. The agent streams text, reasoning when enabled, tool activity and bounded shell stdout/stderr. The approval screen shows exact arguments and old/new text for edits; y permits the displayed call, n denies. Page through long requests before approving. Windows shell processes are assigned to a Job Object before executing; Linux uses a process group. Neither is a security sandbox. Esc or Ctrl+C cancels an active run; Ctrl+D cancels and exits after cleanup. /exit or Ctrl+C exits while idle.
+In the TUI, Enter submits, Ctrl+J or Alt+Enter inserts a newline, left/right edit, up/down recall prompts, PgUp/PgDn scroll. The agent streams text, reasoning when enabled, tool activity and bounded shell stdout/stderr. Each call retains its own output streams and final outcome without duplicating streamed text. The approval screen shows exact arguments and old/new text for edits; y permits the displayed call, n denies. Page through long requests before approving. Windows shell processes are assigned to a Job Object before executing; Linux uses a process group. Neither is a security sandbox. Esc or Ctrl+C cancels an active run; Ctrl+D cancels and exits after cleanup. /exit or Ctrl+C exits while idle.
 
 | Command | Action |
 | --- | --- |
@@ -58,7 +58,7 @@ Bubble Tea is pinned; CI downloads verified modules before offline tests. No pai
 
 ### Styled transcript and provider reasoning (1C.7)
 
-The interactive transcript renders assistant Markdown with Glamour, shows a live activity spinner and separates reasoning, answers, tool requests and results. Ctrl+O switches between compact and expanded details. DeepSeek thinking is opt-in (`--thinking` or `/thinking on`); use `--thinking=false` or `/thinking off` to disable it. Start a new session if older non-thinking history is incompatible. Reasoning returned by DeepSeek is saved in local conversation history and sent back in subsequent thinking requests, including tool-call follow-ups. It is never added to metadata-only trace logs. Other providers may not expose reasoning; this adapter does not invent it. Model text is sanitized and renderer output permits styling only, not arbitrary terminal commands.
+The interactive transcript renders assistant Markdown with Glamour, shows a live activity spinner and separates reasoning, answers, tool requests and results. Ctrl+O switches between compact and expanded details. DeepSeek thinking is opt-in (`--thinking` or `/thinking on`); use `--thinking=false` or `/thinking off` to disable it. Completed older non-thinking turns are accepted; a thinking tool response without required reasoning is rejected before executing any tool. Reasoning returned by DeepSeek is saved in local conversation history and sent back in subsequent thinking requests, including tool-call follow-ups. It is never added to metadata-only trace logs. Other providers may not expose reasoning; this adapter does not invent it. Model text is sanitized and renderer output permits styling only, not arbitrary terminal commands.
 
 ```powershell
 .\gocode.exe --provider deepseek --thinking

@@ -4,7 +4,7 @@
 
 - 1C.1: executable composition, configuration flags and one-shot streaming.
 - 1C.2: bounded client event FIFO, one worker, one-shot correlated approval mailbox, terminal result independent of queue.
-- 1C.3: Bubble Tea message-driven terminal model. One receive command at a time consumes the active worker. Rendering does not own authorization. Plain streaming Markdown source, bounded display scrollback, multiline input/history, paginated original arguments and exact replacement preview. No full Markdown renderer, mouse support or general file diff engine.
+- 1C.3: Bubble Tea message-driven terminal model. One receive command at a time consumes the active worker. Rendering does not own authorization. Styled streaming Markdown via Glamour, bounded display scrollback, multiline input/history, paginated original arguments and exact replacement preview. No mouse support or general file diff engine. Terminal wrapping and slash completion remain MVP UX debt.
 - 1C.4: session storage is client-owned. Core returns normalized complete history rather than reconstructing it from UI deltas. Each prompt writes a begin record; complete records append only the new coherent turn. Failed/cancelled runs write abort when possible; no tool replay. A truncated final record is discarded and repaired; other malformed records fail. Exclusive lock prevents concurrent writers; stale lock requires manual confirmation/removal. Session cap is 32 MiB. A failed/aborted turn can have modified files; its incomplete model context is not resumed.
 - 1C.5: settings JSON (no key field), environment and flags; global, Git repository-root and workspace-root AGENTS.md are read in increasing precedence on each prompt. Each file is limited to 64 KiB; nested per-file discovery deferred. Instructions cannot grant tool access.
 - 1C.6: normalized request byte measurement/cap, warnings at 80%, last model usage if reported, built-in slash commands. No automatic compaction: preserve all complete tool pairs and requirements until explicit retention design. /new starts fresh. Future skills can extend command routing without importing UI into the agent.
@@ -43,11 +43,12 @@ C019–C021 verify Markdown rendering, compact/expanded transcript, terminal con
 - C023–C025 cover strict session records, existing Unix permissions and inactive tagged payloads.
 - C026 covers repository-root instruction discovery from a nested workspace; H005 checks canonical context measurement and typed overflow errors.
 - Core-to-client/UI imports are rejected by the architecture test. Transcript truncation is indicated; it does not delete session data.
-- Full CI and real-terminal acceptance remain required. Pending review: Windows process-tree ownership, asynchronous session I/O, bounded shell-output streaming, fault-injected persistence failure/recovery, and live reasoning-mode compatibility.
+- Full CI and real-terminal acceptance remain required. The following tests cover the implementation; real-terminal and credentialed thinking-mode acceptance remain separate.
 
 - C027 injects write, sync and size-cap failures after a simulated tool effect, verifying that only durable history resumes. O012 checks incompatible in-turn DeepSeek tool history before network transmission. Live provider acceptance is still separate.
 
 - Windows shell ownership uses a suspended process assigned to a Job Object before resume; a Windows integration test exercises normal exit and cancellation. Incompatible host job policies fail closed. This is process lifecycle containment, not a sandbox.
 
 - C028 verifies that local session I/O does not block resize and cancellation handling. Preparation, session switching and durable completion are serialized tasks; shutdown joins outstanding work before closing the session. OS filesystem calls themselves are not forcibly interruptible.
-- N014 checks actual incremental shell output before completion, including denied execution. Output deltas are bounded and transient; the final structured outcome remains authoritative and persisted.
+- N014 checks actual incremental shell output before completion, including denied execution. C029–C030 check call-correlated stdout/stderr, final reconciliation without duplicate output and display bounds. Output deltas are transient; the final structured outcome remains authoritative and persisted.
+- O013 checks missing thinking-mode reasoning cannot trigger a native tool side effect, and valid reasoning survives a real tool follow-up in fake HTTP integration. N015 checks a cancelled suspended Windows process is not resumed. The final check reduces the cancellation window; it cannot make OS resume atomic with cancellation.

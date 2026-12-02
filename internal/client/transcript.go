@@ -17,8 +17,6 @@ const (
 	entryAnswer
 	entryReasoning
 	entryTool
-	entryOutput
-	entryToolStream
 )
 
 type transcriptEntry struct {
@@ -27,6 +25,7 @@ type transcriptEntry struct {
 	cache        []string
 	cacheWidth   int
 	cacheVerbose bool
+	execution    *toolDisplay
 }
 
 type transcript struct {
@@ -44,7 +43,7 @@ func (t *transcript) add(kind entryKind, text string) {
 		return
 	}
 	n := len(t.entries)
-	if !t.boundary && n > 0 && t.entries[n-1].kind == kind && (kind == entryAnswer || kind == entryReasoning || kind == entryToolStream) {
+	if !t.boundary && n > 0 && t.entries[n-1].kind == kind && (kind == entryAnswer || kind == entryReasoning) {
 		e := &t.entries[n-1]
 		e.text = append(e.text, runes...)
 		e.cache = nil
@@ -53,17 +52,21 @@ func (t *transcript) add(kind entryKind, text string) {
 	}
 	t.boundary = false
 	t.size += len(runes)
+	t.trim()
+}
+
+func (t *transcript) trim() {
 	for t.size > maxDisplayRunes || len(t.entries) > 2048 {
 		t.truncated = true
 		first := &t.entries[0]
 		excess := t.size - maxDisplayRunes
-		if excess > 0 && excess < len(first.text) && len(t.entries) <= 2048 {
+		if first.execution == nil && excess > 0 && excess < len(first.text) && len(t.entries) <= 2048 {
 			first.text = append([]rune(nil), first.text[excess:]...)
 			first.cache = nil
 			t.size -= excess
 			break
 		}
-		t.size -= len(first.text)
+		t.size -= first.size()
 		t.entries[0] = transcriptEntry{}
 		t.entries = t.entries[1:]
 	}
@@ -144,19 +147,7 @@ func (t *transcript) render(e *transcriptEntry, width int, verbose bool) []strin
 	case entryUser:
 		return styleLines(headingStyle, wrapLines("› "+text, width))
 	case entryTool:
-		if !verbose {
-			name, _, _ := strings.Cut(text, " ")
-			text = "◆ " + name
-		} else {
-			text = "◆ " + text
-		}
-	case entryToolStream:
-		return styleLines(mutedStyle, wrapLines(text, width))
-	case entryOutput:
-		if !verbose {
-			text = ansi.Truncate(strings.ReplaceAll(text, "\n", " "), width, "…")
-		}
-		return styleLines(mutedStyle, wrapLines(text, width))
+		return styleLines(mutedStyle, wrapLines(e.execution.render(verbose), width))
 	}
 	return wrapLines(text, width)
 }

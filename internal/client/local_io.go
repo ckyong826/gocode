@@ -81,6 +81,7 @@ func (m *terminalModel) finishIO(task *localIO) tea.Cmd {
 		m.run = nil
 		m.clearApproval()
 		m.contextBytes, m.usage = result.contextBytes, m.session.usage
+		m.transcript.interruptTools()
 		m.appendLog("[" + string(result.runResult.Status) + "]")
 		if result.err != nil {
 			m.appendLog("Inspect workspace; failed turns are not replayed.")
