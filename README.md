@@ -2,6 +2,10 @@
 
 A local-first coding harness written in Go. Go 1.23 or newer.
 
+## Installation (release candidates)
+
+Windows amd64 and Linux amd64 packages are produced by the CI packaging job after tests pass. Download the matching archive and its `.sha256` file from the approved run's artifacts, verify its SHA-256, and extract to a folder you control. No public v0.1.0 release is published yet. `gocode --version` prints version and build commit without credentials. The evaluator remains a separate source-built tool; see [evaluation](docs/phase-1d-evaluation.md) and [release readiness](docs/phase-1e-release.md).
+
 ## Start an interactive session (Phase 1C)
 
 ```powershell
@@ -21,6 +25,7 @@ In the TUI, Enter submits, Ctrl+J or Alt+Enter inserts a newline, left/right edi
 | /new | Start a new local session |
 | /resume ID | Restore a session for the current workspace |
 | /model [name] | Show or change model within the current provider |
+| /thinking on/off | Configure DeepSeek thinking mode |
 | /status | Show session, workspace, model, permission mode and context |
 | /exit | Exit while idle |
 

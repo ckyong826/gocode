@@ -85,3 +85,42 @@ jobs:
         run: go run ./cmd/eval --help
       - name: Grade all reference controls (no model calls)
         run: go run ./cmd/eval --reference-control --image "$GOCODE_EVAL_TEST_IMAGE" --repeat 1 --out "$RUNNER_TEMP/eval-reference.json"
+
+  package:
+    name: Release candidate (${{ matrix.os }})
+    needs: [test, isolated-eval]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      GOCODE_BUILD_VERSION: v0.1.0-dev
+      CGO_ENABLED: "0"
+      GOARCH: amd64
+      GOPROXY: "off"
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Download and verify modules
+        env:
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+        run: go mod download
+      - name: Build and test extracted distribution
+        shell: pwsh
+        run: |
+          ./scripts/package.ps1 -Version $env:GOCODE_BUILD_VERSION -OutputDirectory (Join-Path $env:RUNNER_TEMP "gocode-dist") -ExpectedRevision $env:GITHUB_SHA
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gocode-${{ matrix.os }}-amd64
+          path: ${{ runner.temp }}/gocode-dist/*
+          if-no-files-found: error
+          retention-days: 14
