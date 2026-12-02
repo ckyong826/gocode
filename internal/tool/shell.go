@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -23,6 +24,9 @@ type ShellConfig struct {
 	PrefixArgs []string
 	Timeout    time.Duration
 	Env        []string // Nil inherits the parent environment; otherwise explicit child environment.
+	// Run is an optional trusted execution backend; it replaces local process launch.
+	// A nil error means a command exit (including nonzero); -1 means no exit code.
+	Run func(context.Context, string, io.Writer, io.Writer) (int, error)
 }
 
 type shellTool struct {
@@ -31,7 +35,10 @@ type shellTool struct {
 }
 
 func newShell(w workspace, cfg ShellConfig) (shellTool, error) {
-	if cfg.Executable == "" {
+	if cfg.Run != nil && (cfg.Executable != "" || len(cfg.PrefixArgs) != 0 || cfg.Env != nil) {
+		return shellTool{}, errors.New("custom shell backend conflicts with local process configuration")
+	}
+	if cfg.Run == nil && cfg.Executable == "" {
 		if len(cfg.PrefixArgs) != 0 {
 			return shellTool{}, errors.New("custom shell arguments require an executable")
 		}
@@ -94,11 +101,6 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 		}
 		runCtx, cancel := context.WithTimeout(ctx, s.config.Timeout)
 		defer cancel()
-		args := append(slices.Clone(s.config.PrefixArgs), command)
-		cmd := exec.CommandContext(runCtx, s.config.Executable, args...)
-		cmd.Dir = root
-		cmd.Env = s.config.Env
-		cmd.WaitDelay = time.Second
 		var stdout, stderr cappedOutput
 		if sink, ok := ctx.Value(outputSinkKey{}).(func(context.Context, string, string)); ok {
 			var mu sync.Mutex
@@ -113,14 +115,24 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 			}
 			stdout.report, stderr.report = report("stdout"), report("stderr")
 		}
-		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		err = runProcess(runCtx, cmd)
+		exit := -1
+		if s.config.Run != nil {
+			exit, err = s.config.Run(runCtx, command, &stdout, &stderr)
+			if err == nil && exit < 0 {
+				err = errors.New("shell backend returned invalid exit status")
+			}
+		} else {
+			args := append(slices.Clone(s.config.PrefixArgs), command)
+			cmd := exec.CommandContext(runCtx, s.config.Executable, args...)
+			cmd.Dir, cmd.Env, cmd.WaitDelay = root, s.config.Env, time.Second
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err = runProcess(runCtx, cmd)
+			if cmd.ProcessState != nil {
+				exit = cmd.ProcessState.ExitCode()
+			}
+		}
 		stdout.flush(true)
 		stderr.flush(true)
-		exit := -1
-		if cmd.ProcessState != nil {
-			exit = cmd.ProcessState.ExitCode()
-		}
 		result := ShellResult{
 			Stdout:    strings.ToValidUTF8(string(stdout.data), "�"),
 			Stderr:    strings.ToValidUTF8(string(stderr.data), "�"),
@@ -134,9 +146,9 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 			result.Failure = FailureCancelled
 		case result.TimedOut:
 			result.Failure = FailureTimeout
-		case err != nil && cmd.ProcessState == nil:
+		case err != nil && exit == -1:
 			result.Failure = FailureLaunch
-		case errors.As(err, &exitErr):
+		case errors.As(err, &exitErr) || (err == nil && exit != 0):
 			result.Failure = FailureExit
 		case err != nil:
 			result.Failure = FailureIO
@@ -146,7 +158,7 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 			return Outcome{}, errors.New("cannot encode shell result")
 		}
 		outcome := success(string(data))
-		if cmd.ProcessState != nil {
+		if exit != -1 {
 			outcome.ExitCode = &exit
 		}
 		if result.Failure != "" {
