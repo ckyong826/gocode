@@ -54,6 +54,16 @@ func newShell(w workspace, cfg ShellConfig) (shellTool, error) {
 	return shellTool{workspace: w, config: cfg}, nil
 }
 
+// ShellResult is the canonical structured shell outcome, shared with clients.
+type ShellResult struct {
+	Stdout    string  `json:"stdout"`
+	Stderr    string  `json:"stderr"`
+	ExitCode  int     `json:"exit_code"`
+	Truncated bool    `json:"truncated"`
+	TimedOut  bool    `json:"timed_out"`
+	Failure   Failure `json:"failure,omitempty"`
+}
+
 type cappedOutput struct {
 	data      []byte
 	truncated bool
@@ -104,21 +114,14 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 			stdout.report, stderr.report = report("stdout"), report("stderr")
 		}
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		err = runProcess(cmd)
+		err = runProcess(runCtx, cmd)
 		stdout.flush(true)
 		stderr.flush(true)
 		exit := -1
 		if cmd.ProcessState != nil {
 			exit = cmd.ProcessState.ExitCode()
 		}
-		result := struct {
-			Stdout    string  `json:"stdout"`
-			Stderr    string  `json:"stderr"`
-			ExitCode  int     `json:"exit_code"`
-			Truncated bool    `json:"truncated"`
-			TimedOut  bool    `json:"timed_out"`
-			Failure   Failure `json:"failure,omitempty"`
-		}{
+		result := ShellResult{
 			Stdout:    strings.ToValidUTF8(string(stdout.data), "�"),
 			Stderr:    strings.ToValidUTF8(string(stderr.data), "�"),
 			ExitCode:  exit,

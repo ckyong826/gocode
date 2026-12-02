@@ -3,6 +3,7 @@
 package tool
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -17,7 +18,7 @@ import (
 
 // Start suspended so no user code can create a child before assignment.
 // The job owns descendants and kills them on normal exit and cancellation.
-func runProcess(cmd *exec.Cmd) error {
+func runProcess(ctx context.Context, cmd *exec.Cmd) error {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return err
@@ -50,7 +51,7 @@ func runProcess(cmd *exec.Cmd) error {
 		err = windows.AssignProcessToJobObject(job, process)
 	}
 	if err == nil {
-		err = resumePrimaryThread(uint32(cmd.Process.Pid))
+		err = resumePrimaryThread(ctx, uint32(cmd.Process.Pid))
 	}
 	if err != nil {
 		// Fail closed: do not run a shell without job ownership.
@@ -75,7 +76,7 @@ func runProcess(cmd *exec.Cmd) error {
 // Go closes the initial thread handle after CreateProcess. A suspended child
 // has not executed user code; find its primary thread using the documented
 // thread snapshot API, then resume only after successful job assignment.
-func resumePrimaryThread(pid uint32) error {
+func resumePrimaryThread(ctx context.Context, pid uint32) error {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
 	if err != nil {
 		return err
@@ -91,6 +92,9 @@ func resumePrimaryThread(pid uint32) error {
 			return err
 		}
 		defer windows.CloseHandle(thread)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		count, err := windows.ResumeThread(thread)
 		if err != nil {
 			return err

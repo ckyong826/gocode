@@ -3,6 +3,7 @@
 package tool
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -23,7 +24,7 @@ func killGroup(pid int) error {
 
 // The group leader remains unreaped until cleanup, so its PID cannot be
 // recycled before signalling its group. Detached descendants are not contained.
-func runProcess(cmd *exec.Cmd) error {
+func runProcess(_ context.Context, cmd *exec.Cmd) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var mu sync.Mutex
 	cleaned := false

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,5 +116,68 @@ func testHTTPAgentToolTrace(t *testing.T, dialect openai.Dialect, complete bool)
 		if strings.Contains(buf.String(), raw) {
 			t.Fatal("trace exposed private content")
 		}
+	}
+}
+
+func TestO013_ThinkingToolResponseValidatedBeforeExecution(t *testing.T) {
+	for _, reasoning := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reasoning=%v", reasoning), func(t *testing.T) {
+			root := testutil.Workspace(t, map[string]string{"a.txt": "old"})
+			var turns atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				switch turns.Add(1) {
+				case 1:
+					if reasoning {
+						fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"reason\"}}]}\n\n")
+					}
+					fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"w\",\"function\":{\"name\":\"write\",\"arguments\":\"{\\\"path\\\":\\\"a.txt\\\",\\\"content\\\":\\\"new\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n")
+				case 2:
+					var body struct {
+						Messages []struct {
+							Reasoning string `json:"reasoning_content"`
+						}
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Messages) != 3 || body.Messages[1].Reasoning != "reason" {
+						t.Error("missing reasoning history")
+					}
+					fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+				}
+			}))
+			defer server.Close()
+			p, err := openai.New(openai.Config{Dialect: openai.DialectDeepSeek, Endpoint: server.URL, Model: "test", APIKey: "test", Thinking: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reg, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			executor, err := tool.NewExecutor(reg, tool.ModeFullAccess, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, err := agent.NewWithTools(p, executor, agent.Limits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			requested := false
+			err = a.Run(ctx, "write", func(e agent.AgentEvent) {
+				requested = requested || e.Type == agent.ToolRequested
+			})
+			data, readErr := os.ReadFile(filepath.Join(root, "a.txt"))
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if reasoning {
+				if err != nil || !requested || turns.Load() != 2 || string(data) != "new" {
+					t.Fatalf("valid thinking response failed: %v", err)
+				}
+			} else if err == nil || requested || turns.Load() != 1 || string(data) != "old" {
+				t.Fatal("incompatible thinking response allowed side effect")
+			}
+		})
 	}
 }
