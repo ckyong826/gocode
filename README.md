@@ -1,2 +1,65 @@
-# gocode
-A Coding Harness in Golang
+# GoCode
+
+A local-first coding harness written in Go. Go 1.23 or newer.
+
+## Start an interactive session (Phase 1C)
+
+```powershell
+go build -o gocode.exe ./cmd/gocode
+$env:GOCODE_PROVIDER = "deepseek"
+$env:DEEPSEEK_API_KEY = Read-Host "DeepSeek API key" -MaskInput
+.\gocode.exe --cwd .
+```
+
+Use PowerShell 7.2+ for masked input. Linux: build with `go build -o gocode ./cmd/gocode` and configure the environment in your shell. DeepSeek defaults to deepseek-flash. OpenAI requires OPENAI_API_KEY and GOCODE_MODEL (or --model). Flags precede a positional prompt.
+
+In the TUI, Enter submits, Ctrl+J or Alt+Enter inserts a newline, left/right edit, up/down recall prompts, PgUp/PgDn scroll. The agent streams text, reasoning when enabled, tool activity and bounded shell stdout/stderr. Each call retains its own output streams and final outcome without duplicating streamed text. The approval screen shows exact arguments and old/new text for edits; y permits the displayed call, n denies. Page through long requests before approving. Windows shell processes are assigned to a Job Object before executing; Linux uses a process group. Neither is a security sandbox. Esc or Ctrl+C cancels an active run; Ctrl+D cancels and exits after cleanup. /exit or Ctrl+C exits while idle.
+
+| Command | Action |
+| --- | --- |
+| /help | Show available commands and keys |
+| /new | Start a new local session |
+| /resume ID | Restore a session for the current workspace |
+| /model [name] | Show or change model within the current provider |
+| /status | Show session, workspace, model, permission mode and context |
+| /exit | Exit while idle |
+
+```powershell
+.\gocode.exe --continue
+.\gocode.exe --resume SESSION_ID
+.\gocode.exe --mode read-only "Explain this repository"
+```
+
+A positional prompt uses one-shot mode: no approval input, so default mode denies writes/shell. Interactive default mode asks before write/edit/shell; read-only denies those tools in either mode. Explicit `--mode full-access` permits unsandboxed commands and file changes. Use only in a trusted disposable workspace. Supported provider API-key variables are excluded from shell child environments, but this is not OS-level isolation.
+
+## Configuration and local data
+
+By default GoCode uses the OS user configuration directory + `gocode` (Windows: normally `%APPDATA%\gocode`; Linux: normally `~/.config/gocode`). Set GOCODE_HOME to override. Optional `settings.json`:
+
+```json
+{"provider":"deepseek","model":"deepseek-flash","mode":"default","context_bytes":2097152}
+```
+
+Flags override environment provider/model defaults, which override settings and built-in defaults. Credentials are environment-only; no key field in settings. Full access must be requested explicitly as a flag. Global `AGENTS.md` in the GoCode config directory, the discovered Git repository-root `AGENTS.md`, and workspace-root `AGENTS.md` are read before every prompt in increasing precedence, without widening tool access. Nested per-file instructions are not discovered.
+
+Sessions are versioned JSONL in `sessions/` under the configuration directory. Complete conversation turns include tool calls/results and reported usage. Interrupted turns are marked, not replayed; inspect the workspace for partial effects. If a process crashes, its lock file may remain; remove it only after confirming no client is using the session. Session files contain raw prompts and tool output: treat them as private, not sanitized diagnostics. Existing Unix session files and directories with group/other permissions are rejected; use private permissions (0600 for files and 0700 for directories). Windows relies on OS directory ACLs. Do not enter secrets.
+
+Context display shows normalized request bytes versus a configurable cap, plus last provider-reported input/output tokens when available. This is not an exact model tokenizer or context-window estimate. Overflow stops before sending the next request; no automatic compaction or history deletion. Use /new to start fresh when necessary.
+
+## Verification
+
+```sh
+go mod download
+go test ./...
+go vet ./...
+```
+
+Bubble Tea is pinned; CI downloads verified modules before offline tests. No paid API calls in ordinary CI. Live smoke is explicitly opt-in. See [architecture](docs/architecture.md), [Phase 1B verification](docs/phase-1b-verification.md) and [Phase 1C verification](docs/phase-1c-verification.md).
+
+### Styled transcript and provider reasoning (1C.7)
+
+The interactive transcript renders assistant Markdown with Glamour, shows a live activity spinner and separates reasoning, answers, tool requests and results. Ctrl+O switches between compact and expanded details. DeepSeek thinking is opt-in (`--thinking` or `/thinking on`); use `--thinking=false` or `/thinking off` to disable it. Completed older non-thinking turns are accepted; a thinking tool response without required reasoning is rejected before executing any tool. Reasoning returned by DeepSeek is saved in local conversation history and sent back in subsequent thinking requests, including tool-call follow-ups. It is never added to metadata-only trace logs. Other providers may not expose reasoning; this adapter does not invent it. Model text is sanitized and renderer output permits styling only, not arbitrary terminal commands.
+
+```powershell
+.\gocode.exe --provider deepseek --thinking
+```

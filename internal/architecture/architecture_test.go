@@ -22,6 +22,22 @@ func testOnlyImport(path string) bool {
 	return false
 }
 
+// Core packages must remain independent of CLI composition and UI libraries.
+func coreImportsUI(pkg, imported string) bool {
+	core := false
+	for _, name := range []string{"agent", "provider", "tool", "trace"} {
+		root := module + "/internal/" + name
+		core = core || pkg == root || strings.HasPrefix(pkg, root+"/")
+	}
+	if !core {
+		return false
+	}
+	root := module + "/internal/client"
+	return imported == root || strings.HasPrefix(imported, root+"/") ||
+		imported == module+"/cmd/gocode" || strings.HasPrefix(imported, module+"/cmd/gocode/") ||
+		strings.HasPrefix(imported, "github.com/charmbracelet/")
+}
+
 func TestProductionDoesNotImportTestSupport(t *testing.T) {
 	root := filepath.Join("..", "..")
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -56,6 +72,9 @@ func TestProductionDoesNotImportTestSupport(t *testing.T) {
 			if testOnlyImport(importPath) {
 				t.Errorf("%s: production source must not import %s", path, importPath)
 			}
+			if coreImportsUI(module+"/"+filepath.ToSlash(rel), importPath) {
+				t.Errorf("%s: core source must not import UI dependency %s", path, importPath)
+			}
 		}
 		return nil
 	})
@@ -83,5 +102,14 @@ func TestTestOnlyImportClassification(t *testing.T) {
 		if testOnlyImport(path) {
 			t.Errorf("unexpected test-only classification: %s", path)
 		}
+	}
+}
+
+func TestCoreBoundaryClassification(t *testing.T) {
+	if !coreImportsUI(module+"/internal/agent", module+"/internal/client") ||
+		!coreImportsUI(module+"/internal/provider/openai", "github.com/charmbracelet/bubbletea") ||
+		coreImportsUI(module+"/internal/client", module+"/internal/agent") ||
+		coreImportsUI(module+"/internal/agent", module+"/internal/provider") {
+		t.Fatal("incorrect client/core dependency classification")
 	}
 }

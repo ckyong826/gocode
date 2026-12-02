@@ -1,0 +1,171 @@
+// Package client composes the agent with a local command-line interface.
+package client
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode"
+
+	"github.com/ckyong826/gocode/internal/agent"
+	"github.com/ckyong826/gocode/internal/provider"
+	"github.com/ckyong826/gocode/internal/provider/openai"
+	"github.com/ckyong826/gocode/internal/tool"
+)
+
+// RunCLI selects a one-shot prompt or an interactive terminal session.
+func RunCLI(ctx context.Context, args []string, out, diagnostics io.Writer) int {
+	cfg, err := parseConfig(args, os.Getenv, diagnostics)
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintln(diagnostics, "gocode:", terminalText(err.Error()))
+		return 2
+	}
+	p, err := openai.New(openai.Config{Dialect: cfg.dialect, Model: cfg.model, APIKey: cfg.key, Thinking: cfg.thinking})
+	if err == nil {
+		err = runClient(ctx, cfg, p, out, diagnostics)
+	}
+	if err != nil {
+		fmt.Fprintln(diagnostics, "gocode:", terminalText(err.Error()))
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return 130
+		}
+		return 1
+	}
+	return 0
+}
+
+func newAgent(cfg config, p provider.Provider, approve tool.Approver, limits agent.Limits) (*agent.Agent, error) {
+	registry, err := tool.NewNativeRegistry(cfg.cwd, tool.ShellConfig{Env: childEnvironment(os.Environ())})
+	if err != nil {
+		return nil, err
+	}
+	executor, err := tool.NewExecutor(registry, cfg.mode, approve)
+	if err != nil {
+		return nil, err
+	}
+	return agent.NewWithTools(p, executor, limits)
+}
+
+func runPrompt(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) error {
+	return runPromptResult(ctx, cfg, p, out, diagnostics).Err
+}
+
+func runPromptResult(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) runResult {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var outputErr error
+	write := func(w io.Writer, text string) {
+		if outputErr != nil {
+			return
+		}
+		n, err := io.WriteString(w, text)
+		if err == nil && n != len(text) {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			outputErr = err
+			cancel()
+		}
+	}
+	if cfg.mode == tool.ModeFullAccess {
+		write(diagnostics, "Warning: full-access permits unsandboxed shell commands and file changes.\n")
+		if outputErr != nil {
+			return runResult{Err: outputErr}
+		}
+	}
+	// One-shot mode has no approval UI. Default permissions still fail closed.
+	run, err := startRun(runCtx, cfg, p, false)
+	if err != nil {
+		return runResult{Err: err}
+	}
+	defer run.Cancel()
+	for event := range run.events {
+		e := event.agent
+		switch e.Type {
+		case agent.TextDelta:
+			write(out, terminalText(e.Text))
+		case agent.ReasoningDelta:
+			write(diagnostics, terminalText(e.Text))
+		case agent.ToolRequested:
+			write(diagnostics, fmt.Sprintf("\n[tool] %s\n", terminalText(e.Call.Name)))
+		case agent.ToolOutputDelta:
+			write(diagnostics, terminalText(e.Output.Text))
+		case agent.ToolCompleted:
+			write(diagnostics, fmt.Sprintf("[tool] %s\n", terminalText(string(e.Result.Status))))
+		}
+	}
+	result := run.Wait()
+	write(out, "\n")
+	result.Err = errors.Join(result.Err, outputErr)
+	return result
+}
+
+func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) (runErr error) {
+	dir := filepath.Join(cfg.home, "sessions")
+	var s *session
+	var err error
+	if cfg.latest {
+		cfg.resume, err = latestSession(dir, cfg.cwd)
+		if err != nil {
+			return err
+		}
+	}
+	if cfg.resume != "" {
+		s, err = resumeSession(dir, cfg.cwd, cfg.resume)
+	} else {
+		s, err = createSession(dir, cfg.cwd)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { runErr = errors.Join(runErr, s.Close()) }()
+	if cfg.prompt == "" {
+		return runInteractive(ctx, cfg, p, s, out)
+	}
+	if s.interrupted {
+		fmt.Fprintln(diagnostics, "Previous run interrupted; inspect workspace changes. No tools were replayed.")
+	}
+	fmt.Fprintln(diagnostics, "Session:", s.id)
+	cfg.history = s.history
+	cfg.instructions, err = loadInstructions(cfg.home, cfg.cwd)
+	if err != nil {
+		return err
+	}
+	if err := s.begin(cfg.prompt); err != nil {
+		return err
+	}
+	result := runPromptResult(ctx, cfg, p, out, diagnostics)
+	return finishSessionRun(s, result)
+}
+
+func finishSessionRun(s *session, result runResult) error {
+	if result.Err != nil || result.Status != agent.RunCompleted {
+		if result.Err == nil {
+			result.Err = errors.New("run did not complete")
+		}
+		return errors.Join(result.Err, s.abort())
+	}
+	if err := s.complete(result.Conversation.Messages, result.Conversation.Usage); err != nil {
+		return errors.Join(fmt.Errorf("agent completed, but session history was not saved; inspect workspace and resume only the last durable turn: %w", err), s.abort())
+	}
+	return nil
+}
+
+// Model text and tool metadata are untrusted terminal input. Retain ordinary
+// text, newlines and tabs but never render control or formatting characters.
+func terminalText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
+			return -1
+		}
+		return r
+	}, s)
+}

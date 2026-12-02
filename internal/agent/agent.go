@@ -19,6 +19,39 @@ var (
 	ErrRunLimit         = errors.New("agent run limit reached")
 )
 
+// LimitReason identifies which run budget was exhausted.
+type LimitReason string
+
+const (
+	LimitRuntime        LimitReason = "runtime"
+	LimitContextBytes   LimitReason = "context_bytes"
+	LimitProviderBytes  LimitReason = "provider_request_bytes"
+	LimitModelTurns     LimitReason = "model_turns"
+	LimitToolCalls      LimitReason = "tool_calls"
+	LimitResponseBytes  LimitReason = "response_bytes"
+	LimitResponseEvents LimitReason = "response_events"
+)
+
+// LimitError preserves errors.Is(err, ErrRunLimit) and adds actionable detail.
+type LimitError struct {
+	Reason LimitReason
+	Used   int
+	Limit  int
+}
+
+func (e *LimitError) Error() string {
+	message := "agent run limit reached: " + string(e.Reason)
+	if e.Limit > 0 {
+		message = fmt.Sprintf("%s (%d / %d)", message, e.Used, e.Limit)
+	}
+	if e.Reason == LimitContextBytes || e.Reason == LimitProviderBytes {
+		message += "; reduce the prompt or start a new session"
+	}
+	return message
+}
+
+func (e *LimitError) Unwrap() error { return ErrRunLimit }
+
 // Agent owns orchestration, not the provider's transport or the client's UI.
 // Runs on the same instance must be sequential; the caller owns concurrency.
 type Agent struct {
@@ -44,16 +77,25 @@ func (a *Agent) Run(ctx context.Context, prompt string, emit func(AgentEvent)) e
 // owns its writer. A trace failure stops further work and is returned to the
 // caller; an already-executed action is never rolled back.
 func (a *Agent) RunWithTrace(ctx context.Context, prompt string, emit func(AgentEvent), recorder *trace.Recorder) error {
-	if emit == nil {
-		emit = func(AgentEvent) {}
-	}
-	emit(AgentEvent{Type: RunStarted})
+	return a.run(ctx, prompt, func(_ context.Context, e AgentEvent) {
+		if emit != nil {
+			emit(e)
+		}
+	}, recorder, nil, nil)
+}
 
+func (a *Agent) run(ctx context.Context, prompt string, sink func(context.Context, AgentEvent), recorder *trace.Recorder, input *ConversationInput, result *ConversationResult) error {
 	runCtx, cancel := context.WithTimeout(ctx, a.limits.MaxRuntime)
 	defer cancel()
+	emit := func(e AgentEvent) {
+		if sink != nil {
+			sink(runCtx, e)
+		}
+	}
+	emit(AgentEvent{Type: RunStarted})
 	err := recordTrace(recorder, trace.Event{Type: trace.RunStarted})
 	if err == nil {
-		err = a.runLoop(runCtx, prompt, emit, recorder)
+		err = a.runLoop(runCtx, prompt, sink, recorder, input, result)
 	}
 	terminal := RunCompleted
 	if cancelled := ctx.Err(); cancelled != nil {
@@ -63,7 +105,7 @@ func (a *Agent) RunWithTrace(ctx context.Context, prompt string, emit func(Agent
 		terminal = RunCancelled
 	} else if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		if !errors.Is(err, ErrRunLimit) {
-			err = errors.Join(err, ErrRunLimit)
+			err = errors.Join(err, &LimitError{Reason: LimitRuntime})
 		}
 	}
 	if terminal != RunCancelled {
@@ -96,7 +138,7 @@ func (a *Agent) runModel(ctx context.Context, req provider.CompletionRequest, em
 	stream, err := a.provider.Stream(ctx, req)
 	if err != nil {
 		if errors.Is(err, provider.ErrRequestLimit) {
-			return modelResponse{}, errors.Join(ErrRunLimit, err)
+			return modelResponse{}, errors.Join(&LimitError{Reason: LimitProviderBytes}, err)
 		}
 		return modelResponse{}, fmt.Errorf("open model stream: %w", err)
 	}
@@ -125,8 +167,11 @@ func (a *Agent) runModel(ctx context.Context, req provider.CompletionRequest, em
 		event := stream.Event()
 		events++
 		bytes += len(event.Text) + len(event.CallID) + len(event.Name) + len(event.Type) + len(event.FinishReason)
-		if events > maxResponseEvents || bytes > maxResponseBytes {
-			return modelResponse{}, ErrRunLimit
+		if events > maxResponseEvents {
+			return modelResponse{}, &LimitError{Reason: LimitResponseEvents, Used: events, Limit: maxResponseEvents}
+		}
+		if bytes > maxResponseBytes {
+			return modelResponse{}, &LimitError{Reason: LimitResponseBytes, Used: bytes, Limit: maxResponseBytes}
 		}
 		if err := assembler.Accept(event); err != nil {
 			return modelResponse{}, err
@@ -136,8 +181,11 @@ func (a *Agent) runModel(ctx context.Context, req provider.CompletionRequest, em
 				return modelResponse{}, err
 			}
 		}
-		if event.Type == provider.EventTextDelta {
+		switch event.Type {
+		case provider.EventTextDelta:
 			emit(AgentEvent{Type: TextDelta, Text: event.Text})
+		case provider.EventReasoningDelta:
+			emit(AgentEvent{Type: ReasoningDelta, Text: event.Text})
 		}
 	}
 	if err := stream.Err(); err != nil {

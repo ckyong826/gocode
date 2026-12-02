@@ -9,7 +9,9 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const maxShellOutput = 32 << 10
@@ -20,6 +22,7 @@ type ShellConfig struct {
 	Executable string
 	PrefixArgs []string
 	Timeout    time.Duration
+	Env        []string // Nil inherits the parent environment; otherwise explicit child environment.
 }
 
 type shellTool struct {
@@ -47,18 +50,32 @@ func newShell(w workspace, cfg ShellConfig) (shellTool, error) {
 		return shellTool{}, errors.New("invalid shell timeout")
 	}
 	cfg.PrefixArgs = slices.Clone(cfg.PrefixArgs)
+	cfg.Env = slices.Clone(cfg.Env)
 	return shellTool{workspace: w, config: cfg}, nil
+}
+
+// ShellResult is the canonical structured shell outcome, shared with clients.
+type ShellResult struct {
+	Stdout    string  `json:"stdout"`
+	Stderr    string  `json:"stderr"`
+	ExitCode  int     `json:"exit_code"`
+	Truncated bool    `json:"truncated"`
+	TimedOut  bool    `json:"timed_out"`
+	Failure   Failure `json:"failure,omitempty"`
 }
 
 type cappedOutput struct {
 	data      []byte
 	truncated bool
+	delivered int
+	report    func(string)
 }
 
 func (b *cappedOutput) Write(p []byte) (int, error) {
 	n := min(len(p), maxShellOutput-len(b.data))
 	b.data = append(b.data, p[:n]...)
 	b.truncated = b.truncated || n < len(p)
+	b.flush(false)
 	return len(p), nil
 }
 
@@ -80,22 +97,31 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 		args := append(slices.Clone(s.config.PrefixArgs), command)
 		cmd := exec.CommandContext(runCtx, s.config.Executable, args...)
 		cmd.Dir = root
+		cmd.Env = s.config.Env
 		cmd.WaitDelay = time.Second
 		var stdout, stderr cappedOutput
+		if sink, ok := ctx.Value(outputSinkKey{}).(func(context.Context, string, string)); ok {
+			var mu sync.Mutex
+			report := func(stream string) func(string) {
+				return func(text string) {
+					mu.Lock()
+					defer mu.Unlock()
+					if runCtx.Err() == nil {
+						sink(runCtx, stream, text)
+					}
+				}
+			}
+			stdout.report, stderr.report = report("stdout"), report("stderr")
+		}
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		err = runProcess(cmd)
+		err = runProcess(runCtx, cmd)
+		stdout.flush(true)
+		stderr.flush(true)
 		exit := -1
 		if cmd.ProcessState != nil {
 			exit = cmd.ProcessState.ExitCode()
 		}
-		result := struct {
-			Stdout    string  `json:"stdout"`
-			Stderr    string  `json:"stderr"`
-			ExitCode  int     `json:"exit_code"`
-			Truncated bool    `json:"truncated"`
-			TimedOut  bool    `json:"timed_out"`
-			Failure   Failure `json:"failure,omitempty"`
-		}{
+		result := ShellResult{
 			Stdout:    strings.ToValidUTF8(string(stdout.data), "�"),
 			Stderr:    strings.ToValidUTF8(string(stderr.data), "�"),
 			ExitCode:  exit,
@@ -128,4 +154,22 @@ func (s shellTool) prepare(a Arguments) (Operation, error) {
 		}
 		return outcome, nil
 	}, nil
+}
+
+func (b *cappedOutput) flush(final bool) {
+	if b.report == nil {
+		return
+	}
+	end := b.delivered
+	for end < len(b.data) {
+		if !final && !utf8.FullRune(b.data[end:]) {
+			break
+		}
+		_, size := utf8.DecodeRune(b.data[end:])
+		end += size
+	}
+	if end > b.delivered {
+		b.report(strings.ToValidUTF8(string(b.data[b.delivered:end]), "�"))
+		b.delivered = end
+	}
 }

@@ -26,28 +26,30 @@ type stream struct {
 	body    io.ReadCloser
 	scanner *bufio.Scanner
 
-	pending   []provider.StreamEvent
-	current   provider.StreamEvent
-	calls     map[int]callState
-	ids       map[string]bool
-	order     []int
-	reason    provider.FinishReason
-	usage     provider.Usage
-	bytes     int
-	frames    int
-	done      bool
-	exhausted bool
-	closed    bool
-	err       error
-	closeErr  error
+	pending      []provider.StreamEvent
+	current      provider.StreamEvent
+	calls        map[int]callState
+	ids          map[string]bool
+	order        []int
+	reason       provider.FinishReason
+	usage        provider.Usage
+	bytes        int
+	frames       int
+	done         bool
+	exhausted    bool
+	closed       bool
+	err          error
+	closeErr     error
+	thinking     bool
+	hasReasoning bool
 }
 
 var _ provider.Stream = (*stream)(nil)
 
-func newStream(ctx context.Context, body io.ReadCloser) *stream {
+func newStream(ctx context.Context, body io.ReadCloser, thinking bool) *stream {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 4096), maxFrameBytes)
-	return &stream{ctx: ctx, body: body, scanner: scanner, calls: make(map[int]callState), ids: make(map[string]bool)}
+	return &stream{ctx: ctx, body: body, scanner: scanner, calls: make(map[int]callState), ids: make(map[string]bool), thinking: thinking}
 }
 
 func (s *stream) Next() bool {
@@ -165,7 +167,7 @@ type chunk struct {
 
 func (s *stream) accept(data string) error {
 	if data == "[DONE]" {
-		if s.reason == "" {
+		if s.reason == "" || (s.thinking && s.reason == provider.FinishToolCalls && !s.hasReasoning) {
 			return ErrProtocol
 		}
 		s.pending = append(s.pending, provider.StreamEvent{Type: provider.EventResponseCompleted, FinishReason: s.reason, Usage: s.usage})
@@ -200,8 +202,12 @@ func (s *stream) accept(data string) error {
 	}
 	choice := c.Choices[0]
 	delta := choice.Delta
-	if (delta.Role != "" && delta.Role != "assistant") || delta.ReasoningContent != "" {
+	if (delta.Role != "" && delta.Role != "assistant") || (!s.thinking && delta.ReasoningContent != "") {
 		return ErrProtocol
+	}
+	if delta.ReasoningContent != "" {
+		s.hasReasoning = true
+		s.pending = append(s.pending, provider.StreamEvent{Type: provider.EventReasoningDelta, Text: delta.ReasoningContent})
 	}
 	if delta.Refusal != "" {
 		s.pending = append(s.pending, provider.StreamEvent{Type: provider.EventTextDelta, Text: delta.Refusal})

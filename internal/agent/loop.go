@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ckyong826/gocode/internal/provider"
@@ -47,20 +48,61 @@ func NewWithTools(p provider.Provider, executor *tool.Executor, limits Limits) (
 	return &Agent{provider: p, executor: executor, limits: limits}, nil
 }
 
-func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent), recorder *trace.Recorder) error {
-	req := provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage(prompt)}}
-	if a.executor != nil {
-		req.Tools = a.executor.Definitions()
+func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Context, AgentEvent), recorder *trace.Recorder, input *ConversationInput, result *ConversationResult) error {
+	emit := func(e AgentEvent) {
+		if sink != nil {
+			sink(ctx, e)
+		}
 	}
+	req := provider.CompletionRequest{}
 	seen := make(map[string]bool)
+	prefix, budget := 0, DefaultContextBytes
+	if input != nil {
+		if err := ValidateHistory(input.History); err != nil {
+			return err
+		}
+		if strings.TrimSpace(prompt) == "" || input.MaxContextBytes < 0 || input.MaxContextBytes > DefaultContextBytes {
+			return errors.New("invalid conversation input")
+		}
+		if input.MaxContextBytes > 0 {
+			budget = input.MaxContextBytes
+		}
+		if input.Instructions != "" {
+			prefix = 1
+		}
+		req = a.conversationRequest(*input, true)
+		for _, m := range input.History {
+			for _, b := range m.Content {
+				if b.Kind == provider.ContentToolCall {
+					seen[b.Call.ID] = true
+				}
+			}
+		}
+	} else {
+		req = a.conversationRequest(ConversationInput{Prompt: prompt}, true)
+	}
 	used := 0
 	for turn := 0; turn < a.limits.MaxModelTurns; turn++ {
 		modelTurn := uint64(turn + 1)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if input != nil {
+			size, err := measureRequest(req)
+			if err != nil {
+				return err
+			}
+			result.ContextBytes = size
+			emit(AgentEvent{Type: ContextMeasured, ContextBytes: size})
+			if size > budget {
+				return &LimitError{Reason: LimitContextBytes, Used: size, Limit: budget}
+			}
+		}
 		if err := recordTrace(recorder, trace.Event{Type: trace.ModelStarted, Turn: modelTurn}); err != nil {
 			return err
+		}
+		if input != nil {
+			emit(AgentEvent{Type: ModelStarted})
 		}
 		response, err := a.runModel(ctx, req, emit, recorder, modelTurn)
 		if err != nil {
@@ -72,7 +114,21 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 		if err := recordTrace(recorder, trace.Event{Type: trace.ModelCompleted, Turn: modelTurn}); err != nil {
 			return err
 		}
+		if input != nil {
+			result.Usage = response.Usage
+			emit(AgentEvent{Type: ModelCompleted})
+			emit(AgentEvent{Type: ModelUsage, Usage: response.Usage})
+		}
 		if response.FinishReason == provider.FinishStop {
+			if input != nil {
+				req.Messages = append(req.Messages, response.Message)
+				result.Messages = cloneMessages(req.Messages[prefix:])
+				size, err := measureRequest(req)
+				if err != nil {
+					return err
+				}
+				result.ContextBytes = size
+			}
 			return nil
 		}
 		if a.executor == nil {
@@ -88,8 +144,11 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 				calls = append(calls, block.Call)
 			}
 		}
-		if turn+1 >= a.limits.MaxModelTurns || len(calls) > a.limits.MaxToolCalls-used {
-			return ErrRunLimit
+		if turn+1 >= a.limits.MaxModelTurns {
+			return &LimitError{Reason: LimitModelTurns, Used: turn + 2, Limit: a.limits.MaxModelTurns}
+		}
+		if len(calls) > a.limits.MaxToolCalls-used {
+			return &LimitError{Reason: LimitToolCalls, Used: used + len(calls), Limit: a.limits.MaxToolCalls}
 		}
 		req.Messages = append(req.Messages, response.Message)
 		for _, call := range calls {
@@ -104,7 +163,13 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 				return err
 			}
 			emit(AgentEvent{Type: ToolRequested, Call: call})
-			result, err := a.executor.Execute(ctx, call)
+			var output func(context.Context, tool.OutputDelta)
+			if input != nil && sink != nil {
+				output = func(outputCtx context.Context, delta tool.OutputDelta) {
+					sink(outputCtx, AgentEvent{Type: ToolOutputDelta, Output: delta})
+				}
+			}
+			result, err := a.executor.ExecuteWithOutput(ctx, call, output)
 			traceErr := recordTrace(recorder, trace.Event{
 				Type: trace.ToolCompleted, Turn: modelTurn, CallID: traceID,
 				Status: trace.Status(result.Status), ExitCode: result.ExitCode,
@@ -119,5 +184,5 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, emit func(AgentEvent
 			})
 		}
 	}
-	return ErrRunLimit
+	return &LimitError{Reason: LimitModelTurns, Used: a.limits.MaxModelTurns, Limit: a.limits.MaxModelTurns}
 }

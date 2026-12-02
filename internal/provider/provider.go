@@ -22,6 +22,7 @@ type EventType string
 
 const (
 	EventTextDelta          EventType = "text_delta"
+	EventReasoningDelta     EventType = "reasoning_delta"
 	EventToolCallStart      EventType = "tool_call_start"
 	EventToolArgumentsDelta EventType = "tool_arguments_delta"
 	EventToolCallEnd        EventType = "tool_call_end"
@@ -42,6 +43,11 @@ type Usage struct {
 	Known        bool
 	InputTokens  int64
 	OutputTokens int64
+}
+
+// Valid reports whether the optional usage payload satisfies its normalized contract.
+func (u Usage) Valid() bool {
+	return u.InputTokens >= 0 && u.OutputTokens >= 0 && (u.Known || u == (Usage{}))
 }
 
 // StreamEvent is a normalized value. Text is used for text/argument deltas;

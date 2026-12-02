@@ -36,7 +36,8 @@ type Config struct {
 	Endpoint            string  // Full Chat Completions URL; empty selects dialect default.
 	Model               string
 	APIKey              string
-	MaxCompletionTokens int // Zero selects 8192.
+	MaxCompletionTokens int  // Zero selects 8192.
+	Thinking            bool // Opt-in DeepSeek reasoning stream.
 }
 
 type Provider struct {
@@ -45,6 +46,7 @@ type Provider struct {
 	model               string
 	apiKey              string
 	maxCompletionTokens int
+	thinking            bool
 	client              *http.Client
 }
 
@@ -58,6 +60,9 @@ func New(cfg Config) (*Provider, error) {
 	case DialectOpenAI, DialectDeepSeek:
 	default:
 		return nil, errors.New("unsupported Chat Completions dialect")
+	}
+	if cfg.Thinking && cfg.Dialect != DialectDeepSeek {
+		return nil, errors.New("thinking mode is supported only for DeepSeek")
 	}
 	if cfg.Endpoint == "" {
 		cfg.Endpoint = defaultEndpoint
@@ -85,7 +90,7 @@ func New(cfg Config) (*Provider, error) {
 	}
 	return &Provider{
 		dialect: cfg.Dialect, endpoint: u.String(), model: cfg.Model, apiKey: cfg.APIKey,
-		maxCompletionTokens: cfg.MaxCompletionTokens,
+		maxCompletionTokens: cfg.MaxCompletionTokens, thinking: cfg.Thinking,
 		client: &http.Client{
 			Timeout: 5 * time.Minute,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -99,7 +104,7 @@ func (p *Provider) Stream(ctx context.Context, req provider.CompletionRequest) (
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	data, err := encodeRequest(p.dialect, p.model, p.maxCompletionTokens, req)
+	data, err := encodeRequest(p.dialect, p.model, p.maxCompletionTokens, req, p.thinking)
 	if err != nil {
 		return nil, err
 	}
@@ -127,5 +132,5 @@ func (p *Provider) Stream(ctx context.Context, req provider.CompletionRequest) (
 		resp.Body.Close()
 		return nil, errors.New("model response is not an event stream")
 	}
-	return newStream(ctx, resp.Body), nil
+	return newStream(ctx, resp.Body, p.thinking), nil
 }
