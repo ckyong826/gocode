@@ -53,16 +53,21 @@ func (d *Docker) CandidateRunner(p *SpendGate) CandidateRunner {
 		if err != nil {
 			return candidate, err
 		}
-		defer func() { err = errors.Join(err, os.RemoveAll(root)) }()
+		defer func() {
+			if !d.poisoned {
+				err = errors.Join(err, os.RemoveAll(root))
+			}
+		}()
 		runCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		var backendErr error
 		reg, err := tool.NewNativeRegistry(root, tool.ShellConfig{
 			Timeout: 60 * time.Second,
 			Run: func(shellCtx context.Context, command string, stdout, stderr io.Writer) (int, error) {
-				exit, runErr := d.execute(shellCtx, root, command, false, stdout, stderr)
-				if runErr == nil {
-					_, runErr = snapshot(root, task.Workspace)
+				exit, runErr := d.execute(shellCtx, root, command, task.ID == "E01", stdout, stderr)
+				if !d.poisoned {
+					_, snapshotErr := snapshot(root, task.Workspace)
+					runErr = errors.Join(runErr, snapshotErr)
 				}
 				if runErr != nil && (shellCtx.Err() == nil || d.poisoned || errors.Is(runErr, errSnapshot)) {
 					backendErr = runErr
@@ -80,7 +85,7 @@ func (d *Docker) CandidateRunner(p *SpendGate) CandidateRunner {
 		}
 		var approve tool.Approver
 		if task.ID == "E01" {
-			// Shell may list/inspect files, but final changes are disallowed.
+			// Shell may list/inspect files on a read-only mount.
 			approve = func(_ context.Context, c provider.ToolCall) (bool, error) {
 				return c.Name == "shell", nil
 			}

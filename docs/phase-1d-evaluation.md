@@ -2,31 +2,54 @@
 
 Issue #5 is the scope authority. Phase 1C is merged at 1a2f468.
 
-## Goal
+## Purpose
 
-Measure observed coding behavior independently of the agent's final claim. E01–E05 are public synthetic smoke cases, not a hidden or representative benchmark.
+Measure observed coding behavior independently of the agent's final claim. E01–E05 are public synthetic smoke cases, not a hidden or representative benchmark. No TUI changes or new agent capabilities are introduced.
 
-## Design
+## Architecture and trust boundaries
 
-The trusted evaluation controller loads the Phase 1A dataset from its canonical embedded manifest. The manifest hash pins the exact fixture revision. Only a copy of the workspace and task prompt should cross into the candidate environment. The candidate executable must not embed or mount the fixture manifest.
+The trusted evaluation controller loads the canonical embedded fixture manifest and pins it by SHA-256. Only the task prompt, workspace and execution limits enter the candidate runner. Acceptance tests, rubric and known reference fixes are not exposed through candidate tools.
 
-A separate isolated candidate backend returns a complete snapshot after stopping all processes. An inspector computes additions, modifications and deletions against the original workspace. The flat ASCII filename rule is intentionally restricted to this five-case suite; it is not a security sandbox.
+The real synchronous agent runs on the trusted host, using the existing normalized provider and native file tools scoped to a fresh disposable workspace. A trusted shell execution callback delegates shell commands to a separate Docker container with network disabled, a read-only root filesystem, no capabilities, no new privileges, bounded CPU/memory/PIDs and a non-root UID. Only its temporary candidate workspace is mounted writable; E01 shell uses a read-only mount. No API keys or other host environment variables are passed into containers. Model network calls happen on the host, not inside candidate commands. The trusted image must be a locally available immutable image ID.
 
-A future grader receives only permitted candidate changes, reconstructs a fresh workspace with original regression files, and adds acceptance tests outside candidate control. E05 also needs the candidate regression to fail on the broken baseline and pass on the fix; E01 requires a factual human rubric. Never trust a candidate's assertion that tests passed.
+Containers are created, started, inspected and removed for each shell invocation. A failed cleanup poisons the backend and prevents further candidate execution. Snapshot collection rejects nonregular entries, symlinks, duplicated file inodes, changed baseline permissions, nonportable filenames and oversized/nontext content. Snapshots are collected only after container cleanup. Final change inspection rejects disallowed edits, additions and deletions.
 
-## Increments
+The independent grader creates a **different** fresh workspace for each named Go test, preserves original regression tests, overlays only permitted candidate source changes, then adds independent acceptance tests. Grader workspaces are mounted read-only with network disabled. E05 separately checks the candidate regression test fails against the broken baseline and passes against the candidate fix. E01 uses a manual factual rubric and no-change policy, never an automatic pass.
 
-1. Canonical dataset loader and snapshot change policy (this PR).
-2. Independent grading plan and result contract.
-3. Offline runner with injected execution boundaries and metrics.
-4. Real isolated candidate and grader backends, verified before arbitrary code execution.
-5. Explicit opt-in live CLI with pinned settings and spending cap.
-6. Approved baseline: three attempts per task, report all outcomes.
+No arbitrary candidate code is executed on the host. This is a trusted local smoke-test environment, not a hostile-code security service: Docker relies on the host kernel/daemon, the writable candidate bind mount has no aggregate disk quota, and candidate code can attempt to game Go tests. Public fixtures are not contamination-resistant. Use a dedicated disposable Linux evaluation host for live runs. Do not run on a workstation containing valuable credentials or unrelated workloads. Linux non-root account with a trusted local Docker daemon is required; Windows can run the offline unit tests and may use a suitably configured Linux VM for execution.
 
-## 1D.1 verification
+## Run
 
-E101–E102 cover stable fixture loading, owned maps, malformed manifests, unknown/duplicate keys, unsafe filenames, path collisions and acceptance/reference separation. E103–E105 cover sorted changes, allowed additions/edits, prohibited deletion, and read-only file integrity. Phase 1A baseline/reference tests use the same loader.
+Build from a clean Git checkout. Use a trusted Go 1.23 Linux image, record the actual local image ID. Reference control invokes no model:
 
-The inspector works only on complete text maps. It does not establish that the collector is trustworthy, nor detect symlinks, hidden entries, permission changes, or out-of-workspace effects that were omitted by a collector. The isolation backend must independently enforce those requirements.
+```sh
+go build -o /tmp/gocode-eval ./cmd/eval
+docker pull golang:1.23.12-bookworm
+IMAGE=$(docker image inspect --format '{{.Id}}' golang:1.23.12-bookworm)
+/tmp/gocode-eval --reference-control --image "$IMAGE" --repeat 1 --out reference.json
+```
 
-No live execution, paid API calls, agent scores or sandbox guarantees in 1D.1. Ordinary CI retains the trusted fixture tests. Proposed live limits remain 180 seconds, 30 tool calls, three attempts/task; provider and spending cap must be approved before paid runs.
+Expected reference-control output: E02–E05 pass; E01 remains manual_review. These are controls, not model scores.
+
+Live is deliberately opt-in and requires explicit provider/model, positive total reservation cap and conservative per-request worst-case cost in micro USD. One USD equals 1,000,000 micro USD. Determine the reservation from the model's maximum billable input/output and current undiscounted prices; do not guess. Set the selected provider's key in the host environment. The CLI does not run live without the explicit flag and limits. Example command shape (replace placeholders with approved values):
+
+```sh
+/tmp/gocode-eval --live --image "$IMAGE" --provider deepseek --model MODEL \
+  --budget-micros TOTAL_CAP --request-reservation-micros WORST_CASE_PER_REQUEST \
+  --repeat 3 --out baseline.json
+```
+
+Default limits: 180 seconds per candidate attempt, 30 tool calls, 32 model turns, 4096 completion tokens per request, 60-second shell limit. Each independent grading check has a separate 90-second timeout. The spend gate reserves the worst-case charge before each request without refund on failure; vendor billing can differ if supplied prices/bounds are wrong. Optional input/output token prices enable estimated cost when all usage is reported, otherwise cost remains unknown. Report includes fixture hash, harness revision, binary SHA-256, provider/model, image ID, limits, duration, statuses, permitted candidate edits and E01 answer. Reports may contain sensitive content and are not uploaded automatically. A process crash before final report sync can lose accumulated results. No paid baseline has been authorized.
+
+## Verification
+
+- E101–E105: canonical manifest and sorted change policy.
+- E106–E109: independent grading, original regressions, E05 named test behavior, E01 manual rubric.
+- E110–E111: repeat accounting and tool limits.
+- E112–E113: isolation options and strict snapshot collection.
+- E114–E116: no candidate self-grading, spending reservation, named-test output.
+- E117: actual Docker isolation probe, inaccessible grader canary, scripted real agent shell execution, false success rejected and known fix accepted. Requires a trusted image ID via GOCODE_EVAL_TEST_IMAGE.
+- CLI opt-in tests reject missing mode, model or spend bounds.
+- CI Linux isolated evaluation additionally grades all reference controls; normal Windows/Linux tests and Linux race detection remain credential-free.
+
+No broad benchmark claims, public benchmark integration, LLM judge or dashboards. Actual model baseline (three attempts per case) remains pending explicit paid budget and execution on an approved isolated host.

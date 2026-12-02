@@ -83,3 +83,5 @@ jobs:
         run: go test -count=1 -v ./internal/evaluation -run '^TestE117_'
       - name: Eval CLI help
         run: go run ./cmd/eval --help
+      - name: Grade all reference controls (no model calls)
+        run: go run ./cmd/eval --reference-control --image "$GOCODE_EVAL_TEST_IMAGE" --repeat 1 --out "$RUNNER_TEMP/eval-reference.json"
