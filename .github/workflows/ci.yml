@@ -52,3 +52,34 @@ jobs:
       - name: Race detector
         if: runner.os == 'Linux'
         run: go test -race -count=1 ./...
+
+  isolated-eval:
+    name: Isolated evaluation (Linux, no paid calls)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOPROXY: "off"
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Download pinned modules
+        env:
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+        run: go mod download
+      - name: Fetch trusted Go test image
+        run: |
+          docker pull golang:1.23.12-bookworm
+          image=$(docker image inspect --format '{{.Id}}' golang:1.23.12-bookworm)
+          echo "GOCODE_EVAL_TEST_IMAGE=$image" >> "$GITHUB_ENV"
+          echo "Test image: $image"
+      - name: Isolated evaluator integration
+        run: go test -count=1 -v ./internal/evaluation -run '^TestE117_'
+      - name: Eval CLI help
+        run: go run ./cmd/eval --help
