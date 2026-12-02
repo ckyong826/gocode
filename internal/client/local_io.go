@@ -12,6 +12,7 @@ const (
 	ioPrepare localIOKind = iota
 	ioSave
 	ioSwitch
+	ioList
 )
 
 // The task has exclusive session ownership until done closes. The update loop
@@ -26,6 +27,7 @@ type localIO struct {
 type localIOResult struct {
 	run          *runHandle
 	session      *session
+	sessions     []sessionSummary
 	prompt       string
 	runResult    runResult
 	contextBytes int
@@ -85,6 +87,10 @@ func (m *terminalModel) finishIO(task *localIO) tea.Cmd {
 		m.appendLog("[" + string(result.runResult.Status) + "]")
 		if result.err != nil {
 			m.appendLog("Inspect workspace; failed turns are not replayed.")
+		}
+	case ioList:
+		if !m.cancelling && !m.quitting && result.err == nil {
+			m.picker = &sessionPicker{sessions: result.sessions}
 		}
 	case ioSwitch:
 		if result.session != nil {

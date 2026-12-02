@@ -30,7 +30,7 @@ type slashCommand struct {
 var slashCommands = []slashCommand{
 	{slashHelp, "/help", "/help", "Show commands and shortcuts"},
 	{slashNew, "/new", "/new", "Start a new session"},
-	{slashResume, "/resume", "/resume ID", "Restore a session by ID"},
+	{slashResume, "/resume", "/resume ID", "Browse sessions or resume by ID"},
 	{slashModel, "/model", "/model [name]", "Show or change model"},
 	{slashThinking, "/thinking", "/thinking [on|off]", "Configure DeepSeek reasoning"},
 	{slashStatus, "/status", "/status", "Show workspace, model and context"},

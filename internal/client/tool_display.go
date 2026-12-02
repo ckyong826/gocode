@@ -126,7 +126,11 @@ func (t *transcript) interruptTools() {
 func (x *toolDisplay) render(verbose bool) string {
 	text := "◆ " + x.name + " [" + x.status + "]"
 	if x.target != "" {
-		text += "\n  " + x.target
+		target := x.target
+		if !verbose {
+			target = compactOutput(target, false)
+		}
+		text += "\n  " + target
 	}
 	if verbose && x.args != "" {
 		text += "\n" + x.args

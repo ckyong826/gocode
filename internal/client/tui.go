@@ -54,6 +54,7 @@ type terminalModel struct {
 	err           error
 	io            *localIO
 	preview       approvalPreview
+	picker        *sessionPicker
 }
 
 type nextEvent struct {
@@ -221,6 +222,14 @@ func (m *terminalModel) command(text string) tea.Cmd {
 	case slashHelp:
 		m.appendLog(slashHelpText())
 	case slashNew, slashResume:
+		if command == "/resume" && arg == "" {
+			dir, root := filepath.Join(m.cfg.home, "sessions"), m.cfg.cwd
+			m.activity = "Finding sessions"
+			return m.startIO(ioList, func(ctx context.Context) localIOResult {
+				sessions, err := listSessions(ctx, dir, root)
+				return localIOResult{sessions: sessions, err: err}
+			})
+		}
 		if command == "/resume" && arg == m.session.id {
 			return nil
 		}
@@ -339,6 +348,7 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.approval, m.approvalPage = msg.event.approval, 0
 			m.activity = "Awaiting approval"
+			m.transcript.updateTool(m.approval.Call.ID, func(x *toolDisplay) { x.status = "awaiting approval" })
 		} else {
 			e := msg.event.agent
 			switch e.Type {
@@ -355,10 +365,10 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.activity = "Responding"
 				m.appendEntry(entryAnswer, e.Text)
 			case agent.ToolRequested:
-				m.activity = "Tool requested: " + terminalText(e.Call.Name)
+				m.activity = "Tool requested: " + terminalText(e.Call.Name+" "+toolTarget(e.Call))
 				m.transcript.requestTool(e.Call)
 			case agent.ToolOutputDelta:
-				m.activity = "Running tool: " + e.Output.Stream
+				m.activity = "Streaming tool output"
 				m.transcript.toolOutput(e.Output)
 			case agent.ToolCompleted:
 				m.clearApproval()
@@ -372,6 +382,9 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, receiveEvent(m.run)
 	case tea.KeyMsg:
+		if m.picker != nil {
+			return m.pickerKey(msg)
+		}
 		key := msg.String()
 		if m.io != nil {
 			if key == "ctrl+c" || key == "esc" || key == "ctrl+d" {
@@ -413,7 +426,17 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "y", "n":
 				// Require the last page of a long request before permitting it.
 				if key == "n" || m.approvalPage == m.approvalPages()-1 {
+					id := m.approval.Call.ID
 					accepted := m.approval.Respond(key == "y")
+					if accepted {
+						m.transcript.updateTool(id, func(x *toolDisplay) {
+							if key == "y" {
+								x.status = "approved"
+							} else {
+								x.status = "denied by user"
+							}
+						})
+					}
 					m.clearApproval()
 					if accepted {
 						m.activity = "Decision submitted"
@@ -541,6 +564,9 @@ func (m *terminalModel) approvalLines() []string {
 	}
 	call := m.approval.Call
 	text := visibleApprovalText(call.Name + "\n" + call.ArgumentsJSON)
+	if target := toolTarget(call); target != "" {
+		text = "Requested action: " + visibleApprovalText(target) + "\n\nOriginal arguments:\n" + text
+	}
 	if call.Name == "edit" {
 		var args struct {
 			Path string `json:"path"`
@@ -573,18 +599,27 @@ func visibleApprovalText(text string) string {
 	return b.String()
 }
 
+func (m *terminalModel) approvalBodyHeight() int {
+	return max(1, m.height-2-len(wrapLines("PgUp/PgDn · y allow on last page · n deny · Esc cancel", max(1, m.width-2))))
+}
+
 func (m *terminalModel) approvalPages() int {
-	n := max(1, m.height-5)
+	n := m.approvalBodyHeight()
 	return max(1, (len(m.approvalLines())+n-1)/n)
 }
 
 func (m *terminalModel) View() string {
+	if m.picker != nil {
+		return m.pickerView()
+	}
 	if m.approval != nil {
 		lines := m.approvalLines()
-		n := max(1, m.height-5)
+		n := m.approvalBodyHeight()
 		page := min(m.approvalPage, m.approvalPages()-1)
 		from := min(len(lines), page*n)
-		return fmt.Sprintf("Approval required — page %d/%d\n%s\nPgUp/PgDn • y allow on last page • n deny • Esc cancel\n", page+1, m.approvalPages(), strings.Join(lines[from:min(len(lines), from+n)], "\n"))
+		header := renderHeader(fmt.Sprintf("Approval required — page %d/%d", page+1, m.approvalPages()), m.width)
+		footer := strings.Join(styleLines(mutedStyle, wrapLines("PgUp/PgDn · y allow on last page · n deny · Esc cancel", max(1, m.width-2))), "\n")
+		return header + "\n" + strings.Join(lines[from:min(len(lines), from+n)], "\n") + "\n" + footer + "\n"
 	}
 	status := fmt.Sprintf("%s | %s | context %s", m.cfg.model, m.cfg.mode, m.contextStatus())
 	if m.usage.Known {

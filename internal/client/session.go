@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -303,18 +305,25 @@ func (s *session) Close() error {
 
 // Select latest session for this workspace by file modification time. Inspect
 // only the header; resume validates the entire selected session under lock.
-func latestSession(dir, root string) (string, error) {
+type sessionSummary struct {
+	id       string
+	modified time.Time
+}
+
+func listSessions(ctx context.Context, dir, root string) ([]sessionSummary, error) {
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	var latest string
-	var modified time.Time
+	var result []sessionSummary
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		id := strings.TrimSuffix(entry.Name(), ".jsonl")
 		if !strings.HasSuffix(entry.Name(), ".jsonl") || !sessionID.MatchString(id) || !entry.Type().IsRegular() {
 			continue
@@ -334,14 +343,26 @@ func latestSession(dir, root string) (string, error) {
 		if err != nil || !found || decodeErr != nil || r.Kind != "header" || r.Workspace != root || r.ID != id {
 			continue
 		}
-		if latest == "" || info.ModTime().After(modified) {
-			latest, modified = id, info.ModTime()
-		}
+		result = append(result, sessionSummary{id: id, modified: info.ModTime()})
 	}
-	if latest == "" {
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].modified.Equal(result[j].modified) {
+			return result[i].id < result[j].id
+		}
+		return result[i].modified.After(result[j].modified)
+	})
+	return result, nil
+}
+
+func latestSession(dir, root string) (string, error) {
+	sessions, err := listSessions(context.Background(), dir, root)
+	if err != nil {
+		return "", err
+	}
+	if len(sessions) == 0 {
 		return "", errors.New("no session for this workspace")
 	}
-	return latest, nil
+	return sessions[0].id, nil
 }
 
 // Unix permission bits do not describe Windows ACLs. Do not claim to validate

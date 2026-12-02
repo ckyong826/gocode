@@ -2,12 +2,14 @@ package client
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/ckyong826/gocode/internal/provider"
+	"github.com/ckyong826/gocode/internal/provider/scripted"
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
@@ -110,5 +112,57 @@ func TestE204_NarrowComposerAndMenuStayInsideViewport(t *testing.T) {
 	}
 	if n := len(strings.Split(strings.TrimSuffix(m.View(), "\n"), "\n")); n > m.height {
 		t.Fatalf("menu exceeds height: %d", n)
+	}
+}
+
+func TestE205_SessionPickerUsesWorkspaceAndResumeContract(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	dir := filepath.Join(home, "sessions")
+	current, err := createSession(dir, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer current.Close()
+	target, err := createSession(dir, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetID := target.id
+	if err := target.Close(); err != nil {
+		t.Fatal(err)
+	}
+	other, err := createSession(dir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	m := &terminalModel{ctx: context.Background(), cfg: config{home: home, cwd: root, mode: tool.ModeReadOnly, model: "test"}, p: &scripted.Provider{}, session: current, width: 80, height: 24}
+	awaitLocalIO(t, m, m.command("/resume"))
+	if m.picker == nil || len(m.picker.sessions) != 2 {
+		t.Fatal("session picker did not filter workspace")
+	}
+	for i, s := range m.picker.sessions {
+		if s.id == targetID {
+			m.picker.selected = i
+		}
+	}
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	awaitLocalIO(t, m, cmd)
+	defer m.session.Close()
+	if m.session.id != targetID || m.picker != nil {
+		t.Fatal("picker did not resume selected session")
+	}
+}
+
+func TestE206_ApprovalNarrowViewPreservesExactArguments(t *testing.T) {
+	m := &terminalModel{width: 25, height: 12}
+	m.approval = &approvalRequest{Call: provider.ToolCall{Name: "shell", ArgumentsJSON: `{"command":"go test ./..."}`}}
+	for _, line := range strings.Split(strings.TrimSuffix(m.View(), "\n"), "\n") {
+		if ansi.StringWidth(line) > m.width {
+			t.Fatalf("approval exceeds viewport: %q", line)
+		}
+	}
+	if !strings.Contains(strings.Join(m.approvalLines(), ""), "go test ./...") || !strings.Contains(strings.Join(m.approvalLines(), ""), "Original arguments") {
+		t.Fatal("approval lost exact action")
 	}
 }
