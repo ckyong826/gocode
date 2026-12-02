@@ -4,11 +4,11 @@ The five synthetic fixtures are defined in [cases.json](testdata/cases.json). Ea
 
 ## Separation
 
-Only the workspace map and user prompt may be exposed to a future evaluated agent. The acceptance, reference, rubric and fixture manifest must remain outside its execution environment. This is a public smoke dataset, not a secret or contamination-resistant benchmark. The Phase 1D runner must independently enforce file-change rules and execution isolation.
+Only the workspace map and user prompt may be exposed to the evaluated model. The acceptance, reference, rubric and fixture manifest must remain outside its execution environment. This is a public smoke dataset, not a secret or contamination-resistant benchmark. The Phase 1D runner independently enforces file-change rules and uses separate Docker execution for candidate shell and grading.
 
 ## Offline dataset validation
 
-Run `go test -v ./evals/fixtures`. The tests create fresh temporary workspaces and check:
+Run `go test -v ./evals/fixtures ./internal/evaluation`. The tests create fresh temporary workspaces and check:
 
 - E01–E05: visible baseline regression tests pass.
 - E02, E04, E05: acceptance assertions fail on the broken baseline.
@@ -16,7 +16,7 @@ Run `go test -v ./evals/fixtures`. The tests create fresh temporary workspaces a
 - E02–E05: original regression tests pass against reference source without any reference test-file overlays; the combined reference and independent acceptance tests also pass.
 - Acceptance files are not part of the initial workspace, and reference changes touch only allowed files.
 
-E01 uses a human-readable factual rubric plus a no-change constraint; E05 also has a convention rubric. The offline test checks that the required TestNormalizeNameWhitespace test fails against the broken baseline and passes against the reference fix. These rubrics and candidate file-change checks must be enforced during live grading in Phase 1D, not by the present reference-check test. No agent or LLM is invoked here, and reference success is not evidence of agent effectiveness.
+E01 uses a human-readable factual rubric plus a no-change constraint; E05 also has a convention rubric. The offline test checks that the required TestNormalizeNameWhitespace test fails against the broken baseline and passes against the reference fix. The manifest declares task kind, baseline diagnostic and required regression policy. The trusted reference controls and isolated evaluator share the canonical grading rules; E01 remains manual review. No agent or LLM is invoked here, and reference success is not evidence of agent effectiveness.
 
 The fixture runner uses the local Go toolchain, stdlib-only modules, no module downloads and a timeout. These trusted offline tests are not a sandbox for arbitrary agent-generated code.
 

@@ -28,7 +28,7 @@ type Inspection struct {
 }
 
 // inspectChanges compares complete text snapshots. It never reads or executes
-// candidate files. A future isolated collector must account for every entry,
+// candidate files. The isolated collector must account for every entry,
 // including non-regular files, metadata and directories before calling this.
 func inspectChanges(f fixtures.Case, candidate map[string]string) Inspection {
 	var out Inspection

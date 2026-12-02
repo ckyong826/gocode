@@ -153,16 +153,12 @@ func execute(ctx context.Context, args []string, out io.Writer) (err error) {
 	var runner evaluation.CandidateRunner
 	if *live {
 		cfg.Kind = "live_agent"
-		var key string
-		switch cfg.Provider {
-		case "openai":
-			key = os.Getenv("OPENAI_API_KEY")
-		case "deepseek":
-			key = os.Getenv("DEEPSEEK_API_KEY")
-		default:
-			return errors.New("unsupported provider")
+		dialect := openai.Dialect(cfg.Provider)
+		key, err := dialect.ResolveAPIKey(os.Getenv)
+		if err != nil {
+			return err
 		}
-		p, err := openai.New(openai.Config{Dialect: openai.Dialect(cfg.Provider), Model: cfg.Model, APIKey: key, MaxCompletionTokens: cfg.MaxOutputTokens})
+		p, err := openai.New(openai.Config{Dialect: dialect, Model: cfg.Model, APIKey: key, MaxCompletionTokens: cfg.MaxOutputTokens})
 		if err != nil {
 			return err
 		}

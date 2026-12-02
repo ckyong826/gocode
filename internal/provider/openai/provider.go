@@ -56,12 +56,10 @@ func New(cfg Config) (*Provider, error) {
 	if cfg.Dialect == "" {
 		cfg.Dialect = DialectOpenAI
 	}
-	switch cfg.Dialect {
-	case DialectOpenAI, DialectDeepSeek:
-	default:
-		return nil, errors.New("unsupported Chat Completions dialect")
+	if _, err := cfg.Dialect.credentialEnv(); err != nil {
+		return nil, err
 	}
-	if cfg.Thinking && cfg.Dialect != DialectDeepSeek {
+	if cfg.Thinking && !cfg.Dialect.SupportsThinking() {
 		return nil, errors.New("thinking mode is supported only for DeepSeek")
 	}
 	if cfg.Endpoint == "" {

@@ -1,4 +1,4 @@
-// Package architecture_test enforces the Phase 1A test-only dependency boundary.
+// Package architecture_test enforces production dependency boundaries.
 package architecture_test
 
 import (
@@ -38,6 +38,30 @@ func coreImportsUI(pkg, imported string) bool {
 		strings.HasPrefix(imported, "github.com/charmbracelet/")
 }
 
+func within(path, root string) bool {
+	return path == root || strings.HasPrefix(path, root+"/")
+}
+
+// Every edge into evaluator/fixture code must originate inside the evaluator
+// or fixture packages. Enforcing this for all production packages also blocks
+// transitive leakage through a newly introduced helper.
+func violatesEvaluationBoundary(pkg, imported string) bool {
+	eval := within(pkg, module+"/internal/evaluation") || within(pkg, module+"/cmd/eval")
+	fixtures := within(pkg, module+"/evals/fixtures")
+	if fixtures {
+		return within(imported, module+"/internal") || within(imported, module+"/cmd")
+	}
+	if eval && (within(imported, module+"/internal/client") ||
+		within(imported, module+"/cmd/gocode") || strings.HasPrefix(imported, "github.com/charmbracelet/")) {
+		return true
+	}
+	// Executable composition is not a library.
+	if within(imported, module+"/cmd/eval") {
+		return true
+	}
+	return !eval && (within(imported, module+"/internal/evaluation") || within(imported, module+"/evals/fixtures"))
+}
+
 func TestProductionDoesNotImportTestSupport(t *testing.T) {
 	root := filepath.Join("..", "..")
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -71,6 +95,9 @@ func TestProductionDoesNotImportTestSupport(t *testing.T) {
 			}
 			if testOnlyImport(importPath) {
 				t.Errorf("%s: production source must not import %s", path, importPath)
+			}
+			if violatesEvaluationBoundary(module+"/"+filepath.ToSlash(rel), importPath) {
+				t.Errorf("%s: forbidden evaluation dependency %s", path, importPath)
 			}
 			if coreImportsUI(module+"/"+filepath.ToSlash(rel), importPath) {
 				t.Errorf("%s: core source must not import UI dependency %s", path, importPath)
@@ -111,5 +138,26 @@ func TestCoreBoundaryClassification(t *testing.T) {
 		coreImportsUI(module+"/internal/client", module+"/internal/agent") ||
 		coreImportsUI(module+"/internal/agent", module+"/internal/provider") {
 		t.Fatal("incorrect client/core dependency classification")
+	}
+}
+
+func TestEvaluationBoundaryClassification(t *testing.T) {
+	for _, tc := range []struct {
+		from, to  string
+		forbidden bool
+	}{
+		{"internal/agent", "internal/evaluation", true},
+		{"internal/client", "evals/fixtures", true},
+		{"internal/helper", "internal/evaluation", true},
+		{"internal/evaluation", "internal/client", true},
+		{"evals/fixtures", "internal/agent", true},
+		{"internal/evaluation", "internal/agent", false},
+		{"cmd/eval", "internal/evaluation", false},
+		{"internal/evaluation", "evals/fixtures", false},
+		{"internal/evaluation", "cmd/eval", true},
+	} {
+		if violatesEvaluationBoundary(module+"/"+tc.from, module+"/"+tc.to) != tc.forbidden {
+			t.Fatalf("wrong boundary for %s -> %s", tc.from, tc.to)
+		}
 	}
 }

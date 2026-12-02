@@ -1,6 +1,6 @@
 # GoCode architecture
 
-Issues #2, #3 and #4 own scope and acceptance criteria. [Phase 1A evaluation](phase-1a-evaluation.md) owns the test plan. This page records module boundaries, ownership and decisions for the implemented foundation; it does not claim that later phases exist.
+Issues #2, #3, #4 and #5 own scope and acceptance criteria. [Phase 1A evaluation](phase-1a-evaluation.md) owns the test plan. This page records module boundaries, ownership and decisions for the implemented foundation; it does not claim that later phases exist.
 
 ## Module and dependency map
 
@@ -15,10 +15,12 @@ Issues #2, #3 and #4 own scope and acceptance criteria. [Phase 1A evaluation](ph
 | internal/provider/scripted | Test-only fixed response and strict request sequence; both share one stream implementation | provider |
 | internal/testutil | Test-only temporary workspace and portable child-process helpers | None |
 | internal/trace | Versioned metadata-only JSONL, validation, correlation and writer failure handling | None |
-| evals/fixtures | Offline validation of the synthetic dataset, reference changes and independent tests | testutil (tests only) |
+| evals/fixtures | Canonical case content and typed grading policies, strict validation, immutable selection snapshot and revision | None |
+| internal/evaluation | Attempt lifecycle, validated changes, shared grading, isolated Docker backend, spend gate and effective evaluation limits | fixtures, agent, provider, tool |
+| cmd/eval | Explicit opt-in evaluation CLI, report metadata and provider composition | fixtures, evaluation, provider/openai |
 | internal/architecture | Automated production/test-support dependency checks | None |
 
-Dependency direction: scripted → provider; eval fixtures → testutil. The agent consumes provider abstractions and calls tools only through the executor. The OpenAI-compatible adapter implements the provider contract. Optional tracing records only allowlisted metadata; the recorder never receives prompt, model text, tool arguments, output or raw provider IDs. The Go compiler rejects package import cycles. The architecture test rejects core-to-client/UI imports and imports of scripted and testutil from production Go source (including build-tagged files); fixtures and vendor directories are outside that source scan.
+Dependency direction: scripted → provider; evaluation → agent/provider/tool/fixtures. The agent consumes provider abstractions and calls tools only through the executor. The OpenAI-compatible adapter implements the provider contract. Optional tracing records only allowlisted metadata; the recorder never receives prompt, model text, tool arguments, output or raw provider IDs. The Go compiler rejects package import cycles. The architecture test rejects core-to-client/UI imports and imports of scripted and testutil from production Go source (including build-tagged files); testdata and vendor directories are outside that source scan. Evaluator/fixture imports are forbidden from all other production packages; evaluation cannot import client/UI; fixtures cannot import internal packages. This also prevents indirect fixture leakage through local production helper packages.
 
 ## State ownership
 
@@ -35,9 +37,16 @@ Dependency direction: scripted → provider; eval fixtures → testutil. The age
 | Run ID, sequence, turn state, pending calls, remapped call IDs and writer error | trace Recorder |
 | Persisted coherent conversation turns, session identity and locks | client session |
 | Input history, approvals, scrollback, command routing and UI state | client terminalModel |
-| Settings precedence, instructions and environment credentials | client configuration |
+| Settings precedence and instructions | client configuration |
+| Supported dialects, credential environment names and capability validation | provider/openai |
 | Temporary workspace and cleanup | testing.TB / testutil.Workspace |
-| Evaluation prompt, permitted changes, baseline, reference and acceptance | evals/fixtures/testdata/cases.json |
+| Evaluation prompt, case kind, permitted changes, baseline diagnostics, reference, acceptance and required regression | evals/fixtures/testdata/cases.json |
+| Actual case selection and revision | fixtures.Snapshot |
+| Validated candidate edits and change report | evaluation change inspector |
+| Grading policy interpretation | evaluation grader |
+| Attempt lifecycle and effective evaluation limits | evaluation runner and Options |
+| Container isolation and cleanup | evaluation Docker backend |
+| Spend reservations | evaluation SpendGate |
 | Minimum harness Go version | root go.mod |
 | Fixture language versions | individual fixture go.mod entries, deliberately independent of the harness toolchain minimum |
 
@@ -46,7 +55,7 @@ Dependency direction: scripted → provider; eval fixtures → testutil. The age
 - **ADR-01:** Pull-based provider streams, single consumer, context cancellation; close belongs to the caller. No producer goroutine required. Synchronous callbacks form the agent/client event boundary. Clients own concurrency.
 - **ADR-02:** Test doubles and fixture helpers are test-only. Sequence reuses the fixed provider's stream implementation instead of introducing a second iterator. Every call is checked for mismatch or excess before cancellation; a matching pre-cancelled call does not consume a turn.
 - **ADR-03:** Trace is a synchronous single-run recorder. Only allowlisted metadata persists; IDs are generated/remapped internally. No external telemetry stack or raw content.
-- **ADR-04:** Trusted offline fixture validation keeps original regression tests intact, validates independent acceptance on baseline and reference, and verifies the E05 regression detects the original bug. Candidate grading and isolation are not implemented here.
+- **ADR-04:** Trusted offline fixture validation keeps original regression tests intact, validates independent acceptance on baseline and reference, and verifies the E05 regression detects the original bug. Phase 1D migrates the trusted fixture controls to the same grader used by Docker; baseline diagnostics and full reference-suite checks remain test-only controls.
 - **ADR-05:** Stdlib-first, Go 1.23.0 minimum. CI enforces formatting, tests, vet, Linux race detection, and the test-support boundary. No model calls or module downloads during normal tests; Phase 1C adds pinned Bubble Tea dependencies downloaded in a distinct verified setup step.
 
 - **ADR-06:** The native tool executor resolves, decodes, prepares, authorizes and only then executes. Preparation does not perform side effects. Default mode allows read and asks for approval for write, edit and shell; absent approval denies. Full access is explicit and is not a sandbox. The registry snapshots advertised definitions and trusted capability metadata; permission decisions are capability-based and lookup is private. Unsupported capabilities are rejected at registration. The executor owns typed outcomes and verifies operation status, failure and exit-code consistency before projecting results to the model and client. Native tool schema conformance tests verify advertised fields, types, required arguments, minimum constraints and rejection of undeclared fields; native-specific constraints are tested directly. No generic schema framework is required. A registry public-surface test prevents direct resolution from other packages.
@@ -72,7 +81,7 @@ Fixed and sequential scripted providers represent distinct test semantics and sh
 
 - Phase 1A: testing foundation merged.
 - Phase 1B (#3): PR #8 merged native loop and tools. PR #9 adds the real HTTP adapter, metadata trace and offline end-to-end verification. Live API smoke is opt-in and requires credentials; do not claim a live verification until actually run. Windows job compatibility, detached Linux descendants, hostile filesystem races, lack of shell sandboxing and model-specific context/token budgeting remain documented limitations; review before release. The adapter enforces a serialized request byte cap before sending; no compaction in this phase.
-- Phase 1D (#5): isolated candidate execution, independent grading and change/rubric enforcement, live baseline and budget.
+- Phase 1D (#5 / PR #12): isolated evaluation implementation, canonical grader and opt-in CLI; actual paid model baseline remains outstanding. See [Phase 1D design](phase-1d-evaluation.md).
 
 Keep the architecture rules aligned with code as modules are added. Changes to approved contracts require a documented decision and matching tests; avoid speculative abstractions.
 
@@ -83,3 +92,5 @@ Keep the architecture rules aligned with code as modules are added. Changes to a
 - Phase 1C PR #10 extends the headless CLI with the TUI, coherent local sessions, instruction discovery, context guard and slash commands. See [Phase 1C verification](phase-1c-verification.md) for manual and automated acceptance boundaries.
 
 - **ADR-16:** Phase 1C.7 uses a typed, bounded transcript (assistant Markdown, provider reasoning, user, tools, output and info), cached Markdown per changed segment/width, Lip Gloss styling and run-scoped spinner ticks. Ctrl+O expands details. Model lifecycle events distinguish waiting, provider reasoning, answer streaming, tool request, approval and terminal status. Raw input is sanitized; only SGR styling survives Markdown rendering. DeepSeek reasoning is opt-in and stored as normalized reasoning blocks, distinct from answer text, within coherent local history; the DeepSeek wire adapter echoes reasoning in assistant messages for subsequent thinking requests. Thinking-mode tool responses without required reasoning fail before normalized stream completion and therefore before tool execution. No reason text in metadata traces, no simulated private reasoning, no changes to permission authority. Large Markdown blocks fall back to plain text. Live terminal/credentialed thinking acceptance remains separate from offline tests.
+
+- **ADR-17:** Phase 1D reuses the real agent and native tools, delegates shell execution to Docker and grades in independent read-only containers. Typed case policies replace ID-specific rules. Trusted embedded reference controls exercise the same grader on the host; arbitrary candidate code never runs on the host. A validated snapshot hashes the exact selected case content; report separately records full source dataset revision. One change inspection produces permitted edits and the grading input; no second inspection or test-file replacement of original regressions. Evaluation options own candidate runtime and tool limit; fixed model-turn, shell and grading limits have distinct scopes. Provider identity and credentials are adapter-owned, while clients own defaults and spend policy. AST checks protect evaluator and production boundaries. No generic grading DSL, new package hierarchy, or sandbox/billing guarantee.

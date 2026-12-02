@@ -132,25 +132,15 @@ func parseConfig(args []string, getenv func(string) string, diagnostics io.Write
 	}
 	cfg := config{dialect: openai.Dialect(*selected), model: *model, mode: tool.Mode(*mode), prompt: prompt,
 		home: home, resume: *resume, latest: *latest, contextBytes: *contextBytes, thinking: *thinking}
-	switch cfg.dialect {
-	case openai.DialectOpenAI:
-		if cfg.thinking {
-			return config{}, errors.New("--thinking is supported only for DeepSeek")
-		}
-		cfg.key = getenv("OPENAI_API_KEY")
-		if strings.TrimSpace(cfg.key) == "" {
-			return config{}, errors.New("OPENAI_API_KEY is required")
-		}
-	case openai.DialectDeepSeek:
-		cfg.key = getenv("DEEPSEEK_API_KEY")
-		if strings.TrimSpace(cfg.key) == "" {
-			return config{}, errors.New("DEEPSEEK_API_KEY is required")
-		}
-		if cfg.model == "" {
-			cfg.model = "deepseek-flash"
-		}
-	default:
-		return config{}, errors.New("provider must be openai or deepseek")
+	cfg.key, err = cfg.dialect.ResolveAPIKey(getenv)
+	if err != nil {
+		return config{}, err
+	}
+	if cfg.thinking && !cfg.dialect.SupportsThinking() {
+		return config{}, errors.New("--thinking is supported only for DeepSeek")
+	}
+	if cfg.dialect == openai.DialectDeepSeek && cfg.model == "" {
+		cfg.model = "deepseek-flash"
 	}
 	if strings.TrimSpace(cfg.model) == "" {
 		return config{}, errors.New("model required; set GOCODE_MODEL or --model")
@@ -179,7 +169,7 @@ func childEnvironment(env []string) []string {
 	result := make([]string, 0, len(env))
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
-		if strings.EqualFold(key, "OPENAI_API_KEY") || strings.EqualFold(key, "DEEPSEEK_API_KEY") {
+		if openai.IsCredentialEnv(key) {
 			continue
 		}
 		result = append(result, entry)
