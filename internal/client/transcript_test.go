@@ -7,11 +7,46 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/tool"
+	"github.com/muesli/termenv"
 )
+
+func TestStreamingMarkdownLayout(t *testing.T) {
+	profile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	m := &terminalModel{width: 54, height: 24, run: &runHandle{}}
+	for _, chunk := range []string{"## Re", "sult\n\n- Use **bo", "ld** and `go test`.\n\n```go\nfunc run() {\n"} {
+		m.Update(nextEvent{run: m.run, event: clientEvent{agent: agent.AgentEvent{Type: agent.TextDelta, Text: chunk}}})
+	}
+	m.Update(spinnerTick{run: m.run})
+	lines := m.transcript.lines(52, false)
+	plain := ansi.Strip(strings.Join(lines, "\n"))
+	if len(lines) == 0 || ansi.Strip(lines[0]) != "Result" || !strings.Contains(plain, "• Use bold and go test.") ||
+		!strings.Contains(plain, "func run() {") || strings.Contains(plain, "```") {
+		t.Fatalf("unexpected streaming Markdown layout: %q", plain)
+	}
+	m.Update(nextEvent{run: m.run, event: clientEvent{agent: agent.AgentEvent{Type: agent.TextDelta, Text: "    println(\"你好\")\n}\n```"}}})
+	m.Update(nextEvent{run: m.run, event: clientEvent{agent: agent.AgentEvent{Type: agent.ModelCompleted}}})
+	lines = m.transcript.lines(18, false)
+	plain = ansi.Strip(strings.Join(lines, "\n"))
+	if !strings.Contains(strings.ReplaceAll(plain, "\n", ""), "你好") || !strings.Contains(plain, "    println") || !strings.HasSuffix(plain, "}") {
+		t.Fatalf("final delta lost or code corrupted: %q", plain)
+	}
+	for _, line := range lines {
+		if ansi.StringWidth(line) > 18 || strings.HasSuffix(ansi.Strip(line), " ") {
+			t.Fatalf("unexpected Markdown row width or padding: %q", line)
+		}
+	}
+	wrapped := markdownLines("\x1b[1mabcdefgh\x1b[0m", 4)
+	if len(wrapped) != 2 || wrapped[1] != "\x1b[1mefgh\x1b[0m" || !strings.HasSuffix(wrapped[0], "\x1b[0m") {
+		t.Fatalf("wrapped styles must survive clip and reset: %q", wrapped)
+	}
+}
 
 func TestC019_MarkdownAndReasoningTranscript(t *testing.T) {
 	var tr transcript

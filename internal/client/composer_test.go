@@ -73,11 +73,11 @@ func TestE202_MultilineNavigationAndHistoryDraft(t *testing.T) {
 		t.Fatal("down did not retain visual column")
 	}
 	m.input, m.cursor = []rune("draft"), 5
-	key(m, tea.KeyUp)
+	m.Update(tea.KeyMsg{Type: tea.KeyUp, Alt: true})
 	if string(m.input) != "previous" {
 		t.Fatal("history recall failed")
 	}
-	key(m, tea.KeyDown)
+	m.Update(tea.KeyMsg{Type: tea.KeyDown, Alt: true})
 	if string(m.input) != "draft" || m.cursor != 5 {
 		t.Fatal("history recall discarded draft")
 	}
@@ -177,9 +177,10 @@ func TestE207_DraftDuringRunAndStableScrolledView(t *testing.T) {
 		m.appendLog("older activity")
 	}
 	m.scroll = 10
-	before := len(m.transcript.lines(78, false)) - m.scroll
+	before := m.conversationLayout().start
 	m.Update(nextEvent{run: run, event: clientEvent{agent: agent.AgentEvent{Type: agent.TextDelta, Text: "new answer"}}})
-	if len(m.transcript.lines(78, false))-m.scroll != before {
+	m.Update(spinnerTick{run: run})
+	if m.conversationLayout().start != before {
 		t.Fatal("new activity moved scrolled viewport")
 	}
 	typeText(m, "next prompt")

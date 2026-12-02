@@ -53,7 +53,7 @@ func slashHelpText() string {
 	for _, c := range slashCommands {
 		b.WriteString(c.usage + " — " + c.description + "\n")
 	}
-	b.WriteString("\nEnter submit · Ctrl+J/Alt+Enter newline · ↑↓ navigate/history · Tab complete\nHome/End line · Ctrl+A/E line · Ctrl+U clear before cursor · PgUp/PgDn transcript\nEsc close menu/cancel · Ctrl+O details · Ctrl+C clear/interrupt/exit\n")
+	b.WriteString("\nEnter submit · Ctrl+J/Alt+Enter newline · ↑↓ navigate/scroll · Alt+↑↓ history · Tab complete\nHome/End line · Ctrl+A/E line · Ctrl+U clear before cursor · PgUp/PgDn transcript\nEsc close menu/cancel · Ctrl+O details · Ctrl+C clear/interrupt/exit\n")
 	return b.String()
 }
 
@@ -188,7 +188,7 @@ func composerLayout(input []rune, width int) ([]string, []cursorPoint) {
 	return lines, points
 }
 
-func (m *terminalModel) composerWidth() int { return max(2, m.width-4) }
+func (m *terminalModel) composerWidth() int { return max(2, m.width-4-m.mascotWidth()) }
 
 func (m *terminalModel) moveVertical(delta int) bool {
 	_, points := composerLayout(m.input, m.composerWidth())

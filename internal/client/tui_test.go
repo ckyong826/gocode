@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,46 @@ import (
 	"github.com/ckyong826/gocode/internal/provider/scripted"
 	"github.com/ckyong826/gocode/internal/tool"
 )
+
+func TestConversationScrollKeepsDraftAndPosition(t *testing.T) {
+	m := &terminalModel{width: 80, height: 12, input: []rune("draft"), cursor: 3,
+		inputHistory: []string{"previous prompt"}, historyIndex: 1}
+	for i := range 20 {
+		m.appendLog(fmt.Sprintf("row %02d", i))
+	}
+	if !strings.Contains(m.View(), "row 19") {
+		t.Fatal("conversation should start at the latest output")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelUp})
+	layout := m.conversationLayout()
+	rows, start := layout.rows, layout.start
+	if start != 20-rows-4 || string(m.input) != "draft" || m.cursor != 3 || m.historyIndex != 1 {
+		t.Fatalf("scroll changed the draft or moved to the wrong row: start=%d draft=%q", start, m.input)
+	}
+	m.appendLog("new output")
+	if got := m.conversationLayout().start; got != start {
+		t.Fatalf("new output moved scrolled view from %d to %d", start, got)
+	}
+	for range 5 {
+		m.Update(tea.KeyMsg{Type: tea.KeyPgUp})
+	}
+	if view := m.View(); !strings.Contains(view, "row 00") || !strings.Contains(view, "row 01") {
+		t.Fatalf("scrolling to the top should leave a full page visible: %q", view)
+	}
+	for range 5 {
+		m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	}
+	m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelDown})
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if m.scroll != 0 || !strings.Contains(m.View(), "new output") {
+		t.Fatal("scrolling to the bottom did not resume following the conversation")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyUp, Alt: true})
+	if string(m.input) != "previous prompt" || m.scroll != 0 {
+		t.Fatal("Alt+Up should recall a prompt without scrolling")
+	}
+}
 
 func TestC015_TUIApprovalStreamingAndResume(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
