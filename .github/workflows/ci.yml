@@ -113,11 +113,61 @@ jobs:
         env:
           GOPROXY: https://proxy.golang.org
           GOSUMDB: sum.golang.org
-        run: go mod download
+        shell: pwsh
+        run: |
+          # Download into the shared module cache without mutating the checkout.
+          $moduleDir = Join-Path $env:RUNNER_TEMP "gocode-module-download"
+          New-Item -ItemType Directory -Path $moduleDir | Out-Null
+          Copy-Item go.mod,go.sum -Destination $moduleDir
+          Push-Location $moduleDir
+          try { go mod download; if ($LASTEXITCODE -ne 0) { throw "Module download failed" } }
+          finally { Pop-Location }
       - name: Build and test extracted distribution
         shell: pwsh
         run: |
           ./scripts/package.ps1 -Version $env:GOCODE_BUILD_VERSION -OutputDirectory (Join-Path $env:RUNNER_TEMP "gocode-dist") -ExpectedRevision $env:GITHUB_SHA
+      - name: Install and verify local release assets (no network)
+        shell: pwsh
+        run: |
+          $assets = Join-Path $env:RUNNER_TEMP "gocode-dist"
+          $dest = Join-Path $env:RUNNER_TEMP "gocode installed"
+          $env:GOCODE_INSTALL_DIR = $dest
+          $env:GOCODE_RELEASE_DIR = $assets
+          if ($IsWindows) {
+            ./scripts/install.ps1 -Version $env:GOCODE_BUILD_VERSION -InstallDirectory $dest -ReleaseDirectory $assets -NoPath
+            $exe = Join-Path $dest "gocode.exe"
+          } else {
+            bash ./scripts/install.sh $env:GOCODE_BUILD_VERSION
+            if ($LASTEXITCODE -ne 0) { throw "Install failed" }
+            $exe = Join-Path $dest "gocode"
+          }
+          $identity = & $exe --version
+          if ($LASTEXITCODE -ne 0 -or $identity -ne "gocode $env:GOCODE_BUILD_VERSION (commit $env:GITHUB_SHA)") { throw "Installed version mismatch" }
+          # Corrupt the checksum, verify failure leaves previous binary intact.
+          $before = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          $checksum = Get-ChildItem -LiteralPath $assets -Filter "*.sha256" | Select-Object -First 1
+          $original = Get-Content -LiteralPath $checksum.FullName -Raw
+          try {
+            "invalid" | Set-Content -LiteralPath $checksum.FullName -Encoding ascii
+            $rejected = $false
+            if ($IsWindows) {
+              try { ./scripts/install.ps1 -Version $env:GOCODE_BUILD_VERSION -InstallDirectory $dest -ReleaseDirectory $assets -NoPath } catch { $rejected = $true }
+            } else {
+              bash ./scripts/install.sh $env:GOCODE_BUILD_VERSION
+              $rejected = $LASTEXITCODE -ne 0
+            }
+            if (-not $rejected -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Bad checksum was accepted or installation changed" }
+          } finally {
+            [IO.File]::WriteAllText($checksum.FullName, $original)
+          }
+          # Reinstall the verified version, exercising the replacement path.
+          if ($IsWindows) {
+            ./scripts/install.ps1 -Version $env:GOCODE_BUILD_VERSION -InstallDirectory $dest -ReleaseDirectory $assets -NoPath
+          } else {
+            bash ./scripts/install.sh $env:GOCODE_BUILD_VERSION
+            if ($LASTEXITCODE -ne 0) { throw "Reinstall failed" }
+          }
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Reinstall mismatch" }
       - uses: actions/upload-artifact@v4
         with:
           name: gocode-${{ matrix.os }}-amd64

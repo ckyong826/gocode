@@ -22,7 +22,7 @@ try {
     $revision = (git rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $revision -ne $ExpectedRevision) { throw "Checkout revision mismatch" }
     $dirty = git status --porcelain
-    if ($LASTEXITCODE -ne 0 -or $dirty) { throw "Build requires a clean checkout" }
+    if ($LASTEXITCODE -ne 0 -or $dirty) { throw "Build requires a clean checkout: $dirty" }
     $os = if ($IsWindows) { "windows" } elseif ($IsLinux) { "linux" } else { throw "Unsupported packaging host" }
     $env:CGO_ENABLED = "0"
     $env:GOARCH = "amd64"
@@ -31,7 +31,7 @@ try {
     $exe = if ($IsWindows) { "gocode.exe" } else { "gocode" }
     $root = Join-Path $stage $name
     New-Item -ItemType Directory -Path $root -Force | Out-Null
-    go build -trimpath -buildvcs=true -ldflags "-X main.releaseVersion=$Version" -o (Join-Path $root $exe) ./cmd/gocode
+    go build -mod=readonly -trimpath -buildvcs=true -ldflags "-X main.releaseVersion=$Version" -o (Join-Path $root $exe) ./cmd/gocode
     if ($LASTEXITCODE -ne 0) { throw "Go build failed" }
     Copy-Item -LiteralPath (Join-Path $repo "README.md"), (Join-Path $repo "docs/release-notes-v0.1.0.md") -Destination $root
     New-Item -ItemType Directory -Path $output | Out-Null
