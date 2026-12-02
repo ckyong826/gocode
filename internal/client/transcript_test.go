@@ -28,7 +28,7 @@ func TestC019_MarkdownAndReasoningTranscript(t *testing.T) {
 		t.Fatalf("incorrect detailed transcript: %q", detailed)
 	}
 	compact := ansi.Strip(strings.Join(tr.lines(80, false), "\n"))
-	if !strings.Contains(compact, "Ctrl+O") || strings.Contains(compact, "Provider reasoning:") || strings.Contains(compact, "a.txt") {
+	if !strings.Contains(compact, "Ctrl+O") || strings.Contains(compact, "Provider reasoning:") || !strings.Contains(compact, "a.txt") {
 		t.Fatalf("incorrect compact transcript: %q", compact)
 	}
 	if len(tr.entries) != 3 {

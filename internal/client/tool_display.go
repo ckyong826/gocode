@@ -14,6 +14,7 @@ import (
 // completion replaces them with the canonical result, not another output block.
 type toolDisplay struct {
 	id, name, args string
+	target         string
 	status         string
 	stdout, stderr string
 	content        string
@@ -26,7 +27,7 @@ func (e *transcriptEntry) size() int {
 	}
 	x := e.execution
 	return utf8.RuneCountInString(x.id) + utf8.RuneCountInString(x.name) + utf8.RuneCountInString(x.args) +
-		utf8.RuneCountInString(x.status) + utf8.RuneCountInString(x.stdout) + utf8.RuneCountInString(x.stderr) +
+		utf8.RuneCountInString(x.target) + utf8.RuneCountInString(x.status) + utf8.RuneCountInString(x.stdout) + utf8.RuneCountInString(x.stderr) +
 		utf8.RuneCountInString(x.content)
 }
 
@@ -42,7 +43,7 @@ func (t *transcript) displayText(text string, limit int) string {
 func (t *transcript) requestTool(call provider.ToolCall) {
 	e := transcriptEntry{kind: entryTool, execution: &toolDisplay{
 		id: call.ID, name: t.displayText(call.Name, 256), args: t.displayText(call.ArgumentsJSON, 16<<10),
-		status: "requested",
+		status: "requested", target: t.displayText(toolTarget(call), 2048),
 	}}
 	t.entries = append(t.entries, e)
 	t.size += e.size()
@@ -124,6 +125,9 @@ func (t *transcript) interruptTools() {
 
 func (x *toolDisplay) render(verbose bool) string {
 	text := "◆ " + x.name + " [" + x.status + "]"
+	if x.target != "" {
+		text += "\n  " + x.target
+	}
 	if verbose && x.args != "" {
 		text += "\n" + x.args
 	}
@@ -132,16 +136,45 @@ func (x *toolDisplay) render(verbose bool) string {
 			continue
 		}
 		preview := output.text
-		if !verbose && x.complete {
-			// Keep compact completed calls readable without losing the full
-			// bounded output in expanded details.
-			preview = strings.ReplaceAll(preview, "\n", " ")
-			runes := []rune(preview)
-			if len(runes) > 160 {
-				preview = string(runes[:159]) + "…"
-			}
+		if !verbose {
+			preview = compactOutput(preview, !x.complete)
 		}
 		text += "\n" + output.label + ": " + preview
 	}
 	return text
+}
+
+func toolTarget(call provider.ToolCall) string {
+	var args struct {
+		Command string `json:"command"`
+		Path    string `json:"path"`
+	}
+	if json.Unmarshal([]byte(call.ArgumentsJSON), &args) != nil {
+		return "Arguments unavailable in preview (Ctrl+O)"
+	}
+	switch call.Name {
+	case "shell":
+		return args.Command
+	case "read", "write", "edit":
+		return args.Path
+	}
+	return ""
+}
+
+func compactOutput(text string, live bool) string {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if len(lines) > 4 {
+		if live {
+			lines = append([]string{"… earlier output (Ctrl+O)"}, lines[len(lines)-3:]...)
+		} else {
+			lines = append(lines[:3], "… more output (Ctrl+O)")
+		}
+	}
+	for i, line := range lines {
+		r := []rune(line)
+		if len(r) > 200 {
+			lines[i] = string(r[:199]) + "…"
+		}
+	}
+	return strings.Join(lines, "\n")
 }

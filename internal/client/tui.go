@@ -24,32 +24,36 @@ const maxInputBytes = 64 << 10
 const maxDisplayRunes = 128 << 10
 
 type terminalModel struct {
-	ctx          context.Context
-	cfg          config
-	p            provider.Provider
-	session      *session
-	run          *runHandle
-	approval     *approvalRequest
-	input        []rune
-	cursor       int
-	inputHistory []string
-	historyIndex int
-	transcript   transcript
-	verbose      bool
-	activity     string
-	started      time.Time
-	frame        int
-	width        int
-	height       int
-	scroll       int
-	approvalPage int
-	contextBytes int
-	usage        provider.Usage
-	quitting     bool
-	cancelling   bool
-	err          error
-	io           *localIO
-	preview      approvalPreview
+	ctx           context.Context
+	cfg           config
+	p             provider.Provider
+	session       *session
+	run           *runHandle
+	approval      *approvalRequest
+	input         []rune
+	cursor        int
+	inputHistory  []string
+	historyIndex  int
+	historyDraft  string
+	historyCursor int
+	menuIndex     int
+	menuDismissed bool
+	transcript    transcript
+	verbose       bool
+	activity      string
+	started       time.Time
+	frame         int
+	width         int
+	height        int
+	scroll        int
+	approvalPage  int
+	contextBytes  int
+	usage         provider.Usage
+	quitting      bool
+	cancelling    bool
+	err           error
+	io            *localIO
+	preview       approvalPreview
 }
 
 type nextEvent struct {
@@ -132,6 +136,8 @@ func (m *terminalModel) restoreView() {
 	m.transcript = transcript{}
 	m.scroll = 0
 	m.inputHistory = nil
+	m.historyDraft, m.historyCursor = "", 0
+	m.resetMenu()
 	m.contextBytes = -1
 	m.usage = m.session.usage
 	m.appendLog("Session " + m.session.id + "\n")
@@ -176,6 +182,8 @@ func (m *terminalModel) submit() tea.Cmd {
 		return nil
 	}
 	m.input, m.cursor = nil, 0
+	m.resetMenu()
+	m.historyDraft, m.historyCursor = "", 0
 	if strings.HasPrefix(prompt, "/") {
 		return m.command(prompt)
 	}
@@ -209,10 +217,10 @@ func (m *terminalModel) submit() tea.Cmd {
 func (m *terminalModel) command(text string) tea.Cmd {
 	command, arg, _ := strings.Cut(text, " ")
 	arg = strings.TrimSpace(arg)
-	switch command {
-	case "/help":
-		m.appendLog("\n/help  /new  /resume ID  /model [name]  /status  /thinking  /exit\nCtrl+O expands reasoning and tool details. Enter submits; Ctrl+J adds a newline; arrows edit/history; PgUp/PgDn scroll.\n")
-	case "/new", "/resume":
+	switch lookupSlash(command) {
+	case slashHelp:
+		m.appendLog(slashHelpText())
+	case slashNew, slashResume:
 		if command == "/resume" && arg == m.session.id {
 			return nil
 		}
@@ -237,7 +245,7 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			}
 			return localIOResult{session: next, contextBytes: measureSessionContext(cfg, p, next)}
 		})
-	case "/model":
+	case slashModel:
 		if arg == "" {
 			m.appendLog("\nModel: " + m.cfg.model + "\n")
 			return nil
@@ -249,7 +257,7 @@ func (m *terminalModel) command(text string) tea.Cmd {
 		}
 		m.cfg.model, m.p = arg, p
 		m.appendLog("\nModel: " + arg + "\n")
-	case "/thinking":
+	case slashThinking:
 		if arg == "" {
 			m.appendLog(fmt.Sprintf("DeepSeek thinking: %t (use /thinking on or off)", m.cfg.thinking))
 			return nil
@@ -269,9 +277,12 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			m.appendLog("Reasoning is saved locally and returned to DeepSeek. Use /new if older history is incompatible.")
 		}
 		m.appendLog("Thinking " + arg)
-	case "/status":
+	case slashStatus:
 		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nContext: %s\nMode: %s\n", m.session.id, m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextStatus(), m.cfg.mode))
-	case "/exit":
+	case slashDetails:
+		m.verbose = !m.verbose
+		m.scroll = 0
+	case slashExit:
 		return tea.Quit
 	default:
 		m.appendLog("\nUnknown command. Use /help.\n")
@@ -380,10 +391,18 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.quitting = m.quitting || key == "ctrl+d"
 				return m, nil
 			}
-			if key != "esc" {
-				return m, tea.Quit
+			if key == "esc" {
+				m.menuDismissed = true
+				return m, nil
 			}
-			return m, nil
+			if key == "ctrl+c" && len(m.input) != 0 {
+				m.input, m.cursor = nil, 0
+				m.historyDraft, m.historyCursor = "", 0
+				m.historyIndex = len(m.inputHistory)
+				m.resetMenu()
+				return m, nil
+			}
+			return m, tea.Quit
 		}
 		if m.approval != nil {
 			switch key {
@@ -422,6 +441,10 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.run != nil {
 			return m, nil
 		}
+		if m.menuKey(msg) {
+			return m, nil
+		}
+		m.resetMenu()
 		switch msg.Type {
 		case tea.KeyEnter:
 			if !msg.Alt {
@@ -440,20 +463,32 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.input = append(m.input[:m.cursor], m.input[m.cursor+1:]...)
 			}
 		case tea.KeyLeft:
-			m.cursor = max(0, m.cursor-1)
-		case tea.KeyRight:
-			m.cursor = min(len(m.input), m.cursor+1)
-		case tea.KeyUp, tea.KeyDown:
-			if msg.Type == tea.KeyUp {
-				m.historyIndex = max(0, m.historyIndex-1)
+			if msg.Alt {
+				m.moveWord(-1)
 			} else {
-				m.historyIndex = min(len(m.inputHistory), m.historyIndex+1)
+				m.cursor = max(0, m.cursor-1)
 			}
-			m.input = nil
-			if m.historyIndex < len(m.inputHistory) {
-				m.input = []rune(m.inputHistory[m.historyIndex])
+		case tea.KeyRight:
+			if msg.Alt {
+				m.moveWord(1)
+			} else {
+				m.cursor = min(len(m.input), m.cursor+1)
 			}
-			m.cursor = len(m.input)
+		case tea.KeyHome, tea.KeyCtrlA:
+			m.lineEdge(false)
+		case tea.KeyEnd, tea.KeyCtrlE:
+			m.lineEdge(true)
+		case tea.KeyCtrlU:
+			m.input = append([]rune(nil), m.input[m.cursor:]...)
+			m.cursor = 0
+		case tea.KeyUp, tea.KeyDown:
+			delta := 1
+			if msg.Type == tea.KeyUp {
+				delta = -1
+			}
+			if !m.moveVertical(delta) {
+				m.recall(delta)
+			}
 		case tea.KeySpace:
 			m.insert(" ")
 		case tea.KeyRunes:
@@ -561,23 +596,32 @@ func (m *terminalModel) View() string {
 	if m.contextBytes >= m.cfg.contextBytes*8/10 && m.cfg.contextBytes > 0 {
 		status += " | near budget"
 	}
-	input := "> " + string(m.input[:m.cursor]) + "▌" + string(m.input[m.cursor:])
+	width, height := max(20, m.width), max(8, m.height)
+	inputLines := m.composerLines(min(6, max(1, height/3)))
 	if m.io != nil {
-		input = m.activity + " · local I/O"
+		inputLines = wrapLines(m.activity+" · local I/O", width-2)
 	} else if m.run != nil {
 		frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-		input = fmt.Sprintf("%s %s · %s · Esc cancel", frames[m.frame%len(frames)], m.activity, time.Since(m.started).Truncate(time.Second))
+		inputLines = wrapLines(fmt.Sprintf("%s %s · %s · Esc cancel", frames[m.frame%len(frames)], m.activity, time.Since(m.started).Truncate(time.Second)), width-2)
 	}
-	inputLines := wrapLines(input, max(1, m.width-2))
-	if len(inputLines) > 4 {
-		cursorLine := len(wrapLines("> "+string(m.input[:m.cursor])+"▌", max(1, m.width-2))) - 1
-		start := max(0, min(cursorLine-3, len(inputLines)-4))
-		inputLines = inputLines[start : start+4]
-	}
-	lines := m.transcript.lines(max(1, m.width-2), m.verbose)
+	inputLines = inputLines[:min(len(inputLines), max(1, height-4))]
+	menu := m.menuLines(width-2, max(0, min(8, height-len(inputLines)-4)))
+	lines := m.transcript.lines(width-2, m.verbose)
 	end := max(0, len(lines)-min(m.scroll, max(0, len(lines)-1)))
-	start := max(0, end-max(1, m.height-len(inputLines)-4))
-	return renderHeader("GoCode  ·  "+terminalText(status), m.width) + "\n" + strings.Join(lines[start:end], "\n") + "\n" + renderInput(strings.Join(inputLines, "\n")) + "\n" + renderFooter("Enter submit · /help · Ctrl+O details", m.width) + "\n"
+	start := max(0, end-max(0, height-len(inputLines)-len(menu)-3))
+	footer := "Enter send · / commands · Ctrl+J newline · Ctrl+O details"
+	if len(menu) != 0 {
+		footer = "↑↓ select · Tab/Enter complete · Esc close"
+	} else if m.scroll > 0 {
+		footer = "Scrolled · PgDn return to latest · Ctrl+O details"
+	}
+	var view []string
+	view = append(view, renderHeader("GoCode  ·  "+terminalText(status), width))
+	view = append(view, lines[start:end]...)
+	view = append(view, renderInput(strings.Join(inputLines, "\n")))
+	view = append(view, menu...)
+	view = append(view, renderFooter(footer, width))
+	return strings.Join(view, "\n") + "\n"
 }
 
 func measureSessionContext(cfg config, p provider.Provider, s *session) int {
