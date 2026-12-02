@@ -63,12 +63,23 @@ func validPath(name string) bool {
 // EvalSymlinks. Missing final files are allowed only for write. Parent
 // directories must already exist. The root is rechecked on each access.
 func (w workspace) resolve(name string, create bool) (string, fs.FileInfo, error) {
-	if !validPath(name) {
+	return w.resolvePath(name, create, false)
+}
+
+func (w workspace) resolvePath(name string, create, directory bool) (string, fs.FileInfo, error) {
+	if !(directory && name == ".") && !validPath(name) {
 		return "", nil, errWorkspace
 	}
 	root, err := filepath.EvalSymlinks(w.root)
 	if err != nil || !samePath(root, w.root) {
 		return "", nil, errWorkspace
+	}
+	if name == "." && directory {
+		info, err := os.Lstat(root)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return "", nil, errWorkspace
+		}
+		return root, info, nil
 	}
 	current := w.root
 	parts := strings.Split(name, "/")
@@ -87,7 +98,7 @@ func (w workspace) resolve(name string, create bool) (string, fs.FileInfo, error
 			return "", nil, errWorkspace
 		}
 		if last {
-			if !info.Mode().IsRegular() {
+			if (directory && !info.IsDir()) || (!directory && !info.Mode().IsRegular()) {
 				return "", nil, errWorkspace
 			}
 			return current, info, nil

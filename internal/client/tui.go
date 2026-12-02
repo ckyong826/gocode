@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
@@ -653,15 +654,29 @@ func visibleApprovalText(text string) string {
 	return b.String()
 }
 
-func (m *terminalModel) approvalHeaderHeight() int {
-	if m.mascotHeight() > 1 {
-		return m.mascotHeight()
-	}
-	return 1
+func (m *terminalModel) approvalBodyHeight() int {
+	// Reserve the top header, at least one conversation row, prompt and
+	// footer. The exact argument preview is paginated within the popup.
+	return max(1, min(8, m.height-m.mascotHeight()-6))
 }
 
-func (m *terminalModel) approvalBodyHeight() int {
-	return max(1, m.height-1-m.approvalHeaderHeight()-len(wrapLines("PgUp/PgDn · y allow on last page · n deny · Esc cancel", max(1, m.width-2))))
+func (m *terminalModel) approvalPopup() []string {
+	if m.approval == nil {
+		return nil
+	}
+	width := max(20, m.width)
+	lines := m.approvalLines()
+	n := m.approvalBodyHeight()
+	page := min(m.approvalPage, m.approvalPages()-1)
+	from := min(len(lines), page*n)
+	result := []string{renderHeader(fmt.Sprintf("Approval required · %d/%d", page+1, m.approvalPages()), width)}
+	result = append(result, lines[from:min(len(lines), from+n)]...)
+	hint := "y allow · n deny · Esc cancel"
+	if page < m.approvalPages()-1 {
+		hint = "PgDn review · n deny"
+	}
+	result = append(result, renderFooter(hint, width))
+	return result
 }
 
 func (m *terminalModel) approvalPages() int {
@@ -672,18 +687,6 @@ func (m *terminalModel) approvalPages() int {
 func (m *terminalModel) View() string {
 	if m.picker != nil {
 		return m.pickerView()
-	}
-	if m.approval != nil {
-		lines := m.approvalLines()
-		n := m.approvalBodyHeight()
-		page := min(m.approvalPage, m.approvalPages()-1)
-		from := min(len(lines), page*n)
-		header := renderHeader(fmt.Sprintf("Approval required — page %d/%d", page+1, m.approvalPages()), m.width)
-		if m.approvalHeaderHeight() > 1 {
-			header = m.mascotPanel(header)
-		}
-		footer := strings.Join(styleLines(mutedStyle, wrapLines("PgUp/PgDn · y allow on last page · n deny · Esc cancel", max(1, m.width-2))), "\n")
-		return header + "\n" + strings.Join(lines[from:min(len(lines), from+n)], "\n") + "\n" + footer + "\n"
 	}
 	status := fmt.Sprintf("%s/%s | %s | context %s", m.cfg.dialect, m.cfg.model, m.cfg.mode, m.contextStatus())
 	if m.usage.Known {
@@ -698,7 +701,9 @@ func (m *terminalModel) View() string {
 	width := max(20, m.width)
 	layout := m.conversationLayout()
 	footer := "Enter send · / commands · Alt+↑↓ history · Ctrl+O details"
-	if len(layout.menu) != 0 {
+	if m.approval != nil {
+		footer = "PgUp/PgDn review · y allow · n deny"
+	} else if len(layout.menu) != 0 {
 		footer = "↑↓ select · Tab/Enter complete · Esc close"
 	} else if m.run != nil {
 		footer = "Draft while running · Enter waits for idle · Esc cancel"
@@ -708,12 +713,14 @@ func (m *terminalModel) View() string {
 		footer = "Scrolled · ↓/PgDn return to latest · Ctrl+O details"
 	}
 	var view []string
-	view = append(view, renderHeader("GoCode  ·  "+terminalText(status), width))
+	header := m.mascotPanel(renderHeader("GoCode  ·  "+terminalText(status), max(1, width-m.mascotWidth()-2)))
+	view = append(view, strings.Split(header, "\n")...)
 	view = append(view, layout.lines[layout.start:min(len(layout.lines), layout.start+layout.rows)]...)
-	for len(view) < layout.rows+1 {
+	for len(view) < layout.rows+m.mascotHeight() {
 		view = append(view, "")
 	}
 	view = append(view, styleLines(mutedStyle, layout.activity)...)
+	view = append(view, layout.popup...)
 	view = append(view, strings.Split(layout.panel, "\n")...)
 	view = append(view, layout.menu...)
 	view = append(view, renderFooter(footer, width))
@@ -721,9 +728,9 @@ func (m *terminalModel) View() string {
 }
 
 type conversationLayout struct {
-	lines, activity, menu []string
-	panel                 string
-	rows, start           int
+	lines, activity, menu, popup []string
+	panel                        string
+	rows, start                  int
 }
 
 func (m *terminalModel) conversationLayout() conversationLayout {
@@ -736,11 +743,18 @@ func (m *terminalModel) conversationLayout() conversationLayout {
 		layout.activity = wrapLines(fmt.Sprintf("%s %s · %s · Esc cancel", frames[m.frame%len(frames)], m.activity, time.Since(m.started).Truncate(time.Second)), width-2)
 	}
 	layout.activity = layout.activity[:min(2, len(layout.activity))]
-	input := m.composerLines(min(6, max(1, (height-len(layout.activity))/3)))
-	layout.panel = m.mascotPanel(renderInput(strings.Join(input, "\n")))
+	layout.popup = m.approvalPopup()
+	if m.approval != nil {
+		layout.activity = nil
+	}
+	input := m.composerLines(min(6, max(1, (height-len(layout.activity)-m.mascotHeight()-len(layout.popup))/3)))
+	if m.approval != nil {
+		input = []string{ansi.Truncate("› "+string(m.input), width-2, "…")}
+	}
+	layout.panel = renderInput(strings.Join(input, "\n"))
 	panelHeight := strings.Count(layout.panel, "\n") + 1
-	layout.menu = m.menuLines(width-2, max(0, min(8, height-panelHeight-len(layout.activity)-3)))
-	layout.rows = max(0, height-panelHeight-len(layout.activity)-len(layout.menu)-2)
+	layout.menu = m.menuLines(width-2, max(0, min(8, height-panelHeight-len(layout.activity)-m.mascotHeight()-3)))
+	layout.rows = max(0, height-panelHeight-len(layout.activity)-len(layout.menu)-len(layout.popup)-m.mascotHeight()-1)
 	layout.lines = m.transcript.lines(width-2, m.verbose)
 	layout.start = max(0, len(layout.lines)-layout.rows)
 	if m.scroll > 0 {
@@ -764,7 +778,6 @@ func (m *terminalModel) scrollBy(delta int) {
 	if start < len(layout.lines)-layout.rows {
 		m.scroll = start + 1
 	}
-
 }
 
 func measureSessionContext(cfg config, p provider.Provider, s *session) int {

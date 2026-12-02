@@ -221,3 +221,31 @@ func TestE208_RenderedUXExamples(t *testing.T) {
 		t.Logf("Rendered model view %dx%d:\n%s", size[0], size[1], ansi.Strip(view))
 	}
 }
+
+func TestApprovalPopupKeepsConversationAndComposer(t *testing.T) {
+	m := &terminalModel{width: 80, height: 24}
+	m.appendLog("Conversation remains visible")
+	m.input, m.cursor = []rune("draft"), 5
+	m.approval = &approvalRequest{Call: provider.ToolCall{Name: "shell", ArgumentsJSON: `{"command":"go test ./..."}`}}
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"GoCode", "Conversation remains visible", "Approval required", "go test ./...", "draft"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("popup lost %q: %s", want, view)
+		}
+	}
+	if strings.Index(view, "Approval required") > strings.Index(view, "draft") {
+		t.Fatal("approval must appear above composer")
+	}
+	for _, size := range [][2]int{{80, 24}, {40, 12}, {24, 8}} {
+		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		lines := strings.Split(strings.TrimSuffix(m.View(), "\n"), "\n")
+		if len(lines) > size[1] {
+			t.Fatalf("approval exceeds height: %d > %d", len(lines), size[1])
+		}
+		for _, line := range lines {
+			if ansi.StringWidth(line) > size[0] {
+				t.Fatalf("approval exceeds width: %q", line)
+			}
+		}
+	}
+}

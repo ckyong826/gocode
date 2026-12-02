@@ -159,7 +159,7 @@ func toolTarget(call provider.ToolCall) string {
 	switch call.Name {
 	case "shell":
 		return args.Command
-	case "read", "write", "edit":
+	case "read", "write", "edit", "list", "search":
 		return args.Path
 	}
 	return ""
