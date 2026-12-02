@@ -1,0 +1,63 @@
+package tool_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ckyong826/gocode/internal/provider"
+	"github.com/ckyong826/gocode/internal/tool"
+)
+
+func TestExploreNeedsNoApproval(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nfunc login() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []tool.Mode{tool.ModeDefault, tool.ModeReadOnly} {
+		e := nativeExecutor(t, root, mode, func(context.Context, provider.ToolCall) (bool, error) {
+			t.Error("read-only exploration asked for approval")
+			return false, nil
+		})
+		for _, tc := range []struct {
+			name string
+			args map[string]any
+			want string
+		}{
+			{"list", map[string]any{"path": "."}, "main.go"},
+			{"search", map[string]any{"path": ".", "query": "login"}, "main.go:2:"},
+			{"read", map[string]any{"path": "main.go"}, "func login"},
+		} {
+			got := invoke(t, e, tc.name, tc.args)
+			if got.IsError() || !strings.Contains(got.Content, tc.want) {
+				t.Fatalf("%s: %+v", tc.name, got)
+			}
+		}
+	}
+}
+
+func TestExploreDoesNotFollowOutsidePaths(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("secretneedle"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	e := nativeExecutor(t, root, tool.ModeDefault, nil)
+	for _, path := range []string{"../", outside, "C:/", "NUL"} {
+		if !invoke(t, e, "list", map[string]any{"path": path}).IsError() ||
+			!invoke(t, e, "search", map[string]any{"path": path, "query": "secretneedle"}).IsError() {
+			t.Fatalf("escaped workspace: %q", path)
+		}
+	}
+	if os.Symlink(outside, filepath.Join(root, "link")) == nil {
+		got := invoke(t, e, "search", map[string]any{"path": ".", "query": "secretneedle"})
+		if strings.Contains(got.Content, "secretneedle") ||
+			!invoke(t, e, "list", map[string]any{"path": "link"}).IsError() {
+			t.Fatal("followed external link")
+		}
+	}
+	if got := invoke(t, e, "shell", map[string]any{"command": "echo unsafe > marker"}); got.Status != tool.StatusDenied {
+		t.Fatal("arbitrary shell bypassed approval")
+	}
+}
