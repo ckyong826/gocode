@@ -35,13 +35,15 @@ type terminalModel struct {
 	inputHistory []string
 	historyIndex int
 	transcript   transcript
+	pendingText  strings.Builder
 	verbose      bool
 	activity     string
 	started      time.Time
 	frame        int
+	blink        bool
 	width        int
 	height       int
-	scroll       int
+	scroll       int // One-based top row while scrolled back. Zero follows the latest output.
 	approvalPage int
 	contextBytes int
 	usage        provider.Usage
@@ -100,11 +102,17 @@ func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *ses
 			runErr = errors.Join(runErr, m.session.abort())
 		}
 	}()
-	_, err = tea.NewProgram(m, tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(os.Stdin), tea.WithOutput(out), tea.WithAltScreen()).Run()
+	_, err = tea.NewProgram(m, tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(os.Stdin), tea.WithOutput(out), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return errors.Join(err, m.err)
 }
 
-func (m *terminalModel) Init() tea.Cmd { return nil }
+type blinkTick struct{}
+
+func nextBlink(delay time.Duration) tea.Cmd {
+	return tea.Tick(delay, func(time.Time) tea.Msg { return blinkTick{} })
+}
+
+func (m *terminalModel) Init() tea.Cmd { return nextBlink(900 * time.Millisecond) }
 
 func (m *terminalModel) appendLog(text string) {
 	m.transcript.add(entryInfo, text)
@@ -112,6 +120,11 @@ func (m *terminalModel) appendLog(text string) {
 
 func (m *terminalModel) appendEntry(kind entryKind, text string) {
 	m.transcript.add(kind, text)
+}
+
+func (m *terminalModel) flushText() {
+	m.appendEntry(entryAnswer, m.pendingText.String())
+	m.pendingText.Reset()
 }
 
 type spinnerTick struct{ run *runHandle }
@@ -203,7 +216,7 @@ func (m *terminalModel) command(text string) tea.Cmd {
 	arg = strings.TrimSpace(arg)
 	switch command {
 	case "/help":
-		m.appendLog("\n/help  /new  /resume ID  /model [name]  /status  /thinking  /exit\nCtrl+O expands reasoning and tool details. Enter submits; Ctrl+J adds a newline; arrows edit/history; PgUp/PgDn scroll.\n")
+		m.appendLog("\n/help  /new  /resume ID  /model [name]  /status  /thinking  /exit\nUp/Down, PgUp/PgDn or mouse wheel scroll the conversation. Alt+Up/Down recalls prompts.\nEnter submits. Ctrl+J adds a newline. Ctrl+O expands reasoning and tool details.\n")
 	case "/new", "/resume":
 		if command == "/resume" && arg == m.session.id {
 			return nil
@@ -278,8 +291,15 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.finishIO(msg.task)
+	case blinkTick:
+		m.blink = !m.blink && m.run == nil && m.io == nil
+		if m.blink {
+			return m, nextBlink(180 * time.Millisecond)
+		}
+		return m, nextBlink(3 * time.Second)
 	case spinnerTick:
 		if m.run != nil && msg.run == m.run {
+			m.flushText()
 			m.frame++
 			return m, tickSpinner(m.run)
 		}
@@ -291,6 +311,9 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case nextEvent:
 		if msg.run != m.run {
 			return m, nil
+		}
+		if msg.done || msg.event.approval != nil || msg.event.agent.Type != agent.TextDelta {
+			m.flushText()
 		}
 		if msg.done {
 			run, s, cfg, p := m.run, m.session, m.cfg, m.p
@@ -329,7 +352,7 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.appendEntry(entryReasoning, e.Text)
 			case agent.TextDelta:
 				m.activity = "Responding"
-				m.appendEntry(entryAnswer, e.Text)
+				m.pendingText.WriteString(e.Text)
 			case agent.ToolRequested:
 				m.activity = "Tool requested: " + terminalText(e.Call.Name)
 				m.transcript.requestTool(e.Call)
@@ -347,8 +370,29 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, receiveEvent(m.run)
+	case tea.MouseMsg:
+		switch msg.Button {
+		case tea.MouseButtonWheelUp:
+			m.scrollBy(-3)
+		case tea.MouseButtonWheelDown:
+			m.scrollBy(3)
+		}
 	case tea.KeyMsg:
 		key := msg.String()
+		switch key {
+		case "up":
+			m.scrollBy(-1)
+			return m, nil
+		case "down":
+			m.scrollBy(1)
+			return m, nil
+		case "pgup":
+			m.scrollBy(-max(1, m.height/2))
+			return m, nil
+		case "pgdown":
+			m.scrollBy(max(1, m.height/2))
+			return m, nil
+		}
 		if m.io != nil {
 			if key == "ctrl+c" || key == "esc" || key == "ctrl+d" {
 				m.io.cancel()
@@ -374,10 +418,6 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.approval != nil {
 			switch key {
-			case "pgup":
-				m.approvalPage = max(0, m.approvalPage-1)
-			case "pgdown":
-				m.approvalPage = min(m.approvalPage+1, m.approvalPages()-1)
 			case "y", "n":
 				// Require the last page of a long request before permitting it.
 				if key == "n" || m.approvalPage == m.approvalPages()-1 {
@@ -395,15 +435,6 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if key == "ctrl+o" {
 			m.verbose = !m.verbose
 			m.scroll = 0
-			return m, nil
-		}
-		if key == "pgup" || key == "pgdown" {
-			if key == "pgup" {
-				m.scroll += max(1, m.height/2)
-			} else {
-				m.scroll = max(0, m.scroll-max(1, m.height/2))
-			}
-			m.scroll = min(m.scroll, len(m.transcript.lines(max(1, m.width-2), m.verbose)))
 			return m, nil
 		}
 		if m.run != nil {
@@ -431,6 +462,9 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyRight:
 			m.cursor = min(len(m.input), m.cursor+1)
 		case tea.KeyUp, tea.KeyDown:
+			if !msg.Alt {
+				return m, nil
+			}
 			if msg.Type == tea.KeyUp {
 				m.historyIndex = max(0, m.historyIndex-1)
 			} else {
@@ -526,17 +560,45 @@ func visibleApprovalText(text string) string {
 }
 
 func (m *terminalModel) approvalPages() int {
-	n := max(1, m.height-5)
+	n := max(1, m.height-5-max(0, m.mascotHeight()-1))
 	return max(1, (len(m.approvalLines())+n-1)/n)
+}
+
+func (m *terminalModel) scrollBy(delta int) {
+	if m.approval != nil {
+		step := 1
+		if delta < 0 {
+			step = -1
+		}
+		m.approvalPage = max(0, min(m.approvalPage+step, m.approvalPages()-1))
+		return
+	}
+	lines, rows, start := m.conversation(m.promptLines())
+	start = max(0, start+delta)
+	m.scroll = 0
+	if start < len(lines)-rows {
+		m.scroll = start + 1
+	}
+}
+
+func (m *terminalModel) conversation(inputLines []string) (lines []string, rows, start int) {
+	lines = m.transcript.lines(max(1, m.width-2), m.verbose)
+	rows = max(1, m.height-max(len(inputLines), m.mascotHeight())-4)
+	start = max(0, len(lines)-rows)
+	if m.scroll > 0 {
+		start = min(start, m.scroll-1)
+	}
+	return
 }
 
 func (m *terminalModel) View() string {
 	if m.approval != nil {
 		lines := m.approvalLines()
-		n := max(1, m.height-5)
+		n := max(1, m.height-5-max(0, m.mascotHeight()-1))
 		page := min(m.approvalPage, m.approvalPages()-1)
 		from := min(len(lines), page*n)
-		return fmt.Sprintf("Approval required — page %d/%d\n%s\nPgUp/PgDn • y allow on last page • n deny • Esc cancel\n", page+1, m.approvalPages(), strings.Join(lines[from:min(len(lines), from+n)], "\n"))
+		title := m.mascotPanel(fmt.Sprintf("Approval required — page %d/%d", page+1, m.approvalPages()))
+		return fmt.Sprintf("%s\n%s\nPgUp/PgDn • y allow on last page • n deny • Esc cancel\n", title, strings.Join(lines[from:min(len(lines), from+n)], "\n"))
 	}
 	status := fmt.Sprintf("%s | %s | context %s", m.cfg.model, m.cfg.mode, m.contextStatus())
 	if m.usage.Known {
@@ -548,6 +610,18 @@ func (m *terminalModel) View() string {
 	if m.contextBytes >= m.cfg.contextBytes*8/10 && m.cfg.contextBytes > 0 {
 		status += " | near budget"
 	}
+	inputLines := m.promptLines()
+	lines, rows, start := m.conversation(inputLines)
+	visible := lines[start:min(len(lines), start+rows)]
+	body := strings.Join(visible, "\n")
+	if len(visible) > 0 {
+		body += "\n"
+	}
+	body += strings.Repeat("\n", rows-len(visible))
+	return renderHeader("GoCode  ·  "+terminalText(status), m.width) + "\n" + body + m.mascotPanel(renderInput(strings.Join(inputLines, "\n"))) + "\n" + renderFooter("Enter submit · ↑↓ scroll · /help · Ctrl+O details", m.width) + "\n"
+}
+
+func (m *terminalModel) promptLines() []string {
 	input := "> " + string(m.input[:m.cursor]) + "▌" + string(m.input[m.cursor:])
 	if m.io != nil {
 		input = m.activity + " · local I/O"
@@ -555,16 +629,14 @@ func (m *terminalModel) View() string {
 		frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 		input = fmt.Sprintf("%s %s · %s · Esc cancel", frames[m.frame%len(frames)], m.activity, time.Since(m.started).Truncate(time.Second))
 	}
-	inputLines := wrapLines(input, max(1, m.width-2))
+	inputWidth := max(1, m.width-4-m.mascotWidth())
+	inputLines := wrapLines(input, inputWidth)
 	if len(inputLines) > 4 {
-		cursorLine := len(wrapLines("> "+string(m.input[:m.cursor])+"▌", max(1, m.width-2))) - 1
+		cursorLine := len(wrapLines("> "+string(m.input[:m.cursor])+"▌", inputWidth)) - 1
 		start := max(0, min(cursorLine-3, len(inputLines)-4))
 		inputLines = inputLines[start : start+4]
 	}
-	lines := m.transcript.lines(max(1, m.width-2), m.verbose)
-	end := max(0, len(lines)-min(m.scroll, max(0, len(lines)-1)))
-	start := max(0, end-max(1, m.height-len(inputLines)-4))
-	return renderHeader("GoCode  ·  "+terminalText(status), m.width) + "\n" + strings.Join(lines[start:end], "\n") + "\n" + renderInput(strings.Join(inputLines, "\n")) + "\n" + renderFooter("Enter submit · /help · Ctrl+O details", m.width) + "\n"
+	return inputLines
 }
 
 func measureSessionContext(cfg config, p provider.Provider, s *session) int {

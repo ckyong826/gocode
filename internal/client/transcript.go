@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/glamour"
+	glamouransi "github.com/charmbracelet/glamour/ansi"
+	"github.com/charmbracelet/glamour/styles"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -33,7 +35,6 @@ type transcript struct {
 	size      int
 	boundary  bool
 	renderer  *glamour.TermRenderer
-	width     int
 	truncated bool
 }
 
@@ -90,9 +91,15 @@ func safeStyled(text string) string {
 
 func (t *transcript) lines(width int, verbose bool) []string {
 	width = max(12, width)
-	if t.width != width {
-		t.width = width
-		t.renderer, _ = glamour.NewTermRenderer(glamour.WithStylePath("dark"), glamour.WithWordWrap(width))
+	if t.renderer == nil {
+		style := styles.DarkStyleConfig
+		style.Document = glamouransi.StyleBlock{}
+		for _, heading := range []*glamouransi.StyleBlock{&style.H1, &style.H2, &style.H3, &style.H4, &style.H5, &style.H6} {
+			*heading = glamouransi.StyleBlock{}
+		}
+		style.Code.Prefix, style.Code.Suffix, style.Code.BackgroundColor = "", "", nil
+		// Wrap after rendering so code indentation survives narrow terminals.
+		t.renderer, _ = glamour.NewTermRenderer(glamour.WithStyles(style), glamour.WithWordWrap(0), glamour.WithColorProfile(lipgloss.ColorProfile()))
 	}
 	var result []string
 	for i := range t.entries {
@@ -100,6 +107,10 @@ func (t *transcript) lines(width int, verbose bool) []string {
 		if e.cache == nil || e.cacheWidth != width || e.cacheVerbose != verbose {
 			e.cache = t.render(e, width, verbose)
 			e.cacheWidth, e.cacheVerbose = width, verbose
+		}
+		if len(result) > 0 && len(e.cache) > 0 && result[len(result)-1] != "" &&
+			(e.kind == entryUser || e.kind == entryAnswer || t.entries[i-1].kind == entryAnswer) {
+			result = append(result, "")
 		}
 		result = append(result, e.cache...)
 	}
@@ -129,11 +140,7 @@ func (t *transcript) render(e *transcriptEntry, width int, verbose bool) []strin
 			// blocks fall back to plain text to cap renderer work.
 			if len(text) <= 32<<10 {
 				if rendered, err := t.renderer.Render(text); err == nil {
-					lines := strings.Split(strings.TrimRight(ansi.Hardwrap(safeStyled(rendered), width, true), "\n"), "\n")
-					for i := range lines {
-						lines[i] += "\x1b[0m"
-					}
-					return lines
+					return markdownLines(rendered, width)
 				}
 			}
 		}
@@ -150,6 +157,50 @@ func (t *transcript) render(e *transcriptEntry, width int, verbose bool) []strin
 		return styleLines(mutedStyle, wrapLines(e.execution.render(verbose), width))
 	}
 	return wrapLines(text, width)
+}
+
+func markdownLines(text string, width int) []string {
+	text = strings.ReplaceAll(safeStyled(text), "\t", "    ")
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimRight(line, " ")
+		if ansi.StringWidth(line) > width {
+			if !strings.HasPrefix(ansi.Strip(line), " ") {
+				line = ansi.Wordwrap(line, width, "")
+			}
+			line = ansi.Hardwrap(line, width, true)
+		}
+		lines = append(lines, strings.Split(line, "\n")...)
+	}
+	const reset = "\x1b[0m"
+	var active string
+	for i, line := range lines {
+		line = strings.TrimRight(line, " ")
+		// Each row must render independently when the viewport clips adjacent rows.
+		carry := active
+		for _, seq := range sgr.FindAllString(line, -1) {
+			if seq == reset || seq == "\x1b[m" {
+				active = ""
+			} else {
+				active += seq
+			}
+		}
+		if strings.TrimSpace(ansi.Strip(line)) == "" {
+			lines[i] = ""
+			continue
+		}
+		lines[i] = carry + line
+		if active != "" {
+			lines[i] += reset
+		}
+	}
+	for len(lines) > 0 && lines[0] == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
 }
 
 func styleLines(style lipgloss.Style, lines []string) []string {
