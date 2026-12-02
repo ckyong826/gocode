@@ -17,7 +17,6 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
-	"time"
 
 	"github.com/ckyong826/gocode/evals/fixtures"
 	"github.com/ckyong826/gocode/internal/evaluation"
@@ -34,14 +33,15 @@ type runConfiguration struct {
 	ImageID               string `json:"image_id"`
 	Provider              string `json:"provider,omitempty"`
 	Model                 string `json:"model,omitempty"`
-	Repeats               int    `json:"repeats"`
-	TimeoutSeconds        int    `json:"timeout_seconds"`
-	ToolLimit             int    `json:"tool_limit"`
-	MaxOutputTokens       int    `json:"max_output_tokens,omitempty"`
-	BudgetMicros          int64  `json:"budget_micros_usd"`
-	RequestMicros         int64  `json:"request_reservation_micros_usd"`
-	InputPrice            int64  `json:"input_price_micros_per_million"`
-	OutputPrice           int64  `json:"output_price_micros_per_million"`
+	evaluation.Options
+	ModelTurns           int   `json:"model_turn_limit"`
+	ShellTimeoutSeconds  int   `json:"shell_timeout_seconds"`
+	GraderTimeoutSeconds int   `json:"grader_timeout_seconds"`
+	MaxOutputTokens      int   `json:"max_output_tokens,omitempty"`
+	BudgetMicros         int64 `json:"budget_micros_usd"`
+	RequestMicros        int64 `json:"request_reservation_micros_usd"`
+	InputPrice           int64 `json:"input_price_micros_per_million"`
+	OutputPrice          int64 `json:"output_price_micros_per_million"`
 }
 
 func main() {
@@ -60,14 +60,16 @@ func execute(ctx context.Context, args []string, out io.Writer) (err error) {
 	control := flags.Bool("reference-control", false, "grade known reference fixes, not agent performance")
 	task := flags.String("task", "all", "all or a case ID")
 	reportPath := flags.String("out", "", "new local JSON report path (required)")
-	cfg := runConfiguration{TimeoutSeconds: 180, ToolLimit: 30, GoVersion: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH}
+	cfg := runConfiguration{Options: evaluation.DefaultOptions(), ModelTurns: evaluation.ModelTurnLimit,
+		ShellTimeoutSeconds: int(evaluation.ShellTimeout.Seconds()), GraderTimeoutSeconds: int(evaluation.GraderTimeout.Seconds()),
+		GoVersion: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH}
 	flags.StringVar(&cfg.ImageID, "image", "", "trusted, locally available immutable Docker image ID")
 	flags.StringVar(&cfg.Provider, "provider", "deepseek", "openai or deepseek")
 	flags.StringVar(&cfg.Model, "model", "", "explicit model ID for live execution")
-	flags.IntVar(&cfg.Repeats, "repeat", 3, "attempts per selected task (1–10)")
-	flags.IntVar(&cfg.TimeoutSeconds, "timeout", 180, "candidate runtime seconds (1–180)")
-	flags.IntVar(&cfg.ToolLimit, "tools", 30, "tool-call limit (1–64)")
-	flags.IntVar(&cfg.MaxOutputTokens, "max-output-tokens", 4096, "provider completion token cap")
+	flags.IntVar(&cfg.Repeats, "repeat", cfg.Repeats, "attempts per selected task")
+	flags.IntVar(&cfg.TimeoutSeconds, "timeout", cfg.TimeoutSeconds, "candidate runtime seconds")
+	flags.IntVar(&cfg.ToolLimit, "tools", cfg.ToolLimit, "tool-call limit")
+	flags.IntVar(&cfg.MaxOutputTokens, "max-output-tokens", evaluation.DefaultOutputTokens, "provider completion token cap")
 	flags.Int64Var(&cfg.BudgetMicros, "budget-micros", 0, "total permitted request reservations in micro USD")
 	flags.Int64Var(&cfg.RequestMicros, "request-reservation-micros", 0, "conservative worst-case charge per request in micro USD")
 	flags.Int64Var(&cfg.InputPrice, "input-price-micros-per-million", 0, "optional input token price")
@@ -78,8 +80,7 @@ func execute(ctx context.Context, args []string, out io.Writer) (err error) {
 		return err
 	}
 	if *live == *control || flags.NArg() != 0 || *reportPath == "" ||
-		cfg.Repeats < 1 || cfg.Repeats > 10 || cfg.TimeoutSeconds < 1 || cfg.TimeoutSeconds > 180 ||
-		cfg.ToolLimit < 1 || cfg.ToolLimit > 64 {
+		cfg.Options.Validate() != nil {
 		return errors.New("choose exactly one execution mode and valid limits; --out is required")
 	}
 	if *live && (cfg.Model == "" || cfg.BudgetMicros <= 0 || cfg.RequestMicros <= 0 ||
@@ -185,7 +186,7 @@ func execute(ctx context.Context, args []string, out io.Writer) (err error) {
 		return errors.New("cannot create new report file")
 	}
 	defer func() { err = errors.Join(err, reportFile.Close()) }()
-	report, err := evaluation.Run(ctx, dataset, evaluation.Options{Repeats: cfg.Repeats, Timeout: time.Duration(cfg.TimeoutSeconds) * time.Second, ToolLimit: cfg.ToolLimit}, runner, d.Check)
+	report, err := evaluation.Run(ctx, dataset, cfg.Options, runner, d.Check)
 	if err != nil {
 		return err
 	}

@@ -35,7 +35,7 @@ func (d *Docker) Check(ctx context.Context, files map[string]string, name string
 		return result, err
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(root)) }()
-	runCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, GraderTimeout)
 	defer cancel()
 	var output boundedLog
 	exit, err := d.execute(runCtx, root, "go test -json -count=1 -run '^"+name+"$' ./...", true, &output, io.Discard)

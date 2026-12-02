@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
@@ -62,7 +61,7 @@ func (d *Docker) CandidateRunner(p *SpendGate) CandidateRunner {
 		defer cancel()
 		var backendErr error
 		reg, err := tool.NewNativeRegistry(root, tool.ShellConfig{
-			Timeout: 60 * time.Second,
+			Timeout: ShellTimeout,
 			Run: func(shellCtx context.Context, command string, stdout, stderr io.Writer) (int, error) {
 				exit, runErr := d.execute(shellCtx, root, command, task.ReadOnly, stdout, stderr)
 				if !d.poisoned {
@@ -94,7 +93,7 @@ func (d *Docker) CandidateRunner(p *SpendGate) CandidateRunner {
 		if err != nil {
 			return candidate, err
 		}
-		a, err := agent.NewWithTools(p, executor, agent.Limits{MaxModelTurns: 32, MaxToolCalls: task.ToolLimit, MaxRuntime: 180 * time.Second})
+		a, err := agent.NewWithTools(p, executor, agent.Limits{MaxModelTurns: ModelTurnLimit, MaxToolCalls: task.ToolLimit, MaxRuntime: task.Runtime})
 		if err != nil {
 			return candidate, err
 		}

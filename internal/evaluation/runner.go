@@ -16,6 +16,7 @@ type Task struct {
 	Workspace map[string]string
 	ToolLimit int
 	ReadOnly  bool
+	Runtime   time.Duration
 }
 
 type Metrics struct {
@@ -36,12 +37,6 @@ type Candidate struct {
 }
 
 type CandidateRunner func(context.Context, Task) (Candidate, error)
-
-type Options struct {
-	Repeats   int
-	Timeout   time.Duration
-	ToolLimit int
-}
 
 type Attempt struct {
 	ID             string            `json:"id"`
@@ -69,8 +64,7 @@ func Run(ctx context.Context, dataset fixtures.Snapshot, options Options, run Ca
 	if err != nil {
 		return report, err
 	}
-	if len(cases) == 0 || options.Repeats < 1 || options.Repeats > 10 ||
-		options.Timeout <= 0 || options.Timeout > 5*time.Minute || options.ToolLimit < 1 || options.ToolLimit > 64 || run == nil {
+	if options.Validate() != nil || run == nil {
 		return report, errors.New("invalid evaluation options")
 	}
 	for _, f := range cases {
@@ -90,8 +84,8 @@ func Run(ctx context.Context, dataset fixtures.Snapshot, options Options, run Ca
 
 func attempt(ctx context.Context, f fixtures.Case, repeat int, options Options, run CandidateRunner, check CheckExecutor) Attempt {
 	start := time.Now()
-	runCtx, cancel := context.WithTimeout(ctx, options.Timeout)
-	candidate, err := run(runCtx, Task{ID: f.ID, Prompt: f.Prompt, Workspace: maps.Clone(f.Workspace), ToolLimit: options.ToolLimit, ReadOnly: f.Kind == fixtures.Explanation})
+	runCtx, cancel := context.WithTimeout(ctx, options.Runtime())
+	candidate, err := run(runCtx, Task{ID: f.ID, Prompt: f.Prompt, Workspace: maps.Clone(f.Workspace), ToolLimit: options.ToolLimit, ReadOnly: f.Kind == fixtures.Explanation, Runtime: options.Runtime()})
 	runErr := runCtx.Err()
 	cancel()
 	a := Attempt{ID: f.ID, Repeat: repeat, Metrics: candidate.Metrics}

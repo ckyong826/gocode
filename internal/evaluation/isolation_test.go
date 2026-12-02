@@ -47,7 +47,7 @@ func TestE117_IsolatedCandidateAndGrader(t *testing.T) {
 		{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop},
 	}}
 	gate := &SpendGate{Provider: p, CapMicros: 100, PerRequestMicros: 1}
-	got, err := d.CandidateRunner(gate)(ctx, Task{ID: f.ID, Prompt: f.Prompt, Workspace: f.Workspace, ToolLimit: 30})
+	got, err := d.CandidateRunner(gate)(ctx, Task{ID: f.ID, Prompt: f.Prompt, Workspace: f.Workspace, ToolLimit: DefaultToolLimit, Runtime: DefaultOptions().Runtime()})
 	if err != nil || got.Status != "" || got.Files["sum.go"] != f.Workspace["sum.go"] || got.Metrics.ModelRequests != 1 {
 		t.Fatalf("headless agent smoke failed: %v, %s", err, got.Status)
 	}
@@ -78,7 +78,7 @@ func TestE117_IsolatedCandidateAndGrader(t *testing.T) {
 		}},
 	)
 	gate = &SpendGate{Provider: script, CapMicros: 100, PerRequestMicros: 1}
-	got, err = d.CandidateRunner(gate)(ctx, Task{ID: f.ID, Prompt: f.Prompt, Workspace: f.Workspace, ToolLimit: 30})
+	got, err = d.CandidateRunner(gate)(ctx, Task{ID: f.ID, Prompt: f.Prompt, Workspace: f.Workspace, ToolLimit: DefaultToolLimit, Runtime: DefaultOptions().Runtime()})
 	if err != nil || got.Status != "" || got.Files["sum.go"] != f.Reference["sum.go"] || got.Metrics.ToolCalls != 1 || script.Verify() != nil {
 		t.Fatalf("isolated shell through agent failed: %v, %s", err, got.Status)
 	}

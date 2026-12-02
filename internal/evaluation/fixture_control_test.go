@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ckyong826/gocode/evals/fixtures"
 	"github.com/ckyong826/gocode/internal/testutil"
@@ -27,7 +26,7 @@ func load(t *testing.T) []fixtures.Case {
 func goTest(t *testing.T, files map[string]string, args ...string) (string, error) {
 	t.Helper()
 	root := testutil.Workspace(t, files)
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), GraderTimeout)
 	defer cancel()
 	goPath, err := exec.LookPath("go")
 	if err != nil {
