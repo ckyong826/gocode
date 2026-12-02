@@ -25,22 +25,22 @@ import (
 )
 
 type runConfiguration struct {
-	Kind             string `json:"kind"`
-	HarnessRevision  string `json:"harness_revision"`
-	BinarySHA256     string `json:"binary_sha256"`
-	GoVersion        string `json:"go_version"`
-	Platform         string `json:"platform"`
-	ImageID          string `json:"image_id"`
-	Provider         string `json:"provider,omitempty"`
-	Model            string `json:"model,omitempty"`
-	Repeats          int    `json:"repeats"`
-	TimeoutSeconds   int    `json:"timeout_seconds"`
-	ToolLimit        int    `json:"tool_limit"`
-	MaxOutputTokens  int    `json:"max_output_tokens,omitempty"`
-	BudgetMicros     int64  `json:"budget_micros_usd"`
-	RequestMicros    int64  `json:"request_reservation_micros_usd"`
-	InputPrice       int64  `json:"input_price_micros_per_million"`
-	OutputPrice      int64  `json:"output_price_micros_per_million"`
+	Kind            string `json:"kind"`
+	HarnessRevision string `json:"harness_revision"`
+	BinarySHA256    string `json:"binary_sha256"`
+	GoVersion       string `json:"go_version"`
+	Platform        string `json:"platform"`
+	ImageID         string `json:"image_id"`
+	Provider        string `json:"provider,omitempty"`
+	Model           string `json:"model,omitempty"`
+	Repeats         int    `json:"repeats"`
+	TimeoutSeconds  int    `json:"timeout_seconds"`
+	ToolLimit       int    `json:"tool_limit"`
+	MaxOutputTokens int    `json:"max_output_tokens,omitempty"`
+	BudgetMicros    int64  `json:"budget_micros_usd"`
+	RequestMicros   int64  `json:"request_reservation_micros_usd"`
+	InputPrice      int64  `json:"input_price_micros_per_million"`
+	OutputPrice     int64  `json:"output_price_micros_per_million"`
 }
 
 func main() {
