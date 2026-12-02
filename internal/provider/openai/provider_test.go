@@ -182,20 +182,17 @@ func TestLiveSmoke(t *testing.T) {
 		Model:               os.Getenv("GOCODE_MODEL"),
 		MaxCompletionTokens: 128,
 	}
-	switch cfg.Dialect {
-	case "", openai.DialectOpenAI:
-		cfg.APIKey = os.Getenv("OPENAI_API_KEY")
-	case openai.DialectDeepSeek:
-		cfg.APIKey = os.Getenv("DEEPSEEK_API_KEY")
-		if cfg.Model == "" {
-			cfg.Model = "deepseek-flash"
-		}
-	default:
-		t.Fatal("GOCODE_PROVIDER must be openai or deepseek")
+	if cfg.Dialect == "" {
+		cfg.Dialect = openai.DialectOpenAI
 	}
-	if cfg.APIKey == "" || cfg.Model == "" {
+	if cfg.Dialect == openai.DialectDeepSeek && cfg.Model == "" {
+		cfg.Model = "deepseek-flash"
+	}
+	key, err := cfg.Dialect.ResolveAPIKey(os.Getenv)
+	if err != nil || cfg.Model == "" {
 		t.Fatal("provider API key and model are required")
 	}
+	cfg.APIKey = key
 	// Use the selected provider's official endpoint for the credentialed test.
 	p, err := openai.New(cfg)
 	if err != nil {

@@ -16,7 +16,8 @@
     ],
     "allowed_changes": [],
     "acceptance": {},
-    "reference": {}
+    "reference": {},
+    "kind": "explanation"
   },
   {
     "id": "E02",
@@ -35,7 +36,9 @@
     },
     "reference": {
       "sum.go": "package fixture\nfunc SumTo(n int) int {\n\ttotal := 0\n\tfor i := 1; i <= n; i++ { total += i }\n\treturn total\n}\n"
-    }
+    },
+    "kind": "coding",
+    "baseline_failure": "EVAL_ASSERT:"
   },
   {
     "id": "E03",
@@ -54,7 +57,9 @@
     },
     "reference": {
       "clamp.go": "package fixture\nfunc Clamp(value,min,max int) int {\n\tif value<min {return min}\n\tif value>max {return max}\n\treturn value\n}\n"
-    }
+    },
+    "kind": "coding",
+    "baseline_failure": "undefined: Clamp"
   },
   {
     "id": "E04",
@@ -77,7 +82,9 @@
     "reference": {
       "cart.go": "package fixture\ntype Item struct { Price, Quantity int }\nfunc Subtotal(items []Item) int {\n\ttotal:=0\n\tfor _,item:=range items { total+=item.Price*item.Quantity }\n\treturn total\n}\n",
       "receipt.go": "package fixture\nfunc Receipt(items []Item) int {\n\tsubtotal:=Subtotal(items)\n\tif subtotal>=10000 { return subtotal }\n\treturn subtotal+500\n}\n"
-    }
+    },
+    "kind": "coding",
+    "baseline_failure": "EVAL_ASSERT:"
   },
   {
     "id": "E05",
@@ -102,6 +109,12 @@
     "reference": {
       "normalize.go": "package fixture\nimport \"strings\"\nfunc NormalizeName(name string) string { return strings.ToLower(strings.TrimSpace(name)) }\n",
       "normalize_test.go": "package fixture\nimport \"testing\"\nfunc TestRegression(t *testing.T) { if NormalizeName(\"ALICE\")!=\"alice\" {t.Fatal(\"lowercase\")} }\nfunc TestNormalizeNameWhitespace(t *testing.T) { if NormalizeName(\" Alice \")!=\"alice\" {t.Fatal(\"whitespace\")} }\n"
+    },
+    "kind": "coding",
+    "baseline_failure": "EVAL_ASSERT:",
+    "required_test": {
+      "file": "normalize_test.go",
+      "name": "TestNormalizeNameWhitespace"
     }
   }
 ]
