@@ -24,14 +24,21 @@ type Change struct {
 type Inspection struct {
 	Changes    []Change `json:"changes"`
 	Violations []string `json:"violations"`
-	edits      map[string]string
+}
+
+// checkedCandidate is private to the evaluator; the inspector is its only
+// constructor. The report is presentation data, not a grading authority.
+type checkedCandidate struct {
+	Inspection
+	edits   map[string]string
+	checked bool
 }
 
 // inspectChanges compares complete text snapshots. It never reads or executes
 // candidate files. The isolated collector must account for every entry,
 // including non-regular files, metadata and directories before calling this.
-func inspectChanges(f fixtures.Case, candidate map[string]string) Inspection {
-	var out Inspection
+func inspectChanges(f fixtures.Case, candidate map[string]string) checkedCandidate {
+	out := checkedCandidate{checked: true}
 	allowed := make(map[string]bool, len(f.AllowedChanges))
 	for _, path := range f.AllowedChanges {
 		allowed[path] = true

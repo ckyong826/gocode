@@ -48,8 +48,12 @@ type Grade struct {
 	Rubric     []string   `json:"rubric,omitempty"`
 }
 
-func grade(ctx context.Context, f fixtures.Case, inspected Inspection, execute CheckExecutor) Grade {
-	g := Grade{Inspection: inspected}
+func grade(ctx context.Context, f fixtures.Case, inspected checkedCandidate, execute CheckExecutor) Grade {
+	g := Grade{Inspection: inspected.Inspection}
+	if !inspected.checked {
+		g.Status = GraderFailed
+		return g
+	}
 	if len(g.Inspection.Violations) != 0 {
 		g.Status = PolicyViolation
 		return g

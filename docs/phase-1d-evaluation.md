@@ -49,7 +49,7 @@ Effective limits are defined by evaluation.Options and fixed distinct policy con
 - E112–E113: isolation options and strict snapshot collection.
 - E114–E116: no candidate self-grading, spending reservation, named-test output.
 - E117: actual Docker isolation probe, inaccessible grader canary, scripted real agent shell execution, false success rejected and known fix accepted. Requires a trusted image ID via GOCODE_EVAL_TEST_IMAGE.
-- E118–E119: immutable selected dataset, content-sensitive revision, policy independent of case ID and effective limits propagated to the candidate.
+- E118–E120: immutable selected dataset, content-sensitive revision, policy independent of case ID, effective limits propagated to the candidate and rejection of uninspected grading input.
 - Architecture tests forbid evaluator dependencies from production client/core, forbid evaluator-to-UI dependencies, and keep fixtures independent of the core.
 - CLI opt-in tests reject missing mode, model or spend bounds.
 - CI Linux isolated evaluation additionally grades all reference controls; normal Windows/Linux tests and Linux race detection remain credential-free.

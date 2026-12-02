@@ -101,3 +101,23 @@ func TestE109_ExplanationRequiresManualRubric(t *testing.T) {
 		t.Fatal("explanation was automatically passed")
 	}
 }
+
+func TestE120_RequiredRegressionPolicyIsNotCaseIdentity(t *testing.T) {
+	f := fixture(t, "E05")
+	f.ID = "E06"
+	candidate := maps.Clone(f.Workspace)
+	maps.Copy(candidate, f.Reference)
+	required := f.RequiredTest
+	check := func(_ context.Context, files map[string]string, name string) (CheckResult, error) {
+		if name == required.Name && files["normalize.go"] == f.Workspace["normalize.go"] {
+			return CheckResult{Failed: true}, nil
+		}
+		return CheckResult{Passed: true}, nil
+	}
+	if got := grade(context.Background(), f, inspectChanges(f, candidate), check); got.Status != Passed || len(got.Checks) != 4 {
+		t.Fatalf("renamed case lost grading policy: %#v", got)
+	}
+	if got := grade(context.Background(), f, checkedCandidate{}, check); got.Status != GraderFailed {
+		t.Fatal("uninspected candidate was graded")
+	}
+}

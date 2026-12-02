@@ -47,7 +47,7 @@ type Attempt struct {
 	Grade          *Grade            `json:"grade,omitempty"`
 	Inspection     *Inspection       `json:"inspection,omitempty"`
 	CandidateEdits map[string]string `json:"candidate_edits,omitempty"`
-	// E01 requires human grading. This is sensitive local report content.
+	// Explanation tasks require human grading. This is sensitive local report content.
 	Answer string `json:"answer_for_manual_review,omitempty"`
 }
 
@@ -89,10 +89,11 @@ func attempt(ctx context.Context, f fixtures.Case, repeat int, options Options, 
 	runErr := runCtx.Err()
 	cancel()
 	a := Attempt{ID: f.ID, Repeat: repeat, Metrics: candidate.Metrics}
+	var inspected checkedCandidate
 	if candidate.Files != nil {
-		inspection := inspectChanges(f, candidate.Files)
-		a.Inspection = &inspection
-		a.CandidateEdits = inspection.edits
+		inspected = inspectChanges(f, candidate.Files)
+		a.Inspection = &inspected.Inspection
+		a.CandidateEdits = inspected.edits
 	}
 	switch {
 	case ctx.Err() != nil:
@@ -115,7 +116,7 @@ func attempt(ctx context.Context, f fixtures.Case, repeat int, options Options, 
 	case candidate.Files == nil:
 		a.Status = InfrastructureFailed
 	default:
-		g := grade(ctx, f, *a.Inspection, check)
+		g := grade(ctx, f, inspected, check)
 		a.Status, a.Grade = g.Status, &g
 		a.Inspection = nil // Already recorded in the grade.
 		if g.Status == ManualReview {
