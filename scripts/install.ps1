@@ -48,7 +48,24 @@ try {
     if ($LASTEXITCODE -ne 0 -or $identity -notlike "gocode $Version (commit *" -or $identity -match 'dirty|unknown') { throw "Unexpected binary version: $identity" }
     $installed = Join-Path $dest "gocode.exe"
     if ([IO.File]::Exists($installed)) {
-        [IO.File]::Replace($staged, $installed, $null)
+        # Windows may lock a running executable against replacement. If
+        # renaming it is permitted, retain the old image until the new
+        # verified image has been moved into place. Never delete it first.
+        try {
+            [IO.File]::Replace($staged, $installed, $null)
+        } catch {
+            $backup = Join-Path $dest (".gocode-previous-" + [guid]::NewGuid().ToString("N") + ".exe")
+            [IO.File]::Move($installed, $backup)
+            try {
+                [IO.File]::Move($staged, $installed)
+            } catch {
+                try { [IO.File]::Move($backup, $installed) }
+                catch { throw "Restore the previous executable from $backup before retrying" }
+                throw
+            }
+            try { [IO.File]::Delete($backup) }
+            catch { Write-Host "Previous running image retained at $backup; remove after GoCode exits." }
+        }
     } else {
         [IO.File]::Move($staged, $installed)
     }

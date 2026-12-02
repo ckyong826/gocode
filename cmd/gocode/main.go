@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 
 	"github.com/ckyong826/gocode/internal/client"
+	"github.com/ckyong826/gocode/internal/update"
 )
 
 // Set only by the build command. Source builds are explicitly development builds.
@@ -42,7 +43,20 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 		}
 		return 0
 	}
-	return client.RunCLI(ctx, args, out, diagnostics)
+	if len(args) > 0 && args[0] == "update" {
+		if len(args) != 1 {
+			fmt.Fprintln(diagnostics, "Usage: gocode update")
+			return 2
+		}
+		if err := update.Update(ctx, releaseVersion, out, diagnostics); err != nil {
+			fmt.Fprintln(diagnostics, "gocode update:", err)
+			return 1
+		}
+		return 0
+	}
+	return client.RunCLIWithStartupCheck(ctx, args, out, diagnostics, func(ctx context.Context, home string) string {
+		return update.Notice(ctx, releaseVersion, home)
+	})
 }
 
 func main() {

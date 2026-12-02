@@ -104,7 +104,15 @@ func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *ses
 	return errors.Join(err, m.err)
 }
 
-func (m *terminalModel) Init() tea.Cmd { return nil }
+type startupNotice string
+
+func (m *terminalModel) Init() tea.Cmd {
+	check, home, ctx := m.cfg.startupCheck, m.cfg.home, m.ctx
+	if check == nil {
+		return nil
+	}
+	return func() tea.Msg { return startupNotice(check(ctx, home)) }
+}
 
 func (m *terminalModel) appendLog(text string) {
 	m.transcript.add(entryInfo, text)
@@ -273,6 +281,11 @@ func (m *terminalModel) command(text string) tea.Cmd {
 
 func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case startupNotice:
+		if msg != "" {
+			m.appendLog("\n" + terminalText(string(msg)) + "\n")
+		}
+		return m, nil
 	case localIOFinished:
 		if m.io != msg.task {
 			return m, nil

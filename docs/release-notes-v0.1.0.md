@@ -12,7 +12,7 @@ Status: release candidate only. No release tag or public release is authorized b
 
 ## Distribution
 
-Initial supported packages: Windows amd64 ZIP and Linux amd64 tar.gz. Each candidate archive contains the native CLI, README and these notes, plus a separate SHA-256 checksum. The evaluator is built from source separately, not shipped in the interactive binary. Version-specific Linux Bash and Windows PowerShell installers verify the release archive checksum and install the executable per user. Manual upgrades only. Publication requires an approved project license and applicable third-party notices.
+Initial supported packages: Windows amd64 ZIP and Linux amd64 tar.gz. Each candidate archive contains the native CLI, README and these notes, plus a separate SHA-256 checksum. The evaluator is built from source separately, not shipped in the interactive binary. Version-specific Linux Bash and Windows PowerShell installers verify the release archive checksum and install the executable per user. Stable-release update notifications and explicit `gocode update` reuse the native installers; no unattended replacement. Publication requires an approved project license and applicable third-party notices.
 
 ## Known limitations
 

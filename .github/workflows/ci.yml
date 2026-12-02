@@ -34,6 +34,8 @@ jobs:
           GOPROXY: https://proxy.golang.org
           GOSUMDB: sum.golang.org
         run: go mod download
+      - name: Report dependency metadata changes
+        run: git diff -- go.mod go.sum
       - name: Check formatting
         shell: pwsh
         run: |

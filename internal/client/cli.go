@@ -20,6 +20,11 @@ import (
 
 // RunCLI selects a one-shot prompt or an interactive terminal session.
 func RunCLI(ctx context.Context, args []string, out, diagnostics io.Writer) int {
+	return RunCLIWithStartupCheck(ctx, args, out, diagnostics, nil)
+}
+
+// RunCLIWithStartupCheck optionally runs a client-only notification check.
+func RunCLIWithStartupCheck(ctx context.Context, args []string, out, diagnostics io.Writer, check func(context.Context, string) string) int {
 	cfg, err := parseConfig(args, os.Getenv, diagnostics)
 	if errors.Is(err, flag.ErrHelp) {
 		return 0
@@ -28,6 +33,7 @@ func RunCLI(ctx context.Context, args []string, out, diagnostics io.Writer) int 
 		fmt.Fprintln(diagnostics, "gocode:", terminalText(err.Error()))
 		return 2
 	}
+	cfg.startupCheck = check
 	p, err := openai.New(openai.Config{Dialect: cfg.dialect, Model: cfg.model, APIKey: cfg.key, Thinking: cfg.thinking})
 	if err == nil {
 		err = runClient(ctx, cfg, p, out, diagnostics)
