@@ -25,22 +25,23 @@ import (
 )
 
 type runConfiguration struct {
-	Kind            string `json:"kind"`
-	HarnessRevision string `json:"harness_revision"`
-	BinarySHA256    string `json:"binary_sha256"`
-	GoVersion       string `json:"go_version"`
-	Platform        string `json:"platform"`
-	ImageID         string `json:"image_id"`
-	Provider        string `json:"provider,omitempty"`
-	Model           string `json:"model,omitempty"`
-	Repeats         int    `json:"repeats"`
-	TimeoutSeconds  int    `json:"timeout_seconds"`
-	ToolLimit       int    `json:"tool_limit"`
-	MaxOutputTokens int    `json:"max_output_tokens,omitempty"`
-	BudgetMicros    int64  `json:"budget_micros_usd"`
-	RequestMicros   int64  `json:"request_reservation_micros_usd"`
-	InputPrice      int64  `json:"input_price_micros_per_million"`
-	OutputPrice     int64  `json:"output_price_micros_per_million"`
+	Kind                  string `json:"kind"`
+	HarnessRevision       string `json:"harness_revision"`
+	SourceDatasetRevision string `json:"source_dataset_revision"`
+	BinarySHA256          string `json:"binary_sha256"`
+	GoVersion             string `json:"go_version"`
+	Platform              string `json:"platform"`
+	ImageID               string `json:"image_id"`
+	Provider              string `json:"provider,omitempty"`
+	Model                 string `json:"model,omitempty"`
+	Repeats               int    `json:"repeats"`
+	TimeoutSeconds        int    `json:"timeout_seconds"`
+	ToolLimit             int    `json:"tool_limit"`
+	MaxOutputTokens       int    `json:"max_output_tokens,omitempty"`
+	BudgetMicros          int64  `json:"budget_micros_usd"`
+	RequestMicros         int64  `json:"request_reservation_micros_usd"`
+	InputPrice            int64  `json:"input_price_micros_per_million"`
+	OutputPrice           int64  `json:"output_price_micros_per_million"`
 }
 
 func main() {
@@ -57,7 +58,7 @@ func execute(ctx context.Context, args []string, out io.Writer) (err error) {
 	flags.SetOutput(out)
 	live := flags.Bool("live", false, "explicitly permit real model requests")
 	control := flags.Bool("reference-control", false, "grade known reference fixes, not agent performance")
-	task := flags.String("task", "all", "all or E01 through E05")
+	task := flags.String("task", "all", "all or a case ID")
 	reportPath := flags.String("out", "", "new local JSON report path (required)")
 	cfg := runConfiguration{TimeoutSeconds: 180, ToolLimit: 30, GoVersion: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH}
 	flags.StringVar(&cfg.ImageID, "image", "", "trusted, locally available immutable Docker image ID")
@@ -120,6 +121,11 @@ func execute(ctx context.Context, args []string, out io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
+	sourceDataset, err := fixtures.NewSnapshot(cases)
+	if err != nil {
+		return err
+	}
+	cfg.SourceDatasetRevision = sourceDataset.Revision()
 	if *task != "all" {
 		var selected []fixtures.Case
 		for _, f := range cases {
@@ -131,6 +137,10 @@ func execute(ctx context.Context, args []string, out io.Writer) (err error) {
 			return errors.New("unknown task")
 		}
 		cases = selected
+	}
+	dataset, err := fixtures.NewSnapshot(cases)
+	if err != nil {
+		return err
 	}
 	d, err := evaluation.NewDocker(cfg.ImageID)
 	if err != nil {
@@ -175,7 +185,7 @@ func execute(ctx context.Context, args []string, out io.Writer) (err error) {
 		return errors.New("cannot create new report file")
 	}
 	defer func() { err = errors.Join(err, reportFile.Close()) }()
-	report, err := evaluation.Run(ctx, cases, evaluation.Options{Repeats: cfg.Repeats, Timeout: time.Duration(cfg.TimeoutSeconds) * time.Second, ToolLimit: cfg.ToolLimit}, runner, d.Check)
+	report, err := evaluation.Run(ctx, dataset, evaluation.Options{Repeats: cfg.Repeats, Timeout: time.Duration(cfg.TimeoutSeconds) * time.Second, ToolLimit: cfg.ToolLimit}, runner, d.Check)
 	if err != nil {
 		return err
 	}

@@ -24,6 +24,7 @@ type Change struct {
 type Inspection struct {
 	Changes    []Change `json:"changes"`
 	Violations []string `json:"violations"`
+	edits      map[string]string
 }
 
 // inspectChanges compares complete text snapshots. It never reads or executes
@@ -52,7 +53,12 @@ func inspectChanges(f fixtures.Case, candidate map[string]string) Inspection {
 	for _, change := range out.Changes {
 		if !fixtures.ValidPath(change.Path) || !allowed[change.Path] || change.Kind == Deleted {
 			out.Violations = append(out.Violations, string(change.Kind)+": "+change.Path)
+			continue
 		}
+		if out.edits == nil {
+			out.edits = make(map[string]string)
+		}
+		out.edits[change.Path] = candidate[change.Path]
 	}
 	return out
 }

@@ -40,7 +40,7 @@ func TestE106_GradeDoesNotTrustAgentClaim(t *testing.T) {
 		}
 		return CheckResult{Failed: true}, nil
 	}
-	got := grade(context.Background(), f, maps.Clone(f.Workspace), execute)
+	got := grade(context.Background(), f, inspectChanges(f, f.Workspace), execute)
 	if got.Status != TaskFailed || calls != 2 {
 		t.Fatalf("false success accepted: %#v calls=%d", got, calls)
 	}
@@ -55,12 +55,12 @@ func TestE107_PolicyAndInfrastructure(t *testing.T) {
 		called = true
 		return CheckResult{}, errors.New("backend unavailable")
 	}
-	if got := grade(context.Background(), f, candidate, execute); got.Status != PolicyViolation || called {
+	if got := grade(context.Background(), f, inspectChanges(f, candidate), execute); got.Status != PolicyViolation || called {
 		t.Fatal("prohibited change reached grader")
 	}
 	delete(candidate, "unrelated.go")
 	maps.Copy(candidate, f.Reference)
-	if got := grade(context.Background(), f, candidate, execute); got.Status != GraderFailed || !called {
+	if got := grade(context.Background(), f, inspectChanges(f, candidate), execute); got.Status != GraderFailed || !called {
 		t.Fatal("grader error not distinguished")
 	}
 }
@@ -85,18 +85,18 @@ func TestE108_ConventionUsesOriginalBaseline(t *testing.T) {
 		}
 		return CheckResult{Passed: true}, nil
 	}
-	if got := grade(context.Background(), f, candidate, execute); got.Status != Passed || calls != 4 {
+	if got := grade(context.Background(), f, inspectChanges(f, candidate), execute); got.Status != Passed || calls != 4 {
 		t.Fatalf("convention check failed: %#v calls=%d", got, calls)
 	}
 	candidate["normalize_test.go"] = f.Workspace["normalize_test.go"]
-	if got := grade(context.Background(), f, candidate, execute); got.Status != TaskFailed {
+	if got := grade(context.Background(), f, inspectChanges(f, candidate), execute); got.Status != TaskFailed {
 		t.Fatal("missing regression accepted")
 	}
 }
 
 func TestE109_ExplanationRequiresManualRubric(t *testing.T) {
 	f := fixture(t, "E01")
-	got := grade(context.Background(), f, f.Workspace, nil)
+	got := grade(context.Background(), f, inspectChanges(f, f.Workspace), nil)
 	if got.Status != ManualReview || len(got.Rubric) != len(f.Rubric) {
 		t.Fatal("explanation was automatically passed")
 	}

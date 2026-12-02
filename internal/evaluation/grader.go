@@ -48,13 +48,13 @@ type Grade struct {
 	Rubric     []string   `json:"rubric,omitempty"`
 }
 
-func grade(ctx context.Context, f fixtures.Case, candidate map[string]string, execute CheckExecutor) Grade {
-	g := Grade{Inspection: inspectChanges(f, candidate)}
+func grade(ctx context.Context, f fixtures.Case, inspected Inspection, execute CheckExecutor) Grade {
+	g := Grade{Inspection: inspected}
 	if len(g.Inspection.Violations) != 0 {
 		g.Status = PolicyViolation
 		return g
 	}
-	if f.ID == "E01" {
+	if f.Kind == fixtures.Explanation {
 		g.Status, g.Rubric = ManualReview, append([]string(nil), f.Rubric...)
 		return g
 	}
@@ -65,7 +65,7 @@ func grade(ctx context.Context, f fixtures.Case, candidate map[string]string, ex
 	source := maps.Clone(f.Workspace)
 	for _, change := range g.Inspection.Changes {
 		if !strings.HasSuffix(change.Path, "_test.go") {
-			source[change.Path] = candidate[change.Path]
+			source[change.Path] = inspected.edits[change.Path]
 		}
 	}
 	run := func(label string, files map[string]string, test string, expectFailure bool) bool {
@@ -96,18 +96,18 @@ func grade(ctx context.Context, f fixtures.Case, candidate map[string]string, ex
 	if g.Status == GraderFailed || !regression || !accepted {
 		return g
 	}
-	if f.ID == "E05" {
-		const name = "TestNormalizeNameWhitespace"
-		test := candidate["normalize_test.go"]
+	if required := f.RequiredTest; required != nil {
+		name := required.Name
+		test := inspected.edits[required.File]
 		if !hasTest(test, name) {
 			g.Checks = append(g.Checks, Check{Name: "required_test_exists"})
 			g.Status = TaskFailed
 			return g
 		}
 		broken := maps.Clone(f.Workspace)
-		broken["normalize_test.go"] = test
+		broken[required.File] = test
 		fixed := maps.Clone(source)
-		fixed["normalize_test.go"] = test
+		fixed[required.File] = test
 		if !run("candidate_test_detects_original_bug", broken, name, true) ||
 			!run("candidate_test_passes_fix", fixed, name, false) {
 			return g

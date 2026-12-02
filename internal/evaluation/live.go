@@ -64,7 +64,7 @@ func (d *Docker) CandidateRunner(p *SpendGate) CandidateRunner {
 		reg, err := tool.NewNativeRegistry(root, tool.ShellConfig{
 			Timeout: 60 * time.Second,
 			Run: func(shellCtx context.Context, command string, stdout, stderr io.Writer) (int, error) {
-				exit, runErr := d.execute(shellCtx, root, command, task.ID == "E01", stdout, stderr)
+				exit, runErr := d.execute(shellCtx, root, command, task.ReadOnly, stdout, stderr)
 				if !d.poisoned {
 					_, snapshotErr := snapshot(root, task.Workspace)
 					runErr = errors.Join(runErr, snapshotErr)
@@ -80,11 +80,11 @@ func (d *Docker) CandidateRunner(p *SpendGate) CandidateRunner {
 			return candidate, err
 		}
 		mode := tool.ModeFullAccess
-		if task.ID == "E01" {
+		if task.ReadOnly {
 			mode = tool.ModeDefault
 		}
 		var approve tool.Approver
-		if task.ID == "E01" {
+		if task.ReadOnly {
 			// Shell may list/inspect files on a read-only mount.
 			approve = func(_ context.Context, c provider.ToolCall) (bool, error) {
 				return c.Name == "shell", nil
@@ -123,7 +123,7 @@ func (d *Docker) CandidateRunner(p *SpendGate) CandidateRunner {
 		if known > 0 && known == int64(candidate.Metrics.ModelRequests) {
 			candidate.Metrics.InputTokens, candidate.Metrics.OutputTokens = &input, &output
 		}
-		if task.ID == "E01" && len(conversation.Messages) != 0 {
+		if task.ReadOnly && len(conversation.Messages) != 0 {
 			var answer strings.Builder
 			for _, block := range conversation.Messages[len(conversation.Messages)-1].Content {
 				if block.Kind == provider.ContentText && answer.Len()+len(block.Text) <= 64<<10 {

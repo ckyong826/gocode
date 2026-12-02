@@ -15,6 +15,7 @@ type Task struct {
 	Prompt    string
 	Workspace map[string]string
 	ToolLimit int
+	ReadOnly  bool
 }
 
 type Metrics struct {
@@ -58,16 +59,22 @@ type Attempt struct {
 type Report struct {
 	Version         int       `json:"version"`
 	DatasetRevision string    `json:"dataset_revision"`
+	SelectedCases   []string  `json:"selected_cases"`
 	Attempts        []Attempt `json:"attempts"`
 }
 
-func Run(ctx context.Context, cases []fixtures.Case, options Options, run CandidateRunner, check CheckExecutor) (Report, error) {
-	report := Report{Version: 1, DatasetRevision: fixtures.Revision()}
+func Run(ctx context.Context, dataset fixtures.Snapshot, options Options, run CandidateRunner, check CheckExecutor) (Report, error) {
+	report := Report{Version: 1, DatasetRevision: dataset.Revision()}
+	cases, err := dataset.Cases()
+	if err != nil {
+		return report, err
+	}
 	if len(cases) == 0 || options.Repeats < 1 || options.Repeats > 10 ||
 		options.Timeout <= 0 || options.Timeout > 5*time.Minute || options.ToolLimit < 1 || options.ToolLimit > 64 || run == nil {
 		return report, errors.New("invalid evaluation options")
 	}
 	for _, f := range cases {
+		report.SelectedCases = append(report.SelectedCases, f.ID)
 		for repeat := 1; repeat <= options.Repeats; repeat++ {
 			a := Attempt{ID: f.ID, Repeat: repeat}
 			if ctx.Err() != nil {
@@ -84,25 +91,14 @@ func Run(ctx context.Context, cases []fixtures.Case, options Options, run Candid
 func attempt(ctx context.Context, f fixtures.Case, repeat int, options Options, run CandidateRunner, check CheckExecutor) Attempt {
 	start := time.Now()
 	runCtx, cancel := context.WithTimeout(ctx, options.Timeout)
-	candidate, err := run(runCtx, Task{ID: f.ID, Prompt: f.Prompt, Workspace: maps.Clone(f.Workspace), ToolLimit: options.ToolLimit})
+	candidate, err := run(runCtx, Task{ID: f.ID, Prompt: f.Prompt, Workspace: maps.Clone(f.Workspace), ToolLimit: options.ToolLimit, ReadOnly: f.Kind == fixtures.Explanation})
 	runErr := runCtx.Err()
 	cancel()
 	a := Attempt{ID: f.ID, Repeat: repeat, Metrics: candidate.Metrics}
 	if candidate.Files != nil {
 		inspection := inspectChanges(f, candidate.Files)
 		a.Inspection = &inspection
-		allowed := map[string]bool{}
-		for _, path := range f.AllowedChanges {
-			allowed[path] = true
-		}
-		for _, change := range inspection.Changes {
-			if allowed[change.Path] && change.Kind != Deleted {
-				if a.CandidateEdits == nil {
-					a.CandidateEdits = map[string]string{}
-				}
-				a.CandidateEdits[change.Path] = candidate.Files[change.Path]
-			}
-		}
+		a.CandidateEdits = inspection.edits
 	}
 	switch {
 	case ctx.Err() != nil:
@@ -125,7 +121,7 @@ func attempt(ctx context.Context, f fixtures.Case, repeat int, options Options, 
 	case candidate.Files == nil:
 		a.Status = InfrastructureFailed
 	default:
-		g := grade(ctx, f, candidate.Files, check)
+		g := grade(ctx, f, *a.Inspection, check)
 		a.Status, a.Grade = g.Status, &g
 		a.Inspection = nil // Already recorded in the grade.
 		if g.Status == ManualReview {

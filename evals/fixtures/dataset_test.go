@@ -43,7 +43,7 @@ func TestE102_InvalidManifest(t *testing.T) {
 		raw  string
 		want string
 	}{
-		{"empty", "[]", "expected five"},
+		{"empty", "[]", "expected one"},
 		{"unknown", strings.Replace(valid, `"id":"E01"`, `"id":"E01","unknown":1`, 1), "unknown field"},
 		{"duplicate", strings.Replace(valid, `"id":"E01"`, `"id":"E01","id":"E02"`, 1), "duplicate"},
 		{"escape", strings.Replace(valid, `"price.go":`, `"../outside":`, 1), "invalid fixture path"},
@@ -58,5 +58,34 @@ func TestE102_InvalidManifest(t *testing.T) {
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func TestE118_SnapshotBindsContentAndSelection(t *testing.T) {
+	cases, err := fixtures.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := fixtures.NewSnapshot(cases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := fixtures.NewSnapshot(cases[1:2])
+	if err != nil || selected.Revision() == all.Revision() {
+		t.Fatal("selection not identified")
+	}
+	cases[1].Prompt += " changed"
+	changed, err := fixtures.NewSnapshot(cases[1:2])
+	if err != nil || changed.Revision() == selected.Revision() {
+		t.Fatal("changed prompt not identified")
+	}
+	first, err := selected.Cases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first[0].Workspace["sum.go"] = "mutated"
+	second, err := selected.Cases()
+	if err != nil || second[0].Workspace["sum.go"] == "mutated" {
+		t.Fatal("snapshot exposed mutable content")
 	}
 }

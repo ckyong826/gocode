@@ -51,7 +51,7 @@ func TestE117_IsolatedCandidateAndGrader(t *testing.T) {
 	if err != nil || got.Status != "" || got.Files["sum.go"] != f.Workspace["sum.go"] || got.Metrics.ModelRequests != 1 {
 		t.Fatalf("headless agent smoke failed: %v, %s", err, got.Status)
 	}
-	if g := grade(ctx, f, got.Files, d.Check); g.Status != TaskFailed {
+	if g := grade(ctx, f, inspectChanges(f, got.Files), d.Check); g.Status != TaskFailed {
 		t.Fatalf("agent claim passed without fix: %#v", g)
 	}
 	reg, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
@@ -82,7 +82,7 @@ func TestE117_IsolatedCandidateAndGrader(t *testing.T) {
 	if err != nil || got.Status != "" || got.Files["sum.go"] != f.Reference["sum.go"] || got.Metrics.ToolCalls != 1 || script.Verify() != nil {
 		t.Fatalf("isolated shell through agent failed: %v, %s", err, got.Status)
 	}
-	if g := grade(ctx, f, got.Files, d.Check); g.Status != Passed {
+	if g := grade(ctx, f, inspectChanges(f, got.Files), d.Check); g.Status != Passed {
 		t.Fatalf("real candidate failed independent grader: %#v", g)
 	}
 }
