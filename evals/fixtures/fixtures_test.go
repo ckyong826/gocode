@@ -2,7 +2,6 @@ package fixtures_test
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,27 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ckyong826/gocode/evals/fixtures"
 	"github.com/ckyong826/gocode/internal/testutil"
 )
 
-type fixture struct {
-	ID             string            `json:"id"`
-	Prompt         string            `json:"prompt"`
-	Workspace      map[string]string `json:"workspace"`
-	Rubric         []string          `json:"rubric"`
-	AllowedChanges []string          `json:"allowed_changes"`
-	Acceptance     map[string]string `json:"acceptance"`
-	Reference      map[string]string `json:"reference"`
-}
-
-func load(t *testing.T) []fixture {
+func load(t *testing.T) []fixtures.Case {
 	t.Helper()
-	data, err := os.ReadFile("testdata/cases.json")
+	cases, err := fixtures.Load()
 	if err != nil {
-		t.Fatal(err)
-	}
-	var cases []fixture
-	if err := json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
 	}
 	return cases
