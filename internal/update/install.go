@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -81,7 +80,7 @@ func installRelease(ctx context.Context, tag string, out, diagnostics io.Writer)
 	} else {
 		args = []string{path, tag}
 	}
-	cmd := exec.CommandContext(ctx, shell, args...)
+	cmd := installerCommand(ctx, shell, args...)
 	cmd.Dir = dir
 	// Do not pass provider credentials or test asset overrides to installers.
 	for _, entry := range os.Environ() {
@@ -93,6 +92,14 @@ func installRelease(ctx context.Context, tag string, out, diagnostics io.Writer)
 		cmd.Env = append(cmd.Env, entry)
 	}
 	cmd.Stdout, cmd.Stderr = out, diagnostics
+	// Cancellation is honored until the installer starts. On Windows the
+	// installer must finish its replacement/rollback transaction once begun.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		fmt.Fprintln(diagnostics, "Windows update: finishing installation safely even if interrupted.")
+	}
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("installer failed; close other GoCode processes and retry or reinstall manually: %w", err)
 	}
