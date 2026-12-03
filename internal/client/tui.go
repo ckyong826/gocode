@@ -410,9 +410,15 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.historySearch != nil && m.historySearch.transcript && m.width != msg.Width {
 			m.historySearch = nil
 		}
+		oldWidth, oldHeight := m.approvalContentWidth(), m.approvalBodyHeight()
 		m.reflow(max(20, msg.Width), max(8, msg.Height), m.verbose)
-		if m.approval != nil {
-			m.approvalPage = min(m.approvalPage, m.approvalPages()-1)
+		if m.approval != nil && (oldWidth != m.approvalContentWidth() || oldHeight != m.approvalBodyHeight()) {
+			// A new page layout invalidates the previous review position.
+			// Preserve denial feedback, but never a pending approval.
+			m.approvalPage = 0
+			if m.approvalChoice != "reason" {
+				m.approvalChoice = ""
+			}
 		}
 	case nextEvent:
 		if msg.run != m.run {
