@@ -40,6 +40,17 @@ func (t *transcript) displayText(text string, limit int) string {
 	return string(runes)
 }
 
+// Live streams retain the newest bounded text. The final tool outcome
+// still replaces the provisional stream using the existing result renderer.
+func (t *transcript) liveOutputTail(text string, limit int) string {
+	runes := []rune(terminalText(text))
+	if len(runes) > limit {
+		t.truncated = true
+		return "…" + string(runes[len(runes)-limit+1:])
+	}
+	return string(runes)
+}
+
 func (t *transcript) requestTool(call provider.ToolCall) {
 	e := transcriptEntry{kind: entryTool, execution: &toolDisplay{
 		id: call.ID, name: t.displayText(call.Name, 256), args: t.displayText(call.ArgumentsJSON, 16<<10),
@@ -72,9 +83,9 @@ func (t *transcript) toolOutput(delta tool.OutputDelta) string {
 	t.updateTool(delta.CallID, func(x *toolDisplay) {
 		switch delta.Stream {
 		case "stdout":
-			x.stdout = t.displayText(x.stdout+delta.Text, 32<<10)
+			x.stdout = t.liveOutputTail(x.stdout+delta.Text, 32<<10)
 		case "stderr":
-			x.stderr = t.displayText(x.stderr+delta.Text, 32<<10)
+			x.stderr = t.liveOutputTail(x.stderr+delta.Text, 32<<10)
 		default:
 			return
 		}
