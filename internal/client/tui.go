@@ -946,7 +946,7 @@ func (m *terminalModel) View() string {
 			footer = fmt.Sprintf("%d/%d · %s", min(m.menuIndex+1, total), total, footer)
 		}
 	} else if m.run != nil {
-		footer = "Draft while running · Enter waits for idle · Esc cancel"
+		footer = "Draft while running · Send after completion · Esc cancel"
 	} else if m.io != nil {
 		footer = "Finishing local I/O · Esc cancel"
 	} else if m.scroll > 0 {

@@ -148,3 +148,7 @@ In a 42×10 Linux PTY, the initial slash menu clipped the last command. Successi
 ### Large bracketed paste
 
 A 72×22 Linux PTY delivered 32,511 bytes between the terminal bracketed-paste markers. The payload contained 2,500 CRLF-terminated lines followed by a Chinese greeting. The composer displayed the final line, and one Ctrl+Z restored the pre-paste draft. A second 65,536-byte paste into that nonempty draft produced the 64 KiB limit notice. The process exited successfully. This exercises the terminal input protocol independently of OS clipboard integration.
+
+### Mention completion during shell execution
+
+In an 86×26 offline Linux PTY, the activity row showed elapsed time, shell, stdout and the compound command while the compact transcript showed recent output. During the running command, typing check @a offered a.txt. Enter left the draft pending, Tab inserted the path, and Escape cancelled the run. Typing another character after cancellation confirmed the complete draft was still editable. The fixture passed on exit. The running footer now says to send after completion.
