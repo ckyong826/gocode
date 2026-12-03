@@ -55,3 +55,18 @@ Native selection and scrollback are attractive. Reflowing partially streamed Mar
 2. Workspace mentions. High impact, moderate complexity. Search paths asynchronously through existing workspace boundaries. Complete a reference in the draft and fetch content through the existing read tool only when needed.
 3. Tool review and approvals. High impact, higher risk. Drive previews from execution events and retain canonical authorization decisions. Session grants require an exact operation identity.
 4. History search, editor handoff, session previews and display refinements. Check modal cancellation, draft restoration, terminal resizing and provider errors in a PTY.
+
+## Linux terminal verification
+
+Built the CLI from the Windows working tree at 7c0334b (including local mascot edits) with Go 1.25 for Linux. Ran it in Docker with a PTY, a fixture DeepSeek credential and networking disabled. The PTY host exposed all eight suggestions at once. Sending a slash, seven individual Down keys, Tab and Enter produced the following selected rows, excerpted from actual terminal output with ANSI styling removed.
+
+    › /help  Show commands and shortcuts
+    › /new  Start a new session
+    › /resume ID  Browse sessions or resume by ID
+    › /model [name]  Show or change model
+    › /thinking [on|off]  Configure DeepSeek reasoning
+    › /status  Show workspace, model and context
+    › /details  Toggle expanded tool output
+    › /exit  Exit GoCode
+
+Tab changed the draft to /exit and restored the idle footer. Enter exited with status 0. This run verifies keyboard navigation and completion in a Linux process. Narrow-menu clipping and native Windows input still require separate checks.
