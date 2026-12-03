@@ -116,30 +116,43 @@ func samePath(a, b string) bool {
 }
 
 func (w workspace) read(ctx context.Context, name string) (string, error) {
+	content, _, err := w.readBounded(ctx, name, maxFileBytes+1)
+	return content, err
+}
+
+// readBounded accounts for every byte consumed, even if the file is rejected.
+// A limit at or below maxFileBytes cannot distinguish EOF from a cut-off
+// file when exhausted, so conservatively reject that file.
+func (w workspace) readBounded(ctx context.Context, name string, budget int) (string, int, error) {
 	path, expected, err := w.resolve(name, false)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return "", 0, err
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return "", errWorkspace
+		return "", 0, errWorkspace
 	}
 	defer f.Close()
 	actual, err := f.Stat()
 	if err != nil || !actual.Mode().IsRegular() || !os.SameFile(expected, actual) {
-		return "", errWorkspace
+		return "", 0, errWorkspace
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
+	limit := min(budget, maxFileBytes+1)
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)))
+	n := len(data)
 	if err != nil {
-		return "", errors.New("cannot read file")
+		return "", n, errors.New("cannot read file")
 	}
-	if len(data) > maxFileBytes || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
-		return "", errors.New("file exceeds text size limit or is not UTF-8 text")
+	if n == limit && limit <= maxFileBytes {
+		return "", n, errors.New("search byte budget exhausted")
 	}
-	return string(data), ctx.Err()
+	if n > maxFileBytes || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
+		return "", n, errors.New("file exceeds text size limit or is not UTF-8 text")
+	}
+	return string(data), n, ctx.Err()
 }
 
 // Replace rather than truncate: this avoids mutating another hard link to the

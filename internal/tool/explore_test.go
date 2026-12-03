@@ -89,3 +89,34 @@ func TestExploreDoesNotFollowOutsidePaths(t *testing.T) {
 		t.Fatal("arbitrary shell bypassed approval")
 	}
 }
+
+func TestSearchChargesRejectedFilesAgainstBudget(t *testing.T) {
+	root := t.TempDir()
+	for i := 0; i < 16; i++ {
+		if err := os.WriteFile(filepath.Join(root, "a-"+strconv.Itoa(i)), make([]byte, 1<<20), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "z.txt"), []byte("needle"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := invoke(t, nativeExecutor(t, root, tool.ModeDefault, nil), "search", map[string]any{"path": ".", "query": "needle"})
+	if got.IsError() || strings.Contains(got.Content, "z.txt:") || !strings.Contains(got.Content, "[search truncated") {
+		t.Fatalf("rejected binary files must consume the search budget: %s", got.Content)
+	}
+}
+
+func TestSearchExcerptContainsActualMatch(t *testing.T) {
+	root := t.TempDir()
+	for i, needle := range []string{"needle", strings.Repeat("界", 300)} {
+		line := strings.Repeat("前", 400) + needle + strings.Repeat("後", 400)
+		name := strconv.Itoa(i) + ".txt"
+		if err := os.WriteFile(filepath.Join(root, name), []byte(line), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got := invoke(t, nativeExecutor(t, root, tool.ModeDefault, nil), "search", map[string]any{"path": ".", "query": needle})
+		if got.IsError() || !strings.Contains(got.Content, name+":1: …") || !strings.Contains(got.Content, needle) || strings.Contains(got.Content, line) {
+			t.Fatalf("expected bounded excerpt containing the complete match: %s", got.Content)
+		}
+	}
+}
