@@ -144,3 +144,7 @@ Two separate CLI processes shared an isolated session directory in a 48×19 Linu
 Built the Windows CLI from the clean af7485d Git tree. In a native PowerShell PTY, Ctrl+G handed the draft to a deterministic external PowerShell editing helper. The composer displayed edited-on-windows on return and Ctrl+Z restored original. After clearing the draft, /rename first title followed by /rename second title produced two confirmations. The /resume picker displayed second title. Esc returned to the composer and /exit returned status 0. The native client regression for repeated rename and a Unicode title also passed.
 
 In a 42×10 Linux PTY, the initial slash menu clipped the last command. Successive Down keys selected all nine registered commands, including /rename. Tab completed /exit, and Enter exited successfully. The clipped-menu footer now includes the selected position and total; a regression covers wrapping from the first to the last item.
+
+### Large bracketed paste
+
+A 72×22 Linux PTY delivered 32,511 bytes between the terminal bracketed-paste markers. The payload contained 2,500 CRLF-terminated lines followed by a Chinese greeting. The composer displayed the final line, and one Ctrl+Z restored the pre-paste draft. A second 65,536-byte paste into that nonempty draft produced the 64 KiB limit notice. The process exited successfully. This exercises the terminal input protocol independently of OS clipboard integration.
