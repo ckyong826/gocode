@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: .go-version
           cache: false
       - name: Go version
         run: go version
@@ -68,7 +68,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: .go-version
           cache: false
       - name: Download pinned modules
         env:
@@ -88,9 +88,43 @@ jobs:
       - name: Grade all reference controls (no model calls)
         run: go run ./cmd/eval --reference-control --image "$GOCODE_EVAL_TEST_IMAGE" --repeat 1 --out "$RUNNER_TEMP/eval-reference.json"
 
+  security:
+    name: Go vulnerability scan (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      GOTOOLCHAIN: local
+      GOPROXY: https://proxy.golang.org
+      GOSUMDB: sum.golang.org
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: Download and verify dependencies
+        run: |
+          go mod download
+          go mod verify
+      - name: Scan reachable vulnerabilities
+        shell: pwsh
+        run: |
+          $env:GOBIN = Join-Path $env:RUNNER_TEMP "gocode-security-bin"
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          if ($LASTEXITCODE -ne 0) { throw "Cannot install pinned govulncheck" }
+          $scanner = Join-Path $env:GOBIN $(if ($IsWindows) { "govulncheck.exe" } else { "govulncheck" })
+          & $scanner ./...
+          if ($LASTEXITCODE -ne 0) { throw "Go vulnerability scan failed or found reachable vulnerabilities" }
+
   package:
     name: Release candidate (${{ matrix.os }})
-    needs: [test, isolated-eval]
+    needs: [test, isolated-eval, security]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -109,7 +143,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: .go-version
           cache: false
       - name: Download and verify modules
         env:
