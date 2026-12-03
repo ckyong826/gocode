@@ -108,3 +108,7 @@ Two offline Linux PTYs exercised a compound shell command under default permissi
 ### Cancel after large shell output
 
 The Linux PTY shell-cancel fixture requests a command that prints 20,000 numbered lines, sleeps for ten seconds, then writes a file. After approval, the compact transcript displayed stdout. The composer accepted a next-turn draft while the command was active. Escape returned the interface to idle in 16 ms in this run, displaying run.cancelled and an interrupted tool status. Ctrl+C cleared the draft and /exit succeeded. The fixture checked that the original file contents remained intact at exit and the scripted provider received exactly one request. This single timing includes terminal rendering in the local Linux container.
+
+### Offline provider and post-exit transcript
+
+The Linux CLI ran with container networking disabled, a fixture API key and an unreachable proxy. Submitting offline prompt ended with run.failed and open model stream: model HTTP request failed. The idle composer immediately accepted a second draft. After clearing it and exiting with --print-transcript, the PTY emitted the submitted prompt and provider error after the alternate-screen exit sequence. The unsent draft was absent from this plain transcript. No provider charges were incurred. The observed generic failure hint was subsequently revised to expose Alt+Up prompt recall for manual retry.
