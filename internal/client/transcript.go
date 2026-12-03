@@ -170,7 +170,21 @@ func (t *transcript) render(e *transcriptEntry, width int, verbose bool) []strin
 	case entryUser:
 		return styleLines(headingStyle, wrapLines("› "+text, width))
 	case entryTool:
-		return styleLines(mutedStyle, wrapLines(e.execution.render(verbose), width))
+		lines := wrapLines(e.execution.render(verbose), width)
+		if len(lines) == 0 {
+			return lines
+		}
+		styleLines(mutedStyle, lines[1:])
+		status, _, _ := strings.Cut(e.execution.status, " · ")
+		switch status {
+		case "succeeded":
+			lines[0] = headingStyle.Render(lines[0])
+		case "failed", "error", "denied", "cancelled", "interrupted":
+			lines[0] = removedStyle.Bold(true).Render(lines[0])
+		default:
+			lines[0] = lipgloss.NewStyle().Bold(true).Render(lines[0])
+		}
+		return lines
 	}
 	return wrapLines(text, width)
 }

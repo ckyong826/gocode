@@ -470,7 +470,7 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.flushText()
 				}
 			case agent.ToolRequested:
-				m.activity = "Tool requested: " + terminalText(e.Call.Name+" "+toolTarget(e.Call))
+				m.activity = terminalText(toolAction(e.Call.Name) + " " + toolTarget(e.Call))
 				m.transcript.requestTool(e.Call)
 			case agent.ToolOutputDelta:
 				if activity := m.transcript.toolOutput(e.Output); activity != "" {

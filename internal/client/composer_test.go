@@ -644,7 +644,7 @@ func TestLiveActivityIdentifiesCommandWhileScrolled(t *testing.T) {
 	m := &terminalModel{run: run, width: 60, height: 16, started: time.Now(), scroll: 1}
 	m.transcript.requestTool(provider.ToolCall{ID: "sh", Name: "shell", ArgumentsJSON: `{"command":"go test ./..."}`})
 	m.Update(nextEvent{run: run, event: clientEvent{agent: agent.AgentEvent{Type: agent.ToolOutputDelta, Output: tool.OutputDelta{CallID: "sh", Stream: "stderr", Text: "diagnostic"}}}})
-	if m.activity != "shell · stderr · go test ./..." || m.scroll != 1 {
+	if m.activity != "Run · stderr · go test ./..." || m.scroll != 1 {
 		t.Fatalf("unexpected activity or scroll: %q %d", m.activity, m.scroll)
 	}
 }

@@ -167,3 +167,33 @@ Built the CLI from the working tree at 93a608a, including local mascot edits, an
 ### Large draft frame generation
 
 BenchmarkConversationFrameLargeDraft renders a 90×28 frame with 500 transcript entries and a 60 KB ASCII draft after warming the transcript cache. On Linux amd64, two runs measured 3.67–4.18 ms per frame before the composer wrote runes directly and 1.67–1.76 ms afterward. Allocations fell from 64,260 to 4,259 per frame. This measures GoCode's View call and excludes terminal I/O and emulator painting.
+
+## Action-oriented tool rows
+
+The transcript now presents native tool calls using human-readable action labels
+(Read, List, Search, Edit, Write and Run) rather than raw tool identifiers.
+Each call retains one entry from request through approval, execution and completion.
+
+```text
+● Read internal/client/tui.go
+  └ Read 120 lines · Ctrl+O details
+● Search "handler" in internal
+  └ Found 4 matching lines · Ctrl+O details
+● Edit internal/client/tui.go
+  └ File edited
+● Run go test ./...
+  └ succeeded · exit 0
+    stdout: ok internal/client
+```
+
+Successful native read/list/search results are summarized by returned lines or
+entries, with explicit search/list truncation when the native result reports it.
+Ctrl+O reveals retained arguments and complete retained output; errors, denials,
+cancellation, shell diagnostics and exit codes remain visible in compact mode.
+The tool executor, approval payload, provider message history and session format
+do not change. The summary is display-only, not a replacement for the tool result.
+
+The same labels drive live activity. Tests exercise compact and detailed
+rendering, narrow widths, unknown tools, failure/denial/cancellation and live
+output reconciliation. Real-terminal visual acceptance is separate from these
+rendering tests.

@@ -79,7 +79,7 @@ func (t *transcript) toolOutput(delta tool.OutputDelta) string {
 			return
 		}
 		x.status = "running"
-		activity = x.name + " · " + delta.Stream + " · " + x.target
+		activity = toolAction(x.name) + " · " + delta.Stream + " · " + x.target
 	})
 	return activity
 }
@@ -128,27 +128,129 @@ func (t *transcript) interruptTools() {
 	t.trim()
 }
 
-func (x *toolDisplay) render(verbose bool) string {
-	text := "◆ " + x.name + " [" + x.status + "]"
-	if x.target != "" {
-		target := x.target
-		if !verbose {
-			target = compactOutput(target, false)
-		}
-		text += "\n  " + target
+// toolAction is the shared human-facing vocabulary for tool rows and activity.
+// Tool names and argument payloads remain unchanged at the execution boundary.
+func toolAction(name string) string {
+	switch name {
+	case "read":
+		return "Read"
+	case "search":
+		return "Search"
+	case "list":
+		return "List"
+	case "write":
+		return "Write"
+	case "edit":
+		return "Edit"
+	case "shell":
+		return "Run"
+	default:
+		return "Tool " + terminalText(name)
 	}
+}
+
+func resultLines(text string) int {
+	if text == "" {
+		return 0
+	}
+	n := strings.Count(text, "\n")
+	if !strings.HasSuffix(text, "\n") {
+		n++
+	}
+	return n
+}
+
+func quantity(n int, singular, plural string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, singular)
+	}
+	return fmt.Sprintf("%d %s", n, plural)
+}
+
+// successfulSummary describes only the retained, successful native result.
+// Search/list truncation markers are excluded from counts and remain visible.
+// Never summarize an error as a successful read, search or mutation.
+func (x *toolDisplay) successfulSummary() (string, bool) {
+	if !x.complete || x.status != "succeeded" {
+		return "", false
+	}
+	switch x.name {
+	case "read":
+		return "Read " + quantity(resultLines(x.content), "line", "lines"), true
+	case "list":
+		body := strings.TrimSuffix(x.content, "\n")
+		const marker = "[listing truncated]"
+		partial := body == marker || strings.HasSuffix(body, "\n"+marker)
+		if partial {
+			body = strings.TrimSuffix(strings.TrimSuffix(body, marker), "\n")
+		}
+		summary := "Listed " + quantity(resultLines(body), "entry", "entries")
+		if partial {
+			summary += " · listing truncated"
+		}
+		return summary, true
+	case "search":
+		body := strings.TrimSuffix(x.content, "\n")
+		const marker = "[search truncated; narrow directory or query]"
+		partial := body == marker || strings.HasSuffix(body, "\n"+marker)
+		if partial {
+			body = strings.TrimSuffix(strings.TrimSuffix(body, marker), "\n")
+		}
+		n := resultLines(body)
+		if body == "No matches in searched text files." {
+			n = 0
+		}
+		summary := "Found " + quantity(n, "matching line", "matching lines")
+		if partial {
+			summary += " · search truncated"
+		}
+		return summary, true
+	case "write":
+		if x.content == "file written" {
+			return "File written", true
+		}
+	case "edit":
+		if x.content == "file edited" {
+			return "File edited", true
+		}
+	}
+	return "", false
+}
+
+// render is plain text until transcript rendering applies trusted UI styles.
+// Every call owns one action row; completion updates that row in place.
+func (x *toolDisplay) render(verbose bool) string {
+	target := x.target
+	if !verbose {
+		target = compactOutput(target, false)
+	}
+	text := "● " + toolAction(x.name)
+	if target != "" {
+		text += " " + target
+	}
+	summary, summarized := x.successfulSummary()
+	if !summarized {
+		summary = x.status
+	}
+	if summary == "" {
+		summary = "status unavailable"
+	}
+	if summarized && !verbose && x.content != "" && x.name != "write" && x.name != "edit" {
+		summary += " · Ctrl+O details"
+	}
+	text += "\n  └ " + summary
 	if verbose && x.args != "" {
-		text += "\n" + x.args
+		text += "\n    arguments: " + x.args
 	}
 	for _, output := range []struct{ label, text string }{{"stdout", x.stdout}, {"stderr", x.stderr}, {"result", x.content}} {
-		if output.text == "" {
+		if output.text == "" || (output.label == "result" && summarized && !verbose) {
 			continue
 		}
 		preview := output.text
 		if !verbose {
-			preview = compactOutput(preview, !x.complete || output.label == "stderr")
+			preview = compactOutput(preview, !x.complete || output.label == "stderr" || x.status != "succeeded")
 		}
-		text += "\n" + output.label + ": " + preview
+		text += "\n    " + output.label + ": " + strings.ReplaceAll(preview, "\n", "\n    ")
 	}
 	return text
 }
