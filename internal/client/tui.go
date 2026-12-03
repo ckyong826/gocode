@@ -580,18 +580,18 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			switch key {
-			case "f":
+			case "f", "3":
 				m.approvalChoice = "reason"
 				return m, nil
-			case "s":
+			case "s", "4":
 				if _, ok := grantIdentity(m.approval.Call); ok && m.approvalPage == m.approvalPages()-1 {
 					m.approvalChoice = "s"
 				}
 				return m, nil
-			case "left":
+			case "left", "1":
 				m.approvalChoice = "y"
 				return m, nil
-			case "right":
+			case "right", "2":
 				m.approvalChoice = "n"
 				return m, nil
 			case "enter":
@@ -804,11 +804,20 @@ func (m *terminalModel) approvalLines() []string {
 	}
 	if len(lines) == 0 {
 		if target := toolTarget(call); target != "" {
-			lines = wrapLines("Requested action: "+visibleApprovalText(target), width)
+			label := toolAction(call.Name)
+			if call.Name == "shell" {
+				label = "Run command:"
+			} else if call.Name == "write" {
+				label = "Write (create or replace)"
+			}
+			lines = wrapLines(label+" "+visibleApprovalText(target), width)
 		}
 	}
+	if call.Name == "shell" {
+		lines = append(lines, wrapLines("Shell runs with your OS permissions.", width)...)
+	}
 	if len(lines) > 0 {
-		lines = append(lines, wrapLines("\nOriginal arguments:", width)...)
+		lines = append(lines, wrapLines("Original arguments:", width)...)
 	}
 	lines = append(lines, wrapLines(text, width)...)
 	m.preview = approvalPreview{request: m.approval, width: width, lines: lines}
@@ -866,10 +875,52 @@ func visibleApprovalText(text string) string {
 	return b.String()
 }
 
+// Approval choices are a focused surface above the composer. Keep two
+// decision rows at all widths, so navigation never changes page boundaries.
 func (m *terminalModel) approvalBodyHeight() int {
-	// Reserve the top header, at least one conversation row, prompt and
-	// footer. The exact argument preview is paginated within the popup.
+	// Header, two choice rows, composer, footer and one transcript row.
 	return max(1, min(8, m.height-m.mascotHeight()-6))
+}
+
+func (m *terminalModel) approvalChoices(width int, reviewed bool) []string {
+	if m.approvalChoice == "reason" {
+		prefix := "Feedback: "
+		// Keep the cursor and most recent input visible even in a narrow terminal.
+		reason := []rune(m.approval.reason)
+		for len(reason) > 0 && ansi.StringWidth(prefix+string(reason)+"▌") > width {
+			reason = reason[1:]
+		}
+		return []string{
+			renderFooter(prefix+string(reason)+"▌", width),
+			renderFooter("Enter deny · Esc cancel", width),
+		}
+	}
+	choice := func(key, label string, enabled bool) string {
+		if !enabled {
+			return mutedStyle.Render(label)
+		}
+		if m.approvalChoice == key {
+			return headingStyle.Reverse(true).Render(label)
+		}
+		return label
+	}
+	allow, deny := "1 Allow once", "2 Deny"
+	feedback, repeat := "3 Deny with feedback", "4 Repeat exact action"
+	if width < 48 {
+		allow, feedback, repeat = "1 Allow", "3 Feedback", "4 Repeat"
+	}
+	if !reviewed {
+		allow = "1 Review first"
+		if width < 32 {
+			allow = "1 Review"
+		}
+	}
+	first := choice("y", allow, reviewed) + "  " + choice("n", deny, true)
+	second := choice("reason", feedback, true)
+	if _, ok := grantIdentity(m.approval.Call); ok {
+		second += "  " + choice("s", repeat, reviewed)
+	}
+	return []string{ansi.Truncate(first, width, "…"), ansi.Truncate(second, width, "…")}
 }
 
 func (m *terminalModel) approvalPopup() []string {
@@ -879,35 +930,16 @@ func (m *terminalModel) approvalPopup() []string {
 	width := max(20, m.width)
 	lines := m.approvalLines()
 	n := m.approvalBodyHeight()
-	page := min(m.approvalPage, m.approvalPages()-1)
+	pages := m.approvalPages()
+	page := min(m.approvalPage, pages-1)
 	from := min(len(lines), page*n)
-	result := []string{renderHeader(fmt.Sprintf("Approval required · %d/%d", page+1, m.approvalPages()), width)}
+	header := fmt.Sprintf("Approval required · %d/%d", page+1, pages)
+	if width >= 48 {
+		header += " · " + toolAction(m.approval.Call.Name)
+	}
+	result := []string{renderHeader(header, width)}
 	result = append(result, lines[from:min(len(lines), from+n)]...)
-	hint := "← Allow once   Deny →"
-	if m.approvalChoice == "y" {
-		hint = "[Allow once]   Deny"
-	} else if m.approvalChoice == "n" {
-		hint = " Allow once   [Deny]"
-	}
-	if _, ok := grantIdentity(m.approval.Call); ok {
-		if m.approvalChoice == "s" {
-			hint = "[Allow identical action this session] · Enter confirm"
-		} else {
-			hint += " · s session"
-		}
-	}
-	if page < m.approvalPages()-1 {
-		if m.approvalChoice == "n" {
-			hint = "PgDn review · [Deny] Enter confirm"
-		} else {
-			hint = "PgDn review · n deny"
-		}
-	}
-	if m.approvalChoice == "reason" {
-		hint = "Deny: " + m.approval.reason + "▌"
-	}
-	result = append(result, renderFooter(hint, width))
-	return result
+	return append(result, m.approvalChoices(width, page == pages-1)...)
 }
 
 func (m *terminalModel) approvalPages() int {
@@ -936,9 +968,16 @@ func (m *terminalModel) View() string {
 	layout := m.conversationLayout()
 	footer := "Enter send · / commands · Ctrl+R history · Ctrl+O details"
 	if m.approval != nil {
-		footer = "y/n decide · f deny with feedback · PgUp/PgDn review"
+		footer = "Enter confirm · PgUp/PgDn review · Esc cancel"
+		if m.approvalPage < m.approvalPages()-1 {
+			footer = "PgDn review · Esc cancel"
+		} else if width < 48 {
+			footer = "Enter confirm · Esc cancel"
+		}
 		if m.approvalChoice == "reason" {
-			footer = "Enter sends denial and feedback · Esc cancels run"
+			footer = "Enter deny · Esc cancel"
+		} else if m.approvalChoice == "s" {
+			footer = "Enter allow exact arguments again this session · Esc cancel"
 		}
 	} else if m.historySearch != nil {
 		footer = "Ctrl+R older · Enter use prompt · Esc back"

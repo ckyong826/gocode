@@ -711,3 +711,86 @@ func TestResizeKeepsVisibleMessageAfterEarlierTextRewraps(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalNumberedChoicesAndReviewGate(t *testing.T) {
+	for _, tc := range []struct {
+		key   string
+		allow bool
+	}{{"1", true}, {"2", false}} {
+		r := &approvalRequest{ctx: context.Background(), reply: make(chan bool, 1), Call: provider.ToolCall{Name: "shell", ArgumentsJSON: `{"command":"go test ./..."}`}}
+		m := &terminalModel{approval: r, width: 80, height: 24}
+		key(m, tea.KeyEnter)
+		if m.approval == nil {
+			t.Fatal("unselected Enter approved")
+		}
+		typeText(m, tc.key)
+		if m.approval == nil {
+			t.Fatal("number selected without confirmation")
+		}
+		key(m, tea.KeyEnter)
+		select {
+		case allow := <-r.reply:
+			if allow != tc.allow {
+				t.Fatal("wrong numbered decision")
+			}
+		default:
+			t.Fatal("decision not submitted")
+		}
+	}
+	r := &approvalRequest{ctx: context.Background(), reply: make(chan bool, 1), Call: provider.ToolCall{Name: "shell", ArgumentsJSON: `{"command":"` + strings.Repeat("long command ", 80) + `"}`}}
+	m := &terminalModel{approval: r, width: 24, height: 8}
+	typeText(m, "1")
+	key(m, tea.KeyEnter)
+	if m.approval == nil {
+		t.Fatal("allowed before last review page")
+	}
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "Review") || !strings.Contains(view, "2 Deny") {
+		t.Fatalf("review gate is unclear: %s", view)
+	}
+	for m.approvalPage < m.approvalPages()-1 {
+		key(m, tea.KeyPgDown)
+	}
+	typeText(m, "1")
+	key(m, tea.KeyEnter)
+	select {
+	case allow := <-r.reply:
+		if !allow {
+			t.Fatal("reviewed action denied")
+		}
+	default:
+		t.Fatal("reviewed action not confirmed")
+	}
+}
+
+func TestApprovalFeedbackAndResponsiveChoices(t *testing.T) {
+	r := &approvalRequest{ctx: context.Background(), reply: make(chan bool, 1), Call: provider.ToolCall{Name: "edit", ArgumentsJSON: `{"path":"main.go","old_text":"old","new_text":"new"}`}}
+	m := &terminalModel{approval: r, width: 80, height: 24}
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"Approval required", "Edit", "1 Allow once", "2 Deny", "3 Deny with feedback", "4 Repeat exact action"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q: %s", want, view)
+		}
+	}
+	typeText(m, "3")
+	typeText(m, strings.Repeat("keep user changes ", 10))
+	m.Update(tea.WindowSizeMsg{Width: 24, Height: 8})
+	lines := strings.Split(m.View(), "\n")
+	if len(lines) > 8 || !strings.Contains(ansi.Strip(m.View()), "▌") {
+		t.Fatalf("feedback cursor or layout lost: %q", lines)
+	}
+	for _, line := range lines {
+		if ansi.StringWidth(line) > 24 {
+			t.Fatalf("approval line exceeds width: %q", line)
+		}
+	}
+	key(m, tea.KeyEnter)
+	select {
+	case allow := <-r.reply:
+		if allow || !strings.Contains(r.reason, "keep user changes") {
+			t.Fatal("feedback did not deny with reason")
+		}
+	default:
+		t.Fatal("feedback decision missing")
+	}
+}

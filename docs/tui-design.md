@@ -197,3 +197,20 @@ The same labels drive live activity. Tests exercise compact and detailed
 rendering, narrow widths, unknown tools, failure/denial/cancellation and live
 output reconciliation. Real-terminal visual acceptance is separate from these
 rendering tests.
+
+## Focused approval decisions
+
+The approval surface stays docked above the existing draft. It presents an
+action-specific heading, paginated command or replacement preview, and two
+stable decision rows. Number keys select Allow once (1), Deny (2), denial
+feedback (3), or repeat exact arguments for an eligible native action (4).
+Enter confirms the selected allow/deny/repeat action; feedback Enter submits a
+denial. Existing y/n, left/right, f/s shortcuts remain compatible. Escape still
+cancels the active run. Shell commands never qualify for session grants.
+
+The raw original argument review remains available in the paginated body.
+Allow decisions require the last review page, and pressing Enter without a
+choice never approves. The compact narrow-terminal version retains the decision
+keys and page navigation. Feedback keeps its cursor visible as the terminal
+narrows. This is a presentation and input-routing change, not a change to the
+executor's permission policy or the existing session-grant identity semantics.
