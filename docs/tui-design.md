@@ -70,3 +70,9 @@ Built the CLI from the Windows working tree at 7c0334b (including local mascot e
     › /exit  Exit GoCode
 
 Tab changed the draft to /exit and restored the idle footer. Enter exited with status 0. This run verifies keyboard navigation and completion in a Linux process. Narrow-menu clipping and native Windows input still require separate checks.
+
+## Native Windows terminal verification
+
+Ran a fresh Windows amd64 executable in a PowerShell PTY with an isolated session directory. Typed draft and X separately. Ctrl+Z restored draft, Ctrl+Y restored draftX, Ctrl+C cleared it, and /exit exited with status 0.
+
+The initial Windows frame began with Workspace. The renderer produced one extra row, causing Bubble Tea to discard the top row. After removing the trailing newline and rebuilding, the same terminal displayed the compact gopher, GoCode, model and context on its first row. A regression test checks the full row count including blank lines.

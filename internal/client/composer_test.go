@@ -293,3 +293,10 @@ func TestDraftUndoRedoAndHistoryBoundary(t *testing.T) {
 		t.Fatal("stale redo or empty history replaced current draft")
 	}
 }
+
+func TestMainViewFitsTerminalRows(t *testing.T) {
+	m := &terminalModel{width: 64, height: 15}
+	if rows := strings.Count(m.View(), "\n") + 1; rows != m.height {
+		t.Fatalf("rendered %d rows in a %d-row terminal", rows, m.height)
+	}
+}

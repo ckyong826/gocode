@@ -747,7 +747,7 @@ func (m *terminalModel) View() string {
 	view = append(view, strings.Split(layout.panel, "\n")...)
 	view = append(view, layout.menu...)
 	view = append(view, renderFooter(footer, width))
-	return strings.Join(view, "\n") + "\n"
+	return strings.Join(view, "\n")
 }
 
 type conversationLayout struct {
