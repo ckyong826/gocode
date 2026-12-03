@@ -353,3 +353,20 @@ func TestWorkspaceMentionDrillDown(t *testing.T) {
 		t.Fatal("undo lost original mention query")
 	}
 }
+
+func TestMentionPathsWithSpacesAndAtSigns(t *testing.T) {
+	m := &terminalModel{mentions: mentionState{dir: ".", paths: []string{"team @work/"}}}
+	first := m.mentionSuggestions("检查 @team")
+	if len(first) != 1 || first[0].text != "检查 @\"team @work/" {
+		t.Fatalf("directory: %#v", first)
+	}
+	m.mentions = mentionState{dir: "team @work", paths: []string{"team @work/a@b.go"}}
+	nested := m.mentionSuggestions(first[0].text + "a@b")
+	if len(nested) != 1 || nested[0].text != "检查 @\"team @work/a@b.go\" " {
+		t.Fatalf("file: %#v", nested)
+	}
+	prefix, dir, query := mentionToken(nested[0].text + "@next")
+	if prefix != nested[0].text || dir != "." || query != "next" {
+		t.Fatal("subsequent mention lost")
+	}
+}

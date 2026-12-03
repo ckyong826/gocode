@@ -23,20 +23,26 @@ type mentionResult struct {
 }
 
 func mentionToken(text string) (prefix, dir, query string) {
-	at := strings.LastIndex(text, "@")
+	at := -1
+	wordStart, quoted := true, false
+	for i, r := range text {
+		if quoted {
+			if r == '"' || r == '\n' {
+				at, quoted = -1, false
+			}
+		} else if unicode.IsSpace(r) {
+			at = -1
+		} else if wordStart && r == '@' {
+			at = i
+		} else if at >= 0 && i == at+1 && r == '"' {
+			quoted = true
+		}
+		wordStart = unicode.IsSpace(r)
+	}
 	if at < 0 {
 		return
 	}
-	if at > 0 {
-		before, _ := utf8.DecodeLastRuneInString(text[:at])
-		if !unicode.IsSpace(before) {
-			return
-		}
-	}
-	token := text[at+1:]
-	if strings.IndexFunc(token, unicode.IsSpace) >= 0 {
-		return
-	}
+	token := strings.TrimPrefix(text[at+1:], "\"")
 	i := strings.LastIndexByte(token, '/')
 	dir = "."
 	if i >= 0 {
@@ -99,6 +105,12 @@ func (m *terminalModel) mentionSuggestions(text string) []completion {
 			continue
 		}
 		value, kind := "@"+path, "directory"
+		if strings.IndexFunc(path, unicode.IsSpace) >= 0 {
+			value = "@\"" + path
+			if !strings.HasSuffix(path, "/") {
+				value += "\""
+			}
+		}
 		if !strings.HasSuffix(path, "/") {
 			kind = "file"
 			value += " "

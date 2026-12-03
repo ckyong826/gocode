@@ -76,3 +76,7 @@ Tab changed the draft to /exit and restored the idle footer. Enter exited with s
 Ran a fresh Windows amd64 executable in a PowerShell PTY with an isolated session directory. Typed draft and X separately. Ctrl+Z restored draft, Ctrl+Y restored draftX, Ctrl+C cleared it, and /exit exited with status 0.
 
 The initial Windows frame began with Workspace. The renderer produced one extra row, causing Bubble Tea to discard the top row. After removing the trailing newline and rebuilding, the same terminal displayed the compact gopher, GoCode, model and context on its first row. A regression test checks the full row count including blank lines.
+
+### Workspace mentions in a Windows PTY
+
+Created 1,500 Go files alongside a directory named `team @work`. In the actual CLI, typing `Read @team` offered the directory. Tab opened it, `ab` matched `a@b.go`, and a second Tab inserted `Read @"team @work/a@b.go" `. Ctrl+Z restored the nested query and its suggestion. Ctrl+C cleared the draft and /exit returned status 0. This checks selection and editing against a populated directory. It does not measure lookup latency.
