@@ -269,7 +269,8 @@ func TestC028_LocalIODoesNotBlockUpdate(t *testing.T) {
 // Run the compiled client test binary directly in a terminal to exercise
 // Bubble Tea input, rendering, tool approval and persistence without credentials.
 func TestInteractiveWriteFixture(t *testing.T) {
-	if os.Getenv("GOCODE_PTY_WRITE_FIXTURE") != "1" {
+	mode := os.Getenv("GOCODE_PTY_WRITE_FIXTURE")
+	if mode != "1" && mode != "deny" {
 		t.Skip("requires interactive PTY")
 	}
 	home, root := t.TempDir(), t.TempDir()
@@ -281,7 +282,7 @@ func TestInteractiveWriteFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	p := writeSequence(t, root, true)
+	p := writeSequence(t, root, mode == "1")
 	cfg := config{home: home, cwd: root, mode: tool.ModeDefault, model: "test", contextBytes: agent.DefaultContextBytes}
 	if err := runInteractive(context.Background(), cfg, p, s, os.Stdout); err != nil {
 		t.Fatal(err)
@@ -290,7 +291,11 @@ func TestInteractiveWriteFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(root, "a.txt"))
-	if err != nil || string(data) != "new" {
-		t.Fatalf("approved write: %q, %v", data, err)
+	want := "old"
+	if mode == "1" {
+		want = "new"
+	}
+	if err != nil || string(data) != want {
+		t.Fatalf("file after decision: %q, %v", data, err)
 	}
 }
