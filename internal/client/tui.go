@@ -33,6 +33,7 @@ type terminalModel struct {
 	approval      *approvalRequest
 	input         []rune
 	cursor        int
+	undo, redo    []draftSnapshot
 	inputHistory  []string
 	historyIndex  int
 	historyDraft  string
@@ -152,6 +153,7 @@ func (m *terminalModel) restoreView() {
 	m.transcript = transcript{}
 	m.pendingText.Reset()
 	m.scroll = 0
+	m.undo, m.redo = nil, nil
 	m.inputHistory = nil
 	m.historyDraft, m.historyCursor = "", 0
 	m.resetMenu()
@@ -199,6 +201,7 @@ func (m *terminalModel) submit() tea.Cmd {
 		return nil
 	}
 	m.input, m.cursor = nil, 0
+	m.undo, m.redo = nil, nil
 	m.resetMenu()
 	m.historyDraft, m.historyCursor = "", 0
 	if strings.HasPrefix(prompt, "/") {
@@ -454,6 +457,7 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			if key == "ctrl+c" && len(m.input) != 0 {
+				m.rememberEdit()
 				m.input, m.cursor = nil, 0
 				m.historyDraft, m.historyCursor = "", 0
 				m.historyIndex = len(m.inputHistory)
@@ -489,6 +493,14 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						m.activity = "Approval expired"
 					}
 				}
+			}
+			return m, nil
+		}
+		if key == "ctrl+z" || key == "ctrl+y" {
+			if key == "ctrl+z" {
+				m.restoreDraft(&m.undo, &m.redo)
+			} else {
+				m.restoreDraft(&m.redo, &m.undo)
 			}
 			return m, nil
 		}
@@ -537,11 +549,13 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.insert("\n")
 		case tea.KeyBackspace:
 			if m.cursor > 0 {
+				m.rememberEdit()
 				m.input = append(m.input[:m.cursor-1], m.input[m.cursor:]...)
 				m.cursor--
 			}
 		case tea.KeyDelete:
 			if m.cursor < len(m.input) {
+				m.rememberEdit()
 				m.input = append(m.input[:m.cursor], m.input[m.cursor+1:]...)
 			}
 		case tea.KeyLeft:
@@ -561,6 +575,10 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyEnd, tea.KeyCtrlE:
 			m.lineEdge(true)
 		case tea.KeyCtrlU:
+			if m.cursor == 0 {
+				break
+			}
+			m.rememberEdit()
 			m.input = append([]rune(nil), m.input[m.cursor:]...)
 			m.cursor = 0
 		case tea.KeyUp, tea.KeyDown:
@@ -582,9 +600,10 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *terminalModel) insert(text string) {
 	text = terminalText(text)
-	if len(string(m.input))+len(text) > maxInputBytes {
+	if text == "" || len(string(m.input))+len(text) > maxInputBytes {
 		return
 	}
+	m.rememberEdit()
 	runes := []rune(text)
 	next := make([]rune, 0, len(m.input)+len(runes))
 	next = append(next, m.input[:m.cursor]...)

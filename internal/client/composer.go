@@ -53,7 +53,7 @@ func slashHelpText() string {
 	for _, c := range slashCommands {
 		b.WriteString(c.usage + " — " + c.description + "\n")
 	}
-	b.WriteString("\nEnter submit · Ctrl+J/Alt+Enter newline · ↑↓ navigate/scroll · Alt+↑↓ history · Tab complete\nHome/End line · Ctrl+A/E line · Ctrl+U clear before cursor · PgUp/PgDn transcript\nEsc close menu/cancel · Ctrl+O details · Ctrl+C clear/interrupt/exit\n")
+	b.WriteString("\nEnter submit · Ctrl+J/Alt+Enter newline · ↑↓ navigate/scroll · Alt+↑↓ history · Tab complete\nHome/End line · Ctrl+A/E line · Ctrl+Z/Y undo/redo · Ctrl+U clear before cursor · PgUp/PgDn transcript\nEsc close menu/cancel · Ctrl+O details · Ctrl+C clear/interrupt/exit\n")
 	return b.String()
 }
 
@@ -95,6 +95,7 @@ func (m *terminalModel) suggestions() []completion {
 
 func (m *terminalModel) complete(items []completion) {
 	item := items[min(max(0, m.menuIndex), len(items)-1)]
+	m.rememberEdit()
 	m.input = []rune(item.text)
 	m.cursor = len(m.input)
 	m.menuIndex, m.menuDismissed = 0, false
@@ -236,10 +237,15 @@ func (m *terminalModel) lineEdge(end bool) {
 func (m *terminalModel) recall(delta int) {
 	n := len(m.inputHistory)
 	m.historyIndex = min(max(0, m.historyIndex), n)
+	next := min(max(0, m.historyIndex+delta), n)
+	if next == m.historyIndex {
+		return
+	}
+	m.undo, m.redo = nil, nil
 	if delta < 0 && m.historyIndex == n {
 		m.historyDraft, m.historyCursor = string(m.input), m.cursor
 	}
-	m.historyIndex = min(max(0, m.historyIndex+delta), n)
+	m.historyIndex = next
 	if m.historyIndex == n {
 		m.input = []rune(m.historyDraft)
 		m.cursor = min(m.historyCursor, len(m.input))
@@ -290,4 +296,29 @@ func (m *terminalModel) moveWord(delta int) {
 			m.cursor++
 		}
 	}
+}
+
+type draftSnapshot struct {
+	text   string
+	cursor int
+}
+
+func (m *terminalModel) rememberEdit() {
+	m.redo = nil
+	if len(m.undo) == 16 {
+		m.undo = m.undo[1:]
+	}
+	m.undo = append(m.undo, draftSnapshot{string(m.input), m.cursor})
+}
+
+func (m *terminalModel) restoreDraft(from, to *[]draftSnapshot) {
+	if len(*from) == 0 {
+		return
+	}
+	i := len(*from) - 1
+	state := (*from)[i]
+	*from = (*from)[:i]
+	*to = append(*to, draftSnapshot{string(m.input), m.cursor})
+	m.input, m.cursor = []rune(state.text), state.cursor
+	m.resetMenu()
 }

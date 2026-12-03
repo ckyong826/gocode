@@ -271,3 +271,25 @@ func TestJumpToLatestPreservesDraft(t *testing.T) {
 		t.Fatal("jump to latest must reattach the transcript without editing the draft")
 	}
 }
+
+func TestDraftUndoRedoAndHistoryBoundary(t *testing.T) {
+	m := &terminalModel{}
+	typeText(m, "界面")
+	key(m, tea.KeyLeft)
+	typeText(m, "edited\n")
+	key(m, tea.KeyCtrlZ)
+	if string(m.input) != "界面" || m.cursor != 1 {
+		t.Fatal("undo lost original draft or cursor")
+	}
+	key(m, tea.KeyCtrlY)
+	if string(m.input) != "界edited\n面" {
+		t.Fatal("redo lost multiline insertion")
+	}
+	key(m, tea.KeyCtrlZ)
+	typeText(m, "x")
+	key(m, tea.KeyCtrlY)
+	m.Update(tea.KeyMsg{Type: tea.KeyDown, Alt: true})
+	if string(m.input) != "界x面" {
+		t.Fatal("stale redo or empty history replaced current draft")
+	}
+}
