@@ -134,3 +134,7 @@ At commit b248caa, exported the Git tree into a temporary directory, compiled al
 ### Replay the approval
 
 Run `asciinema play docs/approval-demo.cast` to watch the actual 90×28 Linux terminal session. The capture uses the clean b248caa source snapshot and the native write fixture. It shows the approval request, keyboard selection, completed write and return to the composer. [Download recording](approval-demo.cast)
+
+### Restore a previous session
+
+Two separate CLI processes shared an isolated session directory in a 48×19 Linux PTY. The first submitted review parser behavior against an offline provider, then exited. The second opened /resume and showed two dated entries, with the active session marked current and the earlier session labeled by its prompt. Down and Enter restored the first process's exact session ID. Both processes exited successfully.

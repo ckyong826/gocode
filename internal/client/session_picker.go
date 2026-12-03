@@ -51,13 +51,14 @@ func (m *terminalModel) pickerView() string {
 	}
 	for i := start; i < end; i++ {
 		s := p.sessions[i]
-		label := s.id + "  " + s.modified.Local().Format("Jan 02 15:04")
+		label := s.preview
+		if label == "" {
+			label = s.id
+		}
 		if m.session != nil && s.id == m.session.id {
-			label += "  (current)"
+			label = "(current) " + label
 		}
-		if s.preview != "" {
-			label = s.preview + "  ·  " + label
-		}
+		label = s.modified.Local().Format("Jan 02 15:04") + "  " + label
 		if i == p.selected {
 			lines = append(lines, headingStyle.Render(ansi.Truncate("› "+label, width, "…")))
 		} else {
