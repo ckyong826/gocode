@@ -152,3 +152,7 @@ A 72×22 Linux PTY delivered 32,511 bytes between the terminal bracketed-paste m
 ### Mention completion during shell execution
 
 In an 86×26 offline Linux PTY, the activity row showed elapsed time, shell, stdout and the compound command while the compact transcript showed recent output. During the running command, typing check @a offered a.txt. Enter left the draft pending, Tab inserted the path, and Escape cancelled the run. Typing another character after cancellation confirmed the complete draft was still editable. The fixture passed on exit. The running footer now says to send after completion.
+
+### Native Windows shell cancellation
+
+In a Windows PowerShell PTY the shell-cancel fixture requested 20,000 output lines followed by a 45-second delay and a file write. After approval, the terminal showed compact stdout and accepted the draft retained. Escape produced run.cancelled. Typing ! displayed retained!, confirming the draft remained editable. The fixture verified the original file contents at exit and returned status 0.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -292,6 +293,9 @@ func TestInteractiveWriteFixture(t *testing.T) {
 			t.Fatal(err)
 		}
 		call := provider.ToolCall{ID: "sh", Name: "shell", ArgumentsJSON: `{"command":"seq 1 20000; sleep 10; echo unexpected > a.txt"}`}
+		if runtime.GOOS == "windows" {
+			call.ArgumentsJSON = `{"command":"1..20000; Start-Sleep -Seconds 45; Set-Content a.txt unexpected"}`
+		}
 		p = scripted.NewSequence(toolCallTurn(call, reg.Definitions()))
 	case "shell", "shell-deny":
 		call := provider.ToolCall{ID: "sh", Name: "shell", ArgumentsJSON: `{"command":"echo started; sleep 2; echo diagnostic >&2; exit 7"}`}
