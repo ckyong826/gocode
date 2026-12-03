@@ -36,6 +36,9 @@ jobs:
         run: go mod download
       - name: Require committed dependency metadata
         run: git diff --exit-code -- go.mod go.sum
+      - name: Validate native installer syntax
+        if: runner.os == 'Linux'
+        run: bash -n scripts/install.sh
       - name: Check formatting
         shell: pwsh
         run: |
@@ -231,6 +234,58 @@ jobs:
             $process.Dispose()
             Get-ChildItem -LiteralPath $dest -Filter ".gocode-previous-*.exe" | Remove-Item -Force
           }
+      - name: Stable installer monotonicity and lock contention
+        shell: pwsh
+        run: |
+          $old = Join-Path $env:RUNNER_TEMP "stable-old"
+          $new = Join-Path $env:RUNNER_TEMP "stable-new"
+          $dest = Join-Path $env:RUNNER_TEMP "stable-installed"
+          ./scripts/package.ps1 -Version v0.1.0 -OutputDirectory $old -ExpectedRevision $env:GITHUB_SHA
+          ./scripts/package.ps1 -Version v0.2.0 -OutputDirectory $new -ExpectedRevision $env:GITHUB_SHA
+          $env:GOCODE_INSTALL_DIR = $dest
+          function Install-Fixture($version, $assets, [switch]$OnlyNewer) {
+            if ($IsWindows) {
+              $ps = Join-Path $env:SystemRoot "System32/WindowsPowerShell/v1.0/powershell.exe"
+              $arguments = @("-NoProfile", "-NonInteractive", "-File", "./scripts/install.ps1", "-Version", $version, "-InstallDirectory", $dest, "-ReleaseDirectory", $assets, "-NoPath")
+              if ($OnlyNewer) { $arguments += "-OnlyNewer" }
+              & $ps @arguments
+            } else {
+              $env:GOCODE_RELEASE_DIR = $assets
+              $arguments = @("./scripts/install.sh", $version)
+              if ($OnlyNewer) { $arguments += "--only-newer" }
+              bash @arguments
+            }
+          }
+          Install-Fixture v0.1.0 $old
+          if ($LASTEXITCODE -ne 0) { throw "Initial stable install failed" }
+          Install-Fixture v0.2.0 $new -OnlyNewer
+          if ($LASTEXITCODE -ne 0) { throw "Stable upgrade failed" }
+          $exe = Join-Path $dest $(if ($IsWindows) { "gocode.exe" } else { "gocode" })
+          if ((& $exe --version) -ne "gocode v0.2.0 (commit $env:GITHUB_SHA)") { throw "Stable upgrade did not install the target version" }
+          $before = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          Install-Fixture v0.1.0 $old -OnlyNewer
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Stale updater replaced newer install" }
+          Install-Fixture v0.2.0 $new -OnlyNewer
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Same-version update changed install" }
+          $lock = Join-Path $dest ".gocode-install.lock"
+          if ($IsWindows) {
+            $held = [IO.File]::Open($lock, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            try {
+              Install-Fixture v0.1.0 $old
+              if ($LASTEXITCODE -eq 0) { throw "Concurrent installer did not reject lock contention" }
+            } finally { $held.Dispose() }
+          } else {
+            $env:GOCODE_RELEASE_DIR = $old
+            bash -c 'exec 9>>"$GOCODE_INSTALL_DIR/.gocode-install.lock"; flock -n 9 || exit 99; bash ./scripts/install.sh v0.1.0'
+            if ($LASTEXITCODE -eq 0 -or $LASTEXITCODE -eq 99) { throw "Concurrent installer did not reject lock contention" }
+          }
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Lock contention changed install" }
+          Install-Fixture v0.1.0 $old
+          if ($LASTEXITCODE -ne 0 -or (& $exe --version) -ne "gocode v0.1.0 (commit $env:GITHUB_SHA)") { throw "Explicit pinned downgrade should remain possible" }
+          $env:GOCODE_TEST_STABLE_INSTALLED = $exe
+          $env:GOCODE_TEST_STABLE_NEW = $new
+          go test -count=1 -v ./internal/update -run '^TestStableUpdateIntegration$'
+          if ($LASTEXITCODE -ne 0) { throw "Stable update integration failed" }
       - uses: actions/upload-artifact@v4
         with:
           name: gocode-${{ matrix.os }}-amd64
