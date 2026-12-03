@@ -3,6 +3,7 @@ package client
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -270,14 +271,17 @@ func (m *terminalModel) resetMenu() { m.menuIndex, m.menuDismissed = 0, false }
 func (m *terminalModel) composerLines(limit int) []string {
 	lines, points := composerLayout(m.input, m.composerWidth())
 	pos := points[m.cursor]
-	// Insert the visible cursor by cell position without breaking UTF-8.
-	runes := []rune(lines[pos.row])
-	index, cells := 0, 0
-	for index < len(runes) && cells < pos.col {
-		cells += runewidth.RuneWidth(runes[index])
-		index++
+	// Multiple editing positions can share a cell after combining marks.
+	index := 0
+	for i := m.cursor - 1; i >= 0 && points[i].row == pos.row; i-- {
+		if m.input[i] == '\t' {
+			index += 4
+		} else {
+			index += utf8.RuneLen(m.input[i])
+		}
 	}
-	lines[pos.row] = string(runes[:index]) + "▌" + string(runes[index:])
+	line := lines[pos.row]
+	lines[pos.row] = line[:index] + "▌" + line[index:]
 	for i := range lines {
 		prefix := "  "
 		if i == 0 {

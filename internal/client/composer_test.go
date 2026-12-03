@@ -281,6 +281,13 @@ func TestLargeCombiningPasteLayout(t *testing.T) {
 	}
 }
 
+func TestComposerCursorAfterCombiningMark(t *testing.T) {
+	m := &terminalModel{width: 80, input: []rune("\t界e\u0301!"), cursor: 4}
+	if got := m.composerLines(1)[0]; got != "›     界e\u0301▌!" {
+		t.Fatalf("cursor split accented character: %q", got)
+	}
+}
+
 func TestJumpToLatestPreservesDraft(t *testing.T) {
 	m := &terminalModel{scroll: 20, input: []rune("draft"), cursor: 2}
 	key(m, tea.KeyCtrlEnd)
