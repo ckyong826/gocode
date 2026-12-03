@@ -634,3 +634,23 @@ func TestToggleDetailsKeepsDetachedReadingPosition(t *testing.T) {
 		}
 	}
 }
+
+func TestResizeKeepsVisibleMessageAfterEarlierTextRewraps(t *testing.T) {
+	m := &terminalModel{width: 80, height: 12}
+	m.appendLog(strings.Repeat("wide ", 150))
+	m.appendLog("reading here")
+	m.appendLog(strings.Repeat("later\n", 30))
+	for i, line := range m.conversationLayout().lines {
+		if strings.Contains(line, "reading here") {
+			m.scroll = i + 1
+			break
+		}
+	}
+	for _, width := range []int{27, 80} {
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
+		layout := m.conversationLayout()
+		if !strings.Contains(layout.lines[layout.start], "reading here") {
+			t.Fatal("reflow displaced the visible message")
+		}
+	}
+}
