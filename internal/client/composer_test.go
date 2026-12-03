@@ -571,3 +571,13 @@ func TestRenameSessionVisibleInPicker(t *testing.T) {
 		t.Fatal("picker lost updated name")
 	}
 }
+
+func TestClippedMenuReportsPosition(t *testing.T) {
+	m := &terminalModel{width: 42, height: 10}
+	typeText(m, "/")
+	key(m, tea.KeyUp)
+	n := strconv.Itoa(len(slashCommands))
+	if !strings.Contains(ansi.Strip(m.View()), n+"/"+n+" ·") {
+		t.Fatal("clipped menu must expose wrapped selection position")
+	}
+}
