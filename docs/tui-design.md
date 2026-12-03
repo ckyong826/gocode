@@ -92,3 +92,7 @@ The opt-in TestInteractiveWriteFixture runs the production Bubble Tea program, s
 Observed the exact arguments for a.txt above the composer, the highlighted selection, the succeeded status, file written, and the assistant reply done. After exit, the fixture checked the file contents and provider sequence and returned status 0. The run used Linux amd64 with container networking disabled.
 
 With GOCODE_PTY_WRITE_FIXTURE=deny, Right selected Deny. Enter produced write [denied] and result: permission denied. The fixture verified that a.txt still contained old and that the scripted provider received the denial. In the same PTY, Ctrl+R found the earlier write prompt and Esc restored the draft. Ctrl+F found the denial in the transcript; Enter jumped to it and preserved the draft. /exit returned status 0.
+
+### External editor in a Linux PTY
+
+In an offline 80×24 Linux PTY, the CLI displayed the draft original. Ctrl+G invoked an external sed process configured through VISUAL. GoCode regained the terminal and displayed edited. Ctrl+Z restored original, Ctrl+C cleared the composer, and /exit returned status 0. The monochrome compact gopher and byte-budget header remained visible after the handoff. This verifies process handoff and draft recovery with a deterministic editing command. A Windows-hosted Docker terminal also displayed edited, but its control-key sequence ended with status 1; native Windows editor recovery remains unverified.
