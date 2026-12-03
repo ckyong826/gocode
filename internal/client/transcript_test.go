@@ -186,6 +186,9 @@ func TestTerminalPalettePreservesCodeAcrossProfiles(t *testing.T) {
 			var tr transcript
 			tr.add(entryAnswer, "```go\nfunc hello() {}\n```")
 			raw := strings.Join(tr.lines(48, false), "\n")
+			if profile == termenv.Ascii && raw != ansi.Strip(raw) {
+				t.Fatalf("monochrome code emitted terminal styling: %q", raw)
+			}
 			if !strings.Contains(ansi.Strip(raw), "func hello() {}") {
 				t.Fatalf("code lost: %q", raw)
 			}
