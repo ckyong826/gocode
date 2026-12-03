@@ -80,3 +80,7 @@ The initial Windows frame began with Workspace. The renderer produced one extra 
 ### Workspace mentions in a Windows PTY
 
 Created 1,500 Go files alongside a directory named `team @work`. In the actual CLI, typing `Read @team` offered the directory. Tab opened it, `ab` matched `a@b.go`, and a second Tab inserted `Read @"team @work/a@b.go" `. Ctrl+Z restored the nested query and its suggestion. Ctrl+C cleared the draft and /exit returned status 0. This checks selection and editing against a populated directory. It does not measure lookup latency.
+
+### Mention filtering on repeated frames
+
+BenchmarkMentionRedraw filters a fixed draft against 1,501 paths, with the single match last. Three Linux amd64 runs on an Intel Core Ultra 7 165H took 225–235 µs per call before caching and 106–108 ns after caching, with allocations falling from three to zero. This measures the suggestion lookup during an unchanged redraw. Filesystem latency, first-query latency and full-frame rendering are outside the benchmark.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -368,5 +369,36 @@ func TestMentionPathsWithSpacesAndAtSigns(t *testing.T) {
 	prefix, dir, query := mentionToken(nested[0].text + "@next")
 	if prefix != nested[0].text || dir != "." || query != "next" {
 		t.Fatal("subsequent mention lost")
+	}
+}
+
+func BenchmarkMentionRedraw(b *testing.B) {
+	m := &terminalModel{mentions: mentionState{dir: "."}}
+	for i := 0; i < 1500; i++ {
+		m.mentions.paths = append(m.mentions.paths, "module-"+strconv.Itoa(i)+".go")
+	}
+	m.mentions.paths = append(m.mentions.paths, "target.go")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if len(m.mentionSuggestions("review @target")) != 1 {
+			b.Fatal("missing target")
+		}
+	}
+}
+
+func TestMentionResultInvalidatesEmptyMenu(t *testing.T) {
+	m := &terminalModel{mentions: mentionState{dir: ".", seq: 2}}
+	if len(m.mentionSuggestions("@a")) != 0 {
+		t.Fatal("unexpected initial match")
+	}
+	m.Update(mentionResult{seq: 1, paths: []string{"abandoned"}})
+	if len(m.mentionSuggestions("@a")) != 0 {
+		t.Fatal("stale lookup became visible")
+	}
+	m.Update(mentionResult{seq: 2, paths: []string{"active"}})
+	items := m.mentionSuggestions("@a")
+	if len(items) != 1 || items[0].label != "active" {
+		t.Fatal("new result hidden by cached menu")
 	}
 }

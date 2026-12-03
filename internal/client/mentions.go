@@ -11,10 +11,12 @@ import (
 )
 
 type mentionState struct {
-	dir    string
-	seq    uint64
-	cancel context.CancelFunc
-	paths  []string
+	dir         string
+	seq         uint64
+	cancel      context.CancelFunc
+	paths       []string
+	cachedText  string
+	cachedItems []completion
 }
 
 type mentionResult struct {
@@ -84,6 +86,10 @@ func (m *terminalModel) mentionSuggestions(text string) []completion {
 	if dir == "" || dir != m.mentions.dir {
 		return nil
 	}
+	if text == m.mentions.cachedText {
+		return m.mentions.cachedItems
+	}
+	query = strings.ToLower(query)
 	var items []completion
 	for _, path := range m.mentions.paths {
 		if terminalText(path) != path || strings.IndexFunc(path, unicode.IsControl) >= 0 {
@@ -93,7 +99,7 @@ func (m *terminalModel) mentionSuggestions(text string) []completion {
 		base = base[strings.LastIndexByte(base, '/')+1:]
 		remaining := strings.ToLower(base)
 		match := true
-		for _, r := range strings.ToLower(query) {
+		for _, r := range query {
 			i := strings.IndexRune(remaining, r)
 			if i < 0 {
 				match = false
@@ -123,5 +129,6 @@ func (m *terminalModel) mentionSuggestions(text string) []completion {
 			break
 		}
 	}
+	m.mentions.cachedText, m.mentions.cachedItems = text, items
 	return items
 }

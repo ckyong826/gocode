@@ -324,6 +324,7 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if result, ok := msg.(mentionResult); ok {
 		if result.seq == m.mentions.seq {
 			m.mentions.paths = result.paths
+			m.mentions.cachedText, m.mentions.cachedItems = "", nil
 		}
 		return m, nil
 	}
