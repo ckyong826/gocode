@@ -158,3 +158,19 @@ func TestC030_ToolDisplayBounded(t *testing.T) {
 		t.Fatal("active tool display exceeded budget or disappeared")
 	}
 }
+
+func TestShellDiagnosticsKeepFinalErrorAndReportOnlyKnownExit(t *testing.T) {
+	for _, tc := range []struct{ content, want, absent string }{
+		{`{"exit_code":7,"stderr":"phase one\nphase two\nphase three\nphase four\npermission denied"}`, "permission denied", "phase one"},
+		{`{"exit_code":-1,"failure":"launch"}`, "launch", "exit -1"},
+		{`{"message":"could not start"}`, "could not start", "exit 0"},
+	} {
+		var tr transcript
+		tr.requestTool(provider.ToolCall{ID: "cmd", Name: "shell", ArgumentsJSON: `{"command":"go test"}`})
+		tr.finishTool("cmd", "failed", tc.content)
+		got := tr.entries[0].execution.render(false)
+		if !strings.Contains(got, tc.want) || strings.Contains(got, tc.absent) {
+			t.Fatalf("unexpected diagnostic: %s", got)
+		}
+	}
+}

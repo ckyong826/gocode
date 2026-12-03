@@ -85,13 +85,15 @@ func (t *transcript) finishTool(id, status, content string) {
 	if !t.updateTool(id, func(x *toolDisplay) {
 		x.status, x.complete = status, true
 		x.stdout, x.stderr, x.content = "", "", ""
-		var shell tool.ShellResult
+		shell := tool.ShellResult{ExitCode: -1}
 		// Shell outcomes use the native structured schema; denied/invalid
 		// calls return ordinary diagnostic text instead.
-		if x.name == "shell" && strings.HasPrefix(content, "{") && json.Unmarshal([]byte(content), &shell) == nil {
+		if x.name == "shell" && strings.HasPrefix(content, "{") && json.Unmarshal([]byte(content), &shell) == nil && (shell.ExitCode >= 0 || shell.Failure != "" || shell.TimedOut) {
 			x.stdout = t.displayText(shell.Stdout, 32<<10)
 			x.stderr = t.displayText(shell.Stderr, 32<<10)
-			x.status += fmt.Sprintf(" · exit %d", shell.ExitCode)
+			if shell.ExitCode >= 0 {
+				x.status += fmt.Sprintf(" · exit %d", shell.ExitCode)
+			}
 			if shell.Failure != "" {
 				x.status += " · " + string(shell.Failure)
 			}
@@ -141,7 +143,7 @@ func (x *toolDisplay) render(verbose bool) string {
 		}
 		preview := output.text
 		if !verbose {
-			preview = compactOutput(preview, !x.complete)
+			preview = compactOutput(preview, !x.complete || output.label == "stderr")
 		}
 		text += "\n" + output.label + ": " + preview
 	}
@@ -168,10 +170,10 @@ func toolTarget(call provider.ToolCall) string {
 	return ""
 }
 
-func compactOutput(text string, live bool) string {
+func compactOutput(text string, showTail bool) string {
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 	if len(lines) > 4 {
-		if live {
+		if showTail {
 			lines = append([]string{"… earlier output (Ctrl+O)"}, lines[len(lines)-3:]...)
 		} else {
 			lines = append(lines[:3], "… more output (Ctrl+O)")
