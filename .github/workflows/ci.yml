@@ -276,8 +276,12 @@ jobs:
             } finally { $held.Dispose() }
           } else {
             $env:GOCODE_RELEASE_DIR = $old
-            bash -c 'exec 9>>"$GOCODE_INSTALL_DIR/.gocode-install.lock"; flock -n 9 || exit 99; bash ./scripts/install.sh v0.1.0'
-            if ($LASTEXITCODE -eq 0 -or $LASTEXITCODE -eq 99) { throw "Concurrent installer did not reject lock contention" }
+            # flock retains the lock in its parent process; --close prevents
+            # the child installer inheriting the same open file description.
+            $diagnostic = & flock -n -E 99 --close $lock bash ./scripts/install.sh v0.1.0 2>&1
+            $exitCode = $LASTEXITCODE
+            $diagnostic | Write-Host
+            if ($exitCode -ne 1 -or ($diagnostic -join "`n") -notmatch 'Another GoCode installer is running') { throw "Concurrent installer did not reject lock contention" }
           }
           if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Lock contention changed install" }
           Install-Fixture v0.1.0 $old
