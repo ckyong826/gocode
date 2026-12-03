@@ -138,3 +138,7 @@ Run `asciinema play docs/approval-demo.cast` to watch the actual 90×28 Linux te
 ### Restore a previous session
 
 Two separate CLI processes shared an isolated session directory in a 48×19 Linux PTY. The first submitted review parser behavior against an offline provider, then exited. The second opened /resume and showed two dated entries, with the active session marked current and the earlier session labeled by its prompt. Down and Enter restored the first process's exact session ID. Both processes exited successfully.
+
+### Native Windows editor recovery and session rename
+
+Built the Windows CLI from the clean af7485d Git tree. In a native PowerShell PTY, Ctrl+G handed the draft to a deterministic external PowerShell editing helper. The composer displayed edited-on-windows on return and Ctrl+Z restored original. After clearing the draft, /rename first title followed by /rename second title produced two confirmations. The /resume picker displayed second title. Esc returned to the composer and /exit returned status 0. The native client regression for repeated rename and a Unicode title also passed.
