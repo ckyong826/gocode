@@ -67,7 +67,8 @@ if [[ "$mode" == --only-newer ]]; then
         exit 1
     fi
     current="$("$installed" --version)"
-    if [[ ! "$current" =~ ^gocode\ ([^\ ]+)\ \(commit\ [0-9a-f]{40}\)$ ]]; then
+    identity_pattern='^gocode (v[^ ]+) \(commit [0-9a-f]{40}\)$'
+    if [[ ! "$current" =~ $identity_pattern ]]; then
         echo "Cannot determine installed stable version; reinstall manually." >&2
         exit 1
     fi
