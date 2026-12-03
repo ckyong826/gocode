@@ -900,14 +900,14 @@ func (m *terminalModel) approvalChoices(width int, reviewed bool) []string {
 			return mutedStyle.Render(label)
 		}
 		if m.approvalChoice == key {
-			return headingStyle.Reverse(true).Render(label)
+			return headingStyle.Reverse(true).Render("["+label+"]")
 		}
 		return label
 	}
 	allow, deny := "1 Allow once", "2 Deny"
-	feedback, repeat := "3 Deny with feedback", "4 Repeat exact action"
+	feedback, repeat := "3 Deny with feedback", "4 Repeat exact action (session)"
 	if width < 48 {
-		allow, feedback, repeat = "1 Allow", "3 Feedback", "4 Repeat"
+		allow, feedback, repeat = "1 Allow", "3 Feedback", "4 Session"
 	}
 	if !reviewed {
 		allow = "1 Review first"

@@ -724,6 +724,9 @@ func TestApprovalNumberedChoicesAndReviewGate(t *testing.T) {
 			t.Fatal("unselected Enter approved")
 		}
 		typeText(m, tc.key)
+		if !strings.Contains(ansi.Strip(m.View()), map[string]string{"1": "[1 Allow once]", "2": "[2 Deny]"}[tc.key]) {
+			t.Fatal("selected decision lacks a visible focus indicator")
+		}
 		if m.approval == nil {
 			t.Fatal("number selected without confirmation")
 		}
