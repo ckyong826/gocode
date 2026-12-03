@@ -10,19 +10,19 @@ import (
 
 // Two vertical pixels share one terminal cell. Dots inherit the terminal background.
 var gopherPixels = [...]string{
-	"..ff....ff..",
-	".frffffffrf.",
-	"..ffkffkff..",
-	".frccccccrf.",
-	"..fcckkccf..",
-	"...fcwwcf...",
-	"..ccppppcc..",
-	"...ppggpp...",
+	"..pbbpbbp...",
+	".frwwpwwrf..",
+	".ffkcckfff..",
+	"..cckwccf...",
+	".ffpddddpf..",
+	".fcpdgddpc..",
+	"..cpddggpc..",
+	"..ffppppff..",
 }
 
 var gopherFrames = sync.OnceValue(func() [6]string {
 	colors := map[byte]lipgloss.Color{
-		'p': "#56366F", 'w': "#FFF8EC", 'f': "#ECA46A",
+		'b': "#81C6FF", 'd': "#39304C", 'p': "#56366F", 'w': "#FFF8EC", 'f': "#ECA46A",
 		'r': "#FF9EAC", 'c': "#FFE2BD", 'k': "#32203A",
 		'g': "#82F680", 'y': "#FFD854",
 	}
@@ -31,22 +31,22 @@ var gopherFrames = sync.OnceValue(func() [6]string {
 		pixels := gopherPixels
 		switch pose {
 		case 1, 2, 3:
-			pixels[2] = "..ffffffff.."
-			pixels[3] = ".frckcckcrf."
+			pixels[2] = ".ffccccfff.."
+			pixels[3] = "..ckcwkcf..."
 			if pose == 1 {
-				pixels[5] = "..cfcwwcf..."
-				pixels[6] = "..fcppppcc.."
+				pixels[4] = ".fcpddddpf.."
+				pixels[5] = ".ffpdgddpc.."
 			}
 			if pose == 3 {
-				pixels[5] = "...fcwwcfc.."
-				pixels[6] = "..ccppppcf.."
+				pixels[4] = ".ffpddddpc.."
+				pixels[5] = ".fcpdgddpf.."
 			}
 		case 4:
-			pixels[0] = "..ff....ff.y"
-			pixels[1] = ".frffffffrfy"
-			pixels[3] = ".frccccccrfy"
+			pixels[0] = "..pbbpbbp..y"
+			pixels[1] = ".frwwpwwrf.y"
+			pixels[3] = "..cckwccf..y"
 		case 5:
-			pixels[2] = "..ffffffff.."
+			pixels[2] = ".ffpccpfff.."
 		}
 		var frame strings.Builder
 		for y := 0; y < len(pixels); y += 2 {
