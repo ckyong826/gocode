@@ -40,17 +40,26 @@ func installRelease(ctx context.Context, tag string, out, diagnostics io.Writer)
 	if err != nil {
 		return err
 	}
+	return installReleaseAt(ctx, tag, exe, home, os.Getenv("LOCALAPPDATA"), os.Getenv("SystemRoot"), "", out, diagnostics)
+}
+
+// installReleaseAt shares the real installer transaction with deterministic
+// integration tests. Production always uses the native path and hosted assets.
+func installReleaseAt(ctx context.Context, tag, exe, home, localAppData, systemRoot, assets string, out, diagnostics io.Writer) error {
+	if !stable.MatchString(tag) || runtime.GOARCH != "amd64" {
+		return errors.New("unsupported release or architecture")
+	}
 	var dest, shell, script, filename string
 	var args []string
 	switch runtime.GOOS {
 	case "linux":
 		dest, shell, script, filename = filepath.Join(home, ".local", "bin"), "/bin/bash", scripts.LinuxInstaller, "install.sh"
 	case "windows":
-		if os.Getenv("LOCALAPPDATA") == "" || os.Getenv("SystemRoot") == "" {
+		if localAppData == "" || systemRoot == "" {
 			return errors.New("missing Windows installation environment")
 		}
-		dest = filepath.Join(os.Getenv("LOCALAPPDATA"), "GoCode", "bin")
-		shell = filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+		dest = filepath.Join(localAppData, "GoCode", "bin")
+		shell = filepath.Join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 		script, filename = scripts.WindowsInstaller, "install.ps1"
 	default:
 		return errors.New("unsupported update platform")
@@ -76,9 +85,12 @@ func installRelease(ctx context.Context, tag string, out, diagnostics io.Writer)
 		return err
 	}
 	if runtime.GOOS == "windows" {
-		args = []string{"-NoProfile", "-NonInteractive", "-File", path, "-Version", tag, "-InstallDirectory", dest, "-NoPath"}
+		args = []string{"-NoProfile", "-NonInteractive", "-File", path, "-Version", tag, "-InstallDirectory", dest, "-NoPath", "-OnlyNewer"}
 	} else {
-		args = []string{path, tag}
+		args = []string{path, tag, "--only-newer"}
+	}
+	if assets != "" && runtime.GOOS == "windows" {
+		args = append(args, "-ReleaseDirectory", assets)
 	}
 	cmd := installerCommand(ctx, shell, args...)
 	cmd.Dir = dir
@@ -88,8 +100,23 @@ func installRelease(ctx context.Context, tag string, out, diagnostics io.Writer)
 		switch strings.ToUpper(key) {
 		case "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "GOCODE_RELEASE_DIR", "GOCODE_INSTALL_DIR", "BASH_ENV", "ENV":
 			continue
+		case "PSMODULEPATH":
+			if runtime.GOOS == "windows" {
+				continue
+			}
 		}
 		cmd.Env = append(cmd.Env, entry)
+	}
+	if runtime.GOOS == "windows" {
+		// PowerShell 7's module path is not compatible with Windows
+		// PowerShell 5.1. Use the native system modules, not inherited
+		// third-party modules, for this explicitly selected executable.
+		cmd.Env = append(cmd.Env, "PSModulePath="+filepath.Join(filepath.Dir(shell), "Modules"))
+	} else {
+		cmd.Env = append(cmd.Env, "GOCODE_INSTALL_DIR="+dest)
+		if assets != "" {
+			cmd.Env = append(cmd.Env, "GOCODE_RELEASE_DIR="+assets)
+		}
 	}
 	cmd.Stdout, cmd.Stderr = out, diagnostics
 	// Cancellation is honored until the installer starts. On Windows the

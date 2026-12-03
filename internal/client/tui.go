@@ -359,9 +359,16 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	workspaceChanged := false
+	switch event := msg.(type) {
+	case nextEvent:
+		workspaceChanged = event.run != nil && event.run == m.run && !event.done && event.event.agent.Type == agent.ToolCompleted
+	case localIOFinished:
+		workspaceChanged = event.task != nil && event.task == m.io
+	}
 	model, cmd := m.update(msg)
-	if _, ok := msg.(tea.KeyMsg); ok {
-		if search := m.refreshMentions(); search != nil {
+	if _, ok := msg.(tea.KeyMsg); ok || workspaceChanged {
+		if search := m.refreshMentionPaths(workspaceChanged); search != nil {
 			if cmd == nil {
 				return model, search
 			}

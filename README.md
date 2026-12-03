@@ -15,13 +15,14 @@ GoCode uses a native executable; no Go compiler, Node.js, Docker, administrator 
 Linux (Bash):
 
 ```bash
-curl -fsSLo /tmp/gocode-install.sh https://raw.githubusercontent.com/ckyong826/gocode/v0.1.0/scripts/install.sh
-bash /tmp/gocode-install.sh v0.1.0
+installer="$(mktemp)"
+curl -fsSLo "$installer" https://raw.githubusercontent.com/ckyong826/gocode/v0.1.0/scripts/install.sh && bash "$installer" v0.1.0
+rm -f -- "$installer"
 export PATH="$HOME/.local/bin:$PATH"
 gocode --version
 ```
 
-Add the PATH export to your shell's startup file if needed. The installer deliberately does not modify shell configuration files. It uses curl, tar and sha256sum.
+Add the PATH export to your shell's startup file if needed. The installer deliberately does not modify shell configuration files. It uses curl, tar, sha256sum, mktemp and flock (util-linux).
 
 Windows (64-bit PowerShell):
 
@@ -34,7 +35,7 @@ gocode --version
 
 The installer installs to `%LOCALAPPDATA%\GoCode\bin` and adds that directory to the user and current process PATH. If script execution is blocked by your local policy, use the archive installation method instead; do not disable your organization's security policy. Linux installs to `~/.local/bin`.
 
-Both scripts download version-specific release assets, check the published SHA-256, extract only the native executable, verify its version/build identity, and replace the previous executable only after verification. Close GoCode before reinstalling on Windows. Stable installations notify about new stable releases in the interactive TUI (best-effort daily check). Run `gocode update` to explicitly install the latest stable release, or use the versioned installer for a custom installation. Set `GOCODE_NO_UPDATE_CHECK=1` to disable startup checks. No automatic replacement or background service. A checksum detects corruption but is not an independent signature or protection against a compromised publisher.
+Both scripts download version-specific release assets, check the published SHA-256, extract only the native executable, verify its version/build identity, and replace the previous executable only after verification. Close GoCode before reinstalling on Windows. Stable installations notify about new stable releases in the interactive TUI (best-effort daily check). Run `gocode update` to explicitly install the latest stable release, or use the versioned installer for a custom installation. Set `GOCODE_NO_UPDATE_CHECK=1` to disable startup checks. Installers use a persistent OS-backed lock file in the install directory; concurrent replacement fails safely. Explicit updates recheck the installed version under the lock and never downgrade it. Pinned manual installs can select an older version intentionally. No automatic replacement or background service. A checksum detects corruption but is not an independent signature or protection against a compromised publisher.
 
 To uninstall, remove the installed executable and optionally its PATH entry. Configuration and sessions remain intact. For manual archive installation or CI candidates, download the corresponding archive/checksum, verify using `sha256sum` on Linux or `Get-FileHash -Algorithm SHA256` on Windows, extract and add its folder to PATH.
 
