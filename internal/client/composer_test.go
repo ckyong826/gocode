@@ -613,3 +613,24 @@ func TestRunningDraftCanCompleteMentionWithoutSubmitting(t *testing.T) {
 		t.Fatal("Tab must complete the draft only")
 	}
 }
+
+func TestToggleDetailsKeepsDetachedReadingPosition(t *testing.T) {
+	m := &terminalModel{width: 60, height: 12}
+	m.transcript.requestTool(provider.ToolCall{ID: "r", Name: "read", ArgumentsJSON: `{"path":"file"}`})
+	m.transcript.finishTool("r", "succeeded", strings.Repeat("older tool output\n", 30))
+	m.appendLog("reading marker")
+	m.appendLog(strings.Repeat("later row\n", 25))
+	for i, line := range m.conversationLayout().lines {
+		if strings.Contains(line, "reading marker") {
+			m.scroll = i + 1
+			break
+		}
+	}
+	for _, toggle := range []func(){func() { key(m, tea.KeyCtrlO) }, func() { m.command("/details") }} {
+		toggle()
+		layout := m.conversationLayout()
+		if m.scroll == 0 || !strings.Contains(layout.lines[layout.start], "reading marker") {
+			t.Fatal("details toggle displaced reading position")
+		}
+	}
+}

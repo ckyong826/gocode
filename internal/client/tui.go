@@ -332,8 +332,7 @@ func (m *terminalModel) command(text string) tea.Cmd {
 	case slashStatus:
 		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nLocal request budget: %s\nLast reported usage: %s\nThinking: %s\nMode: %s\n", m.session.id, m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextStatus(), m.tokenStatus(), m.thinkingStatus(), m.cfg.mode))
 	case slashDetails:
-		m.verbose = !m.verbose
-		m.scroll = 0
+		m.toggleDetails()
 	case slashExit:
 		return tea.Quit
 	default:
@@ -642,8 +641,7 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if key == "ctrl+o" {
-			m.verbose = !m.verbose
-			m.scroll = 0
+			m.toggleDetails()
 			return m, nil
 		}
 		if key == "pgup" || key == "pgdown" {
@@ -1103,4 +1101,28 @@ func grantIdentity(call provider.ToolCall) ([32]byte, bool) {
 		return [32]byte{}, false
 	}
 	return sha256.Sum256([]byte(call.Name + "\x00" + call.ArgumentsJSON)), true
+}
+
+func (m *terminalModel) toggleDetails() {
+	if m.scroll == 0 {
+		m.verbose = !m.verbose
+		return
+	}
+	start := m.conversationLayout().start
+	var anchor *transcriptEntry
+	for i := range m.transcript.entries {
+		entry := &m.transcript.entries[i]
+		if entry.startRow > start {
+			break
+		}
+		if len(entry.cache) > 0 {
+			anchor = entry
+		}
+	}
+	m.verbose = !m.verbose
+	if anchor != nil {
+		offset := start - anchor.startRow
+		m.transcript.lines(max(20, m.width)-2, m.verbose)
+		m.scroll = anchor.startRow + min(offset, max(0, len(anchor.cache)-1)) + 1
+	}
 }

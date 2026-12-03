@@ -26,6 +26,7 @@ type transcriptEntry struct {
 	kind         entryKind
 	text         []rune
 	cache        []string
+	startRow     int
 	cacheWidth   int
 	cacheVerbose bool
 	execution    *toolDisplay
@@ -123,6 +124,7 @@ func (t *transcript) lines(width int, verbose bool) []string {
 			(e.kind == entryUser || e.kind == entryAnswer || t.entries[i-1].kind == entryAnswer) {
 			result = append(result, "")
 		}
+		e.startRow = len(result)
 		result = append(result, e.cache...)
 	}
 	return result
