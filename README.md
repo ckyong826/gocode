@@ -96,6 +96,8 @@ Bubble Tea is pinned; CI downloads verified modules before offline tests. No pai
 
 ### Styled transcript and provider reasoning (1C.7)
 
+Press Ctrl+G while idle to edit the draft in your external editor. GoCode uses VISUAL, then EDITOR, then vi on Unix or Notepad on Windows. Set an executable path or a command with simple space-separated arguments (for example, code --wait). Save and close the editor to return. Ctrl+Z restores the previous draft.
+
 Press Ctrl+F while idle to find text in the displayed conversation. Ctrl+F again finds an older matching line. Enter jumps to it with your draft intact. Ctrl+End returns to the latest output.
 
 Press Ctrl+R in an idle composer to search prompts from the current session. Type a substring, press Ctrl+R again for an older match, then Enter to edit the result or Esc to return to your draft.

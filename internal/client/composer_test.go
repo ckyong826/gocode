@@ -491,3 +491,18 @@ func TestBracketedPasteLineEndingsAndSizeFeedback(t *testing.T) {
 		t.Fatal("stale limit warning after deletion")
 	}
 }
+
+func TestExternalEditorDraftResult(t *testing.T) {
+	m := &terminalModel{ctx: context.Background(), input: []rune("draft"), cursor: 2}
+	t.Setenv("VISUAL", filepath.Join(t.TempDir(), "missing-editor"))
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlG})
+	m.Update(cmd())
+	if string(m.input) != "draft" || m.cursor != 2 || !strings.Contains(m.draftNotice, "Editor") {
+		t.Fatal("failed launch damaged draft or hid error")
+	}
+	m.Update(editedDraft{text: "edited\n界"})
+	key(m, tea.KeyCtrlZ)
+	if string(m.input) != "draft" || m.cursor != 2 {
+		t.Fatal("editor result must undo as one edit")
+	}
+}

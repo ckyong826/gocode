@@ -53,7 +53,7 @@ func slashHelpText() string {
 	for _, c := range slashCommands {
 		b.WriteString(c.usage + " — " + c.description + "\n")
 	}
-	b.WriteString("\nEnter submit · Ctrl+J/Alt+Enter newline · ↑↓ navigate/scroll · Alt+↑↓ history · Ctrl+R search history · Ctrl+F find transcript · Tab complete\nHome/End line · Ctrl+A/E line · Ctrl+Z/Y undo/redo · Ctrl+U clear before cursor · PgUp/PgDn transcript\nEsc close menu/cancel · Ctrl+O details · Ctrl+C clear/interrupt/exit\n")
+	b.WriteString("\nEnter submit · Ctrl+J/Alt+Enter newline · ↑↓ navigate/scroll · Alt+↑↓ history · Ctrl+R search history · Ctrl+F find transcript · Tab complete\nHome/End line · Ctrl+A/E line · Ctrl+G editor · Ctrl+Z/Y undo/redo · Ctrl+U clear before cursor · PgUp/PgDn transcript\nEsc close menu/cancel · Ctrl+O details · Ctrl+C clear/interrupt/exit\n")
 	return b.String()
 }
 

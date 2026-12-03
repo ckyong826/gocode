@@ -33,6 +33,7 @@ type terminalModel struct {
 	approval       *approvalRequest
 	input          []rune
 	draftNotice    string
+	editingDraft   bool
 	cursor         int
 	undo, redo     []draftSnapshot
 	inputHistory   []string
@@ -345,6 +346,17 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case editedDraft:
+		m.editingDraft = false
+		if msg.err != nil {
+			m.draftNotice = "Editor: " + terminalText(msg.err.Error())
+		} else if msg.text != string(m.input) {
+			m.rememberEdit()
+			m.input = []rune(msg.text)
+			m.cursor = len(m.input)
+			m.resetMenu()
+		}
+		return m, m.refreshMentions()
 	case startupNotice:
 		if msg != "" {
 			m.appendLog("\n" + terminalText(string(msg)) + "\n")
@@ -458,6 +470,9 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scrollBy(3)
 		}
 	case tea.KeyMsg:
+		if m.editingDraft {
+			return m, nil
+		}
 		m.draftNotice = ""
 		if m.picker != nil {
 			return m.pickerKey(msg)
@@ -549,6 +564,10 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.restoreDraft(&m.redo, &m.undo)
 			}
 			return m, nil
+		}
+		if key == "ctrl+g" && m.run == nil {
+			m.editingDraft = true
+			return m, editDraft(m.ctx, m.cfg.cwd, string(m.input))
 		}
 		if key == "ctrl+end" {
 			m.scroll = 0
