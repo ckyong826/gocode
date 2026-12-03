@@ -66,7 +66,10 @@ func (m *terminalModel) suggestions() []completion {
 		return nil
 	}
 	text := string(m.input)
-	if !strings.HasPrefix(text, "/") || strings.ContainsAny(text, "\n\t") {
+	if !strings.HasPrefix(text, "/") {
+		return m.mentionSuggestions(text)
+	}
+	if strings.ContainsAny(text, "\n\t") {
 		return nil
 	}
 	name, arg, hasArg := strings.Cut(text, " ")
@@ -100,7 +103,7 @@ func (m *terminalModel) complete(items []completion) {
 	m.cursor = len(m.input)
 	m.menuIndex, m.menuDismissed = 0, false
 	// Exact no-argument completion can be submitted on the next Enter.
-	if !strings.HasSuffix(item.text, " ") {
+	if !strings.HasSuffix(item.text, " ") && item.description != "directory" {
 		m.menuDismissed = true
 	}
 }

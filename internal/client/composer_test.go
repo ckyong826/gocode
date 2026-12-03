@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -320,5 +321,35 @@ func TestApprovalRequiresExplicitChoiceBeforeEnter(t *testing.T) {
 		default:
 			t.Fatal("confirmation missing")
 		}
+	}
+}
+
+func TestWorkspaceMentionDrillDown(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "internal"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "internal", "composer.go"), []byte("contents stay local"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := &terminalModel{ctx: context.Background(), cfg: config{cwd: root}}
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("Read @int")})
+	if cmd == nil {
+		t.Fatal("missing directory lookup")
+	}
+	m.Update(cmd())
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	if cmd == nil {
+		t.Fatal("missing nested directory lookup")
+	}
+	m.Update(cmd())
+	typeText(m, "cps")
+	key(m, tea.KeyTab)
+	if string(m.input) != "Read @internal/composer.go " {
+		t.Fatalf("draft %q", m.input)
+	}
+	key(m, tea.KeyCtrlZ)
+	if string(m.input) != "Read @internal/cps" {
+		t.Fatal("undo lost original mention query")
 	}
 }

@@ -38,6 +38,7 @@ type terminalModel struct {
 	historyIndex   int
 	historyDraft   string
 	historyCursor  int
+	mentions       mentionState
 	menuIndex      int
 	menuDismissed  bool
 	transcript     transcript
@@ -320,6 +321,25 @@ func (m *terminalModel) command(text string) tea.Cmd {
 }
 
 func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if result, ok := msg.(mentionResult); ok {
+		if result.seq == m.mentions.seq {
+			m.mentions.paths = result.paths
+		}
+		return m, nil
+	}
+	model, cmd := m.update(msg)
+	if _, ok := msg.(tea.KeyMsg); ok {
+		if search := m.refreshMentions(); search != nil {
+			if cmd == nil {
+				return model, search
+			}
+			return model, tea.Batch(cmd, search)
+		}
+	}
+	return model, cmd
+}
+
+func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case startupNotice:
 		if msg != "" {

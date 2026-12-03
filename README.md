@@ -96,6 +96,8 @@ Bubble Tea is pinned; CI downloads verified modules before offline tests. No pai
 
 ### Styled transcript and provider reasoning (1C.7)
 
+Type `@` at the start of a word to browse workspace paths. Filter by typing letters in order, use ↑/↓ to select, and press Tab to insert a file or open a directory. Completion inserts the path into the draft. GoCode reads file contents only through its normal tools. Ctrl+Z undoes a completion.
+
 The interactive transcript renders assistant Markdown with Glamour, shows a live activity spinner and separates reasoning, answers, tool requests and results. Ctrl+O switches between compact and expanded details. DeepSeek thinking is opt-in (`--thinking` or `/thinking on`); use `--thinking=false` or `/thinking off` to disable it. Completed older non-thinking turns are accepted; a thinking tool response without required reasoning is rejected before executing any tool. Reasoning returned by DeepSeek is saved in local conversation history and sent back in subsequent thinking requests, including tool-call follow-ups. It is never added to metadata-only trace logs. Other providers may not expose reasoning; this adapter does not invent it. Model text is sanitized and renderer output permits styling only, not arbitrary terminal commands.
 
 ```powershell
