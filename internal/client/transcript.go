@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/glamour/styles"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 )
 
 type entryKind uint8
@@ -92,7 +93,17 @@ func safeStyled(text string) string {
 func (t *transcript) lines(width int, verbose bool) []string {
 	width = max(12, width)
 	if t.renderer == nil {
-		style := styles.DarkStyleConfig
+		style := styles.LightStyleConfig
+		theme := "github"
+		if lipgloss.HasDarkBackground() {
+			style = styles.DarkStyleConfig
+			theme = "dracula"
+		}
+		// Named themes avoid Glamour registering both palettes under one global name.
+		style.CodeBlock.Chroma = nil
+		if lipgloss.ColorProfile() != termenv.Ascii {
+			style.CodeBlock.Theme = theme
+		}
 		style.Document = glamouransi.StyleBlock{}
 		for _, heading := range []*glamouransi.StyleBlock{&style.H1, &style.H2, &style.H3, &style.H4, &style.H5, &style.H6} {
 			*heading = glamouransi.StyleBlock{}
@@ -120,9 +131,10 @@ func (t *transcript) lines(width int, verbose bool) []string {
 var (
 	removedStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "124", Dark: "210"})
 	addedStyle   = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "28", Dark: "114"})
-	headingStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("78"))
-	mutedStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
-	inputStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("78"))
+	accentColor  = lipgloss.AdaptiveColor{Light: "22", Dark: "78"}
+	headingStyle = lipgloss.NewStyle().Bold(true).Foreground(accentColor)
+	mutedStyle   = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "240", Dark: "248"})
+	inputStyle   = lipgloss.NewStyle().Foreground(accentColor)
 )
 
 func renderHeader(s string, width int) string {

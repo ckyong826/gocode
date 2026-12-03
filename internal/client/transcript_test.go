@@ -174,3 +174,27 @@ func TestShellDiagnosticsKeepFinalErrorAndReportOnlyKnownExit(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalPalettePreservesCodeAcrossProfiles(t *testing.T) {
+	prevProfile, prevDark := lipgloss.ColorProfile(), lipgloss.HasDarkBackground()
+	t.Cleanup(func() { lipgloss.SetColorProfile(prevProfile); lipgloss.SetHasDarkBackground(prevDark) })
+	for _, profile := range []termenv.Profile{termenv.TrueColor, termenv.ANSI256, termenv.Ascii} {
+		var light string
+		for _, dark := range []bool{false, true} {
+			lipgloss.SetColorProfile(profile)
+			lipgloss.SetHasDarkBackground(dark)
+			var tr transcript
+			tr.add(entryAnswer, "```go\nfunc hello() {}\n```")
+			raw := strings.Join(tr.lines(48, false), "\n")
+			if !strings.Contains(ansi.Strip(raw), "func hello() {}") {
+				t.Fatalf("code lost: %q", raw)
+			}
+			if dark && profile != termenv.Ascii && light == raw {
+				t.Fatalf("identical profile %v: %q", profile, raw)
+			}
+			if !dark {
+				light = raw
+			}
+		}
+	}
+}
