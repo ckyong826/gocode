@@ -249,3 +249,11 @@ func TestApprovalPopupKeepsConversationAndComposer(t *testing.T) {
 		}
 	}
 }
+
+func TestLargeCombiningPasteLayout(t *testing.T) {
+	input := "界" + strings.Repeat("\u0301", 32768)
+	lines, points := composerLayout([]rune(input), 80)
+	if len(lines) != 1 || lines[0] != input || points[len(points)-1] != (cursorPoint{0, 2}) {
+		t.Fatal("combining marks must stay on the same row and preserve cursor width")
+	}
+}

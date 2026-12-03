@@ -159,10 +159,16 @@ type cursorPoint struct{ row, col int }
 // wide runes. Cursor positions are rune boundaries, not byte offsets.
 func composerLayout(input []rune, width int) ([]string, []cursorPoint) {
 	width = max(2, width)
-	lines := []string{""}
+	var lines []string
+	var line strings.Builder
 	points := make([]cursorPoint, len(input)+1)
 	row, col := 0, 0
-	next := func() { lines = append(lines, ""); row++; col = 0 }
+	next := func() {
+		lines = append(lines, line.String())
+		line.Reset()
+		row++
+		col = 0
+	}
 	for i, r := range input {
 		if r == '\n' {
 			points[i] = cursorPoint{row, col}
@@ -178,14 +184,14 @@ func composerLayout(input []rune, width int) ([]string, []cursorPoint) {
 			next()
 		}
 		points[i] = cursorPoint{row, col}
-		lines[row] += s
+		line.WriteString(s)
 		col += w
 	}
 	if col >= width {
 		next()
 	}
 	points[len(input)] = cursorPoint{row, col}
-	return lines, points
+	return append(lines, line.String()), points
 }
 
 func (m *terminalModel) composerWidth() int { return max(2, m.width-4) }
