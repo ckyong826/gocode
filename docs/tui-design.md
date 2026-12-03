@@ -84,3 +84,9 @@ Created 1,500 Go files alongside a directory named `team @work`. In the actual C
 ### Mention filtering on repeated frames
 
 BenchmarkMentionRedraw filters a fixed draft against 1,501 paths, with the single match last. Three Linux amd64 runs on an Intel Core Ultra 7 165H took 225–235 µs per call before caching and 106–108 ns after caching, with allocations falling from three to zero. This measures the suggestion lookup during an unchanged redraw. Filesystem latency, first-query latency and full-frame rendering are outside the benchmark.
+
+### Native write approval in a Linux PTY
+
+The opt-in TestInteractiveWriteFixture runs the production Bubble Tea program, scripted provider and native file executor in an isolated temporary workspace. Run the compiled client test binary in a terminal with GOCODE_PTY_WRITE_FIXTURE=1 and -test.run=TestInteractiveWriteFixture. Type write, press Enter, select Allow once with Left, confirm with Enter and type /exit.
+
+Observed the exact arguments for a.txt above the composer, the highlighted selection, the succeeded status, file written, and the assistant reply done. After exit, the fixture checked the file contents and provider sequence and returned status 0. The run used Linux amd64 with container networking disabled.

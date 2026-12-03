@@ -265,3 +265,32 @@ func TestC028_LocalIODoesNotBlockUpdate(t *testing.T) {
 	}
 	close(release)
 }
+
+// Run the compiled client test binary directly in a terminal to exercise
+// Bubble Tea input, rendering, tool approval and persistence without credentials.
+func TestInteractiveWriteFixture(t *testing.T) {
+	if os.Getenv("GOCODE_PTY_WRITE_FIXTURE") != "1" {
+		t.Skip("requires interactive PTY")
+	}
+	home, root := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := createSession(filepath.Join(home, "sessions"), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	p := writeSequence(t, root, true)
+	cfg := config{home: home, cwd: root, mode: tool.ModeDefault, model: "test", contextBytes: agent.DefaultContextBytes}
+	if err := runInteractive(context.Background(), cfg, p, s, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Verify(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "a.txt"))
+	if err != nil || string(data) != "new" {
+		t.Fatalf("approved write: %q, %v", data, err)
+	}
+}
