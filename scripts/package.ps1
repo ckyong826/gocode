@@ -19,6 +19,9 @@ foreach ($key in @("CGO_ENABLED","GOARCH","GOOS","GOCODE_HOME","OPENAI_API_KEY",
 }
 Push-Location $repo
 try {
+    $requiredGo = "go" + (Get-Content -LiteralPath (Join-Path $repo ".go-version") -Raw).Trim()
+    $actualGo = (go env GOVERSION).Trim()
+    if ($LASTEXITCODE -ne 0 -or $actualGo -cne $requiredGo) { throw "Packaging requires $requiredGo, got $actualGo" }
     $revision = (git rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $revision -ne $ExpectedRevision) { throw "Checkout revision mismatch" }
     $dirty = git status --porcelain
