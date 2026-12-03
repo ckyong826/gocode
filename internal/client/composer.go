@@ -64,14 +64,14 @@ type completion struct {
 }
 
 func (m *terminalModel) suggestions() []completion {
-	if m.historySearch != nil || m.menuDismissed || m.run != nil || m.io != nil || m.approval != nil || m.cursor != len(m.input) {
+	if m.historySearch != nil || m.menuDismissed || m.io != nil || m.approval != nil || m.cursor != len(m.input) {
 		return nil
 	}
 	text := string(m.input)
 	if !strings.HasPrefix(text, "/") {
 		return m.mentionSuggestions(text)
 	}
-	if strings.ContainsAny(text, "\n\t") {
+	if m.run != nil || strings.ContainsAny(text, "\n\t") {
 		return nil
 	}
 	name, arg, hasArg := strings.Cut(text, " ")

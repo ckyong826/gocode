@@ -939,6 +939,9 @@ func (m *terminalModel) View() string {
 		}
 	} else if len(layout.menu) != 0 {
 		footer = "↑↓ select · Tab/Enter complete · Esc close"
+		if m.run != nil {
+			footer = "↑↓ select · Tab complete · Esc cancel run"
+		}
 		if total := len(m.suggestions()); total > len(layout.menu) {
 			footer = fmt.Sprintf("%d/%d · %s", min(m.menuIndex+1, total), total, footer)
 		}

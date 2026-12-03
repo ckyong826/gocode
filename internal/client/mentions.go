@@ -58,7 +58,7 @@ func mentionToken(text string) (prefix, dir, query string) {
 
 func (m *terminalModel) refreshMentions() tea.Cmd {
 	var dir string
-	if m.cfg.cwd != "" && !m.menuDismissed && m.cursor == len(m.input) && m.picker == nil && m.approval == nil && m.io == nil && m.run == nil {
+	if m.cfg.cwd != "" && !m.menuDismissed && m.cursor == len(m.input) && m.picker == nil && m.approval == nil && m.io == nil && m.historySearch == nil {
 		_, dir, _ = mentionToken(string(m.input))
 	}
 	if dir == m.mentions.dir {

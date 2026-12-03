@@ -591,3 +591,25 @@ func TestLiveActivityIdentifiesCommandWhileScrolled(t *testing.T) {
 		t.Fatalf("unexpected activity or scroll: %q %d", m.activity, m.scroll)
 	}
 }
+
+func TestRunningDraftCanCompleteMentionWithoutSubmitting(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "notes.txt"), []byte("private text"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := &runHandle{}
+	m := &terminalModel{ctx: context.Background(), cfg: config{cwd: root}, run: run, width: 80, height: 24}
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("next @no")})
+	if cmd == nil {
+		t.Fatal("missing directory lookup during run")
+	}
+	m.Update(cmd())
+	key(m, tea.KeyEnter)
+	if string(m.input) != "next @no" || m.run != run {
+		t.Fatal("Enter must leave the draft and active run alone")
+	}
+	key(m, tea.KeyTab)
+	if string(m.input) != "next @notes.txt " || m.run != run {
+		t.Fatal("Tab must complete the draft only")
+	}
+}
