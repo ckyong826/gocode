@@ -99,6 +99,8 @@ Created 1,500 Go files alongside a directory named `team @work`. In the actual C
 
 BenchmarkMentionRedraw filters a fixed draft against 1,501 paths, with the single match last. Three Linux amd64 runs on an Intel Core Ultra 7 165H took 225–235 µs per call before caching and 106–108 ns after caching, with allocations falling from three to zero. This measures the suggestion lookup during an unchanged redraw. Filesystem latency, first-query latency and full-frame rendering are outside the benchmark.
 
+BenchmarkMentionQueryChange alternates two queries against the same paths to exercise typing and backspace. Checking display safety after fuzzy matching reduced lookup time from 226–231 µs to 44–47 µs in two Linux amd64 runs on the same processor. Every displayed match still passes the safety check. Both versions allocated 88 bytes per lookup.
+
 ### Native write approval in a Linux PTY
 
 The opt-in TestInteractiveWriteFixture runs the production Bubble Tea program, scripted provider and native file executor in an isolated temporary workspace. Run the compiled client test binary in a terminal with GOCODE_PTY_WRITE_FIXTURE=1 and -test.run=TestInteractiveWriteFixture. Type write, press Enter, select Allow once with Left, confirm with Enter and type /exit.

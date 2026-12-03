@@ -388,6 +388,14 @@ func TestMentionPathsWithSpacesAndAtSigns(t *testing.T) {
 }
 
 func BenchmarkMentionRedraw(b *testing.B) {
+	benchmarkMention(b, false)
+}
+
+func BenchmarkMentionQueryChange(b *testing.B) {
+	benchmarkMention(b, true)
+}
+
+func benchmarkMention(b *testing.B, changeQuery bool) {
 	m := &terminalModel{mentions: mentionState{dir: "."}}
 	for i := 0; i < 1500; i++ {
 		m.mentions.paths = append(m.mentions.paths, "module-"+strconv.Itoa(i)+".go")
@@ -396,7 +404,11 @@ func BenchmarkMentionRedraw(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if len(m.mentionSuggestions("review @target")) != 1 {
+		query := "review @target"
+		if changeQuery && i%2 == 0 {
+			query = "review @targe"
+		}
+		if len(m.mentionSuggestions(query)) != 1 {
 			b.Fatal("missing target")
 		}
 	}

@@ -92,9 +92,6 @@ func (m *terminalModel) mentionSuggestions(text string) []completion {
 	query = strings.ToLower(query)
 	var items []completion
 	for _, path := range m.mentions.paths {
-		if terminalText(path) != path || strings.IndexFunc(path, unicode.IsControl) >= 0 {
-			continue
-		}
 		base := strings.TrimSuffix(path, "/")
 		base = base[strings.LastIndexByte(base, '/')+1:]
 		remaining := strings.ToLower(base)
@@ -107,7 +104,7 @@ func (m *terminalModel) mentionSuggestions(text string) []completion {
 			}
 			remaining = remaining[i+utf8.RuneLen(r):]
 		}
-		if !match {
+		if !match || terminalText(path) != path || strings.IndexFunc(path, unicode.IsControl) >= 0 {
 			continue
 		}
 		value, kind := "@"+path, "directory"
