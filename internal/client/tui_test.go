@@ -19,6 +19,22 @@ import (
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
+func BenchmarkConversationFrameLargeDraft(b *testing.B) {
+	m := &terminalModel{width: 90, height: 28, input: []rune(strings.Repeat("context ", 7500))}
+	m.cursor = len(m.input)
+	for i := range 500 {
+		m.appendLog(fmt.Sprintf("activity %d", i))
+	}
+	m.View()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if len(m.View()) == 0 {
+			b.Fatal("empty frame")
+		}
+	}
+}
+
 func TestConversationScrollKeepsDraftAndPosition(t *testing.T) {
 	m := &terminalModel{width: 80, height: 12, input: []rune("draft"), cursor: 3,
 		inputHistory: []string{"previous prompt"}, historyIndex: 1}

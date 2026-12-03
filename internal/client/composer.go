@@ -183,16 +183,19 @@ func composerLayout(input []rune, width int) ([]string, []cursorPoint) {
 			next()
 			continue
 		}
-		s := string(r)
+		w := runewidth.RuneWidth(r)
 		if r == '\t' {
-			s = "    "
+			w = 4
 		}
-		w := runewidth.StringWidth(s)
 		if col > 0 && col+w > width {
 			next()
 		}
 		points[i] = cursorPoint{row, col}
-		line.WriteString(s)
+		if r == '\t' {
+			line.WriteString("    ")
+		} else {
+			line.WriteRune(r)
+		}
 		col += w
 	}
 	if col >= width {

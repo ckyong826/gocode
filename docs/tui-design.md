@@ -164,3 +164,6 @@ In a Windows PowerShell PTY the shell-cancel fixture requested 20,000 output lin
 ### Session approval commands in a Linux PTY
 
 Built the CLI from the working tree at 93a608a, including local mascot edits, and ran it in an offline Docker PTY with a temporary configuration directory. In a fresh session, entering `/permissions` displayed “Exact-action session approvals: 0. Use /permissions clear to revoke all.” Entering `/permissions clear` displayed “All session approvals revoked.” The CLI accepted `/exit` and exited with status 0. This run exercised an empty grant set. The client regression test covers clearing a populated set.
+### Large draft frame generation
+
+BenchmarkConversationFrameLargeDraft renders a 90×28 frame with 500 transcript entries and a 60 KB ASCII draft after warming the transcript cache. On Linux amd64, two runs measured 3.67–4.18 ms per frame before the composer wrote runes directly and 1.67–1.76 ms afterward. Allocations fell from 64,260 to 4,259 per frame. This measures GoCode's View call and excludes terminal I/O and emulator painting.
