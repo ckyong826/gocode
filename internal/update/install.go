@@ -76,9 +76,9 @@ func installRelease(ctx context.Context, tag string, out, diagnostics io.Writer)
 		return err
 	}
 	if runtime.GOOS == "windows" {
-		args = []string{"-NoProfile", "-NonInteractive", "-File", path, "-Version", tag, "-InstallDirectory", dest, "-NoPath"}
+		args = []string{"-NoProfile", "-NonInteractive", "-File", path, "-Version", tag, "-InstallDirectory", dest, "-NoPath", "-OnlyNewer"}
 	} else {
-		args = []string{path, tag}
+		args = []string{path, tag, "--only-newer"}
 	}
 	cmd := installerCommand(ctx, shell, args...)
 	cmd.Dir = dir
