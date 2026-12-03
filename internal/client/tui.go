@@ -32,6 +32,7 @@ type terminalModel struct {
 	run            *runHandle
 	approval       *approvalRequest
 	input          []rune
+	draftNotice    string
 	cursor         int
 	undo, redo     []draftSnapshot
 	inputHistory   []string
@@ -457,6 +458,7 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scrollBy(3)
 		}
 	case tea.KeyMsg:
+		m.draftNotice = ""
 		if m.picker != nil {
 			return m.pickerKey(msg)
 		}
@@ -636,7 +638,11 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeySpace:
 			m.insert(" ")
 		case tea.KeyRunes:
-			m.insert(string(msg.Runes))
+			text := string(msg.Runes)
+			if msg.Paste {
+				text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+			}
+			m.insert(text)
 		}
 	}
 	return m, nil
@@ -644,7 +650,11 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *terminalModel) insert(text string) {
 	text = terminalText(text)
-	if text == "" || len(string(m.input))+len(text) > maxInputBytes {
+	if text == "" {
+		return
+	}
+	if len(string(m.input))+len(text) > maxInputBytes {
+		m.draftNotice = fmt.Sprintf("Input exceeds %d KiB · shorten the paste or draft", maxInputBytes/1024)
 		return
 	}
 	m.rememberEdit()
@@ -835,6 +845,9 @@ func (m *terminalModel) View() string {
 		footer = "Finishing local I/O · Esc cancel"
 	} else if m.scroll > 0 {
 		footer = "Scrolled · Ctrl+End latest · Ctrl+O details"
+	}
+	if m.draftNotice != "" && m.approval == nil && m.historySearch == nil {
+		footer = m.draftNotice
 	}
 	var view []string
 	header := m.mascotPanel(renderHeader("GoCode  ·  "+terminalText(status), max(1, width-m.mascotWidth()-2)))

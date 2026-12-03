@@ -469,3 +469,25 @@ func TestBudgetWarningAndReportedUsage(t *testing.T) {
 		t.Fatal("reported token counts lost")
 	}
 }
+
+func TestBracketedPasteLineEndingsAndSizeFeedback(t *testing.T) {
+	m := &terminalModel{width: 80, height: 24}
+	paste := func(s string) { m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s), Paste: true}) }
+	paste("a\r\nb\rc")
+	if string(m.input) != "a\nb\nc" {
+		t.Fatalf("paste changed lines: %q", m.input)
+	}
+	key(m, tea.KeyCtrlZ)
+	if len(m.input) != 0 {
+		t.Fatal("paste must undo in one edit")
+	}
+	paste(strings.Repeat("a", maxInputBytes-3) + "界")
+	paste("x")
+	if len(string(m.input)) != maxInputBytes || !strings.Contains(m.View(), "64 KiB") {
+		t.Fatal("overflow must preserve draft and explain the limit")
+	}
+	key(m, tea.KeyBackspace)
+	if m.draftNotice != "" {
+		t.Fatal("stale limit warning after deletion")
+	}
+}
