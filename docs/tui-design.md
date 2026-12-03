@@ -1,0 +1,57 @@
+﻿# GoCode interaction design
+
+## Reference findings and current gaps
+
+| Interaction | Claude Code | Codex CLI | GoCode on the review branch |
+|---|---|---|---|
+| Drafting | Multiline entry, history search and external editor | Composer recall and transient menus | Multiline rune buffer, Alt+arrow history, slash completion |
+| Reading during execution | Terminal interaction and transcript controls | Fullscreen pins the composer and offers Ctrl+End | Wheel and page keys move through an anchored transcript. Returning to the tail takes repeated page presses. |
+| Choosing context | @ references | File mentions in composer | Slash menu covers commands only |
+| Decisions | Permission prompts | Focused approval surface near composer | Inline paged review, with approval keys taking priority |
+
+Claude documents shell-dependent multiline shortcuts. Show the bindings that the installed client handles. [Interactive mode](https://code.claude.com/docs/en/interactive-mode)
+
+Codex routes input to the focused surface before handling global commands. GoCode should retain approval and picker priority when adding transcript shortcuts. [Composer source](https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/mod.rs) · [CLI features](https://developers.openai.com/codex/cli/features/)
+
+Users report losing their reading position while drafting and visible cursor movement under streaming load. Test typing while detached from the tail and scrolling under output. [Reading while drafting](https://github.com/openai/codex/issues/28828) · [Streaming jank](https://github.com/openai/codex/issues/11063)
+
+## Layout studies
+
+Each sketch uses one terminal cell per ASCII character. G marks the existing pixel mascot. Widths are target viewport widths.
+
+### Docked composer, 40 columns
+
+    G GoCode   model
+      Read internal/client/tui.go
+      Found the key handler.
+    
+    > explain this change
+    Ctrl+End latest
+
+One reading column preserves space for paths. Approvals can borrow transcript rows above the draft. Select this direction because the current renderer already supports it at multiple widths.
+
+### Activity rail, 80 columns
+
+    G GoCode
+    Found the key handler.                    | Running  2s
+                                              | read tui.go
+    > explain this change
+
+Persistent activity is easy to scan. The divider reduces width for diffs and requires a second narrow-terminal layout.
+
+### Inline transcript, 60 columns
+
+    G GoCode
+    > explain this change
+      Read internal/client/tui.go
+      Found the key handler.
+    >
+
+Native selection and scrollback are attractive. Reflowing partially streamed Markdown and anchoring approvals depend on terminal behavior. This direction needs separate emulator verification.
+
+## Delivery order
+
+1. Navigation and paste responsiveness. High impact, local changes. Verify detached reading, jump to tail, wide characters and long paste.
+2. Workspace mentions. High impact, moderate complexity. Search paths asynchronously through existing workspace boundaries. Complete a reference in the draft and fetch content through the existing read tool only when needed.
+3. Tool review and approvals. High impact, higher risk. Drive previews from execution events and retain canonical authorization decisions. Session grants require an exact operation identity.
+4. History search, editor handoff, session previews and display refinements. Check modal cancellation, draft restoration, terminal resizing and provider errors in a PTY.

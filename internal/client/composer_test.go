@@ -257,3 +257,11 @@ func TestLargeCombiningPasteLayout(t *testing.T) {
 		t.Fatal("combining marks must stay on the same row and preserve cursor width")
 	}
 }
+
+func TestJumpToLatestPreservesDraft(t *testing.T) {
+	m := &terminalModel{scroll: 20, input: []rune("draft"), cursor: 2}
+	key(m, tea.KeyCtrlEnd)
+	if m.scroll != 0 || string(m.input) != "draft" || m.cursor != 2 {
+		t.Fatal("jump to latest must reattach the transcript without editing the draft")
+	}
+}

@@ -492,6 +492,10 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if key == "ctrl+end" {
+			m.scroll = 0
+			return m, nil
+		}
 		if key == "ctrl+o" {
 			m.verbose = !m.verbose
 			m.scroll = 0
@@ -710,7 +714,7 @@ func (m *terminalModel) View() string {
 	} else if m.io != nil {
 		footer = "Finishing local I/O · Esc cancel"
 	} else if m.scroll > 0 {
-		footer = "Scrolled · ↓/PgDn return to latest · Ctrl+O details"
+		footer = "Scrolled · Ctrl+End latest · Ctrl+O details"
 	}
 	var view []string
 	header := m.mascotPanel(renderHeader("GoCode  ·  "+terminalText(status), max(1, width-m.mascotWidth()-2)))
