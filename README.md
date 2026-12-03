@@ -56,9 +56,11 @@ In the TUI, type `/` to discover commands, use Up/Down to select and Tab to comp
 | /help | Show available commands and keys |
 | /new | Start a new local session |
 | /resume [ID] | Browse sessions for this workspace, or restore a specific ID |
+| /rename NAME | Name the current session for the resume picker |
 | /model [name] | Show or change model within the current provider |
 | /thinking on/off | Configure DeepSeek thinking mode |
 | /details | Toggle expanded tool and reasoning details |
+| /permissions [clear] | Show the number of exact-action session approvals, or revoke all of them with `clear` |
 | /status | Show session, workspace, model, permission mode and context |
 | /exit | Exit while idle |
 

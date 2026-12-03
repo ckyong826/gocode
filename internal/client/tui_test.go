@@ -161,8 +161,8 @@ func TestC016_TUIMultilineCommandsAndCancel(t *testing.T) {
 	}
 	m.input, m.cursor = []rune("/help"), 5
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if m.run != nil || !strings.Contains(strings.Join(m.transcript.lines(80, true), "\n"), "/resume ID") {
-		t.Fatal("slash command reached agent")
+	if m.run != nil || !strings.Contains(strings.Join(m.transcript.lines(80, true), "\n"), "/resume [ID]") {
+		t.Fatal("/help should display local commands including the optional resume ID")
 	}
 	awaitLocalIO(t, m, m.command("/new"))
 	defer m.session.Close()
