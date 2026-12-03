@@ -245,7 +245,7 @@ jobs:
           if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Lock contention changed install" }
           Install-Fixture v0.1.0 $old
           if ($LASTEXITCODE -ne 0 -or (& $exe --version) -ne "gocode v0.1.0 (commit $env:GITHUB_SHA)") { throw "Explicit pinned downgrade should remain possible" }
-          $env:GOCODE_TEST_STABLE_OLD = $old
+          $env:GOCODE_TEST_STABLE_INSTALLED = $exe
           $env:GOCODE_TEST_STABLE_NEW = $new
           go test -count=1 -v ./internal/update -run '^TestStableUpdateIntegration
         with:
