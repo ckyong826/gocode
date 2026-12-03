@@ -395,6 +395,22 @@ func BenchmarkMentionQueryChange(b *testing.B) {
 	benchmarkMention(b, true)
 }
 
+func BenchmarkMentionLongDraftRedraw(b *testing.B) {
+	m := &terminalModel{mentions: mentionState{dir: ".", paths: []string{"target.go"}}}
+	query := strings.Repeat("context ", 7500) + "@target"
+	if len(m.mentionSuggestions(query)) != 1 {
+		b.Fatal("missing target")
+	}
+	query = strings.Clone(query) // The composer reconstructs text from its rune buffer.
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if len(m.mentionSuggestions(query)) != 1 {
+			b.Fatal("lost cached suggestion")
+		}
+	}
+}
+
 func benchmarkMention(b *testing.B, changeQuery bool) {
 	m := &terminalModel{mentions: mentionState{dir: "."}}
 	for i := 0; i < 1500; i++ {

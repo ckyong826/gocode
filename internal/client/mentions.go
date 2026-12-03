@@ -82,12 +82,12 @@ func (m *terminalModel) refreshMentions() tea.Cmd {
 }
 
 func (m *terminalModel) mentionSuggestions(text string) []completion {
+	if text == m.mentions.cachedText {
+		return m.mentions.cachedItems
+	}
 	prefix, dir, query := mentionToken(text)
 	if dir == "" || dir != m.mentions.dir {
 		return nil
-	}
-	if text == m.mentions.cachedText {
-		return m.mentions.cachedItems
 	}
 	query = strings.ToLower(query)
 	var items []completion
