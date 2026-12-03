@@ -59,6 +59,35 @@ func TestConversationScrollKeepsDraftAndPosition(t *testing.T) {
 	}
 }
 
+func TestWheelAnchorDuringStreamedMarkdown(t *testing.T) {
+	m := &terminalModel{width: 64, height: 18, run: &runHandle{}}
+	stream := func(text string) {
+		m.Update(nextEvent{run: m.run, event: clientEvent{agent: agent.AgentEvent{Type: agent.TextDelta, Text: text}}})
+		m.Update(spinnerTick{run: m.run})
+	}
+	var list strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&list, "- Item %02d\n", i)
+	}
+	stream(list.String())
+	m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelUp})
+	before := m.conversationLayout()
+	top := before.lines[before.start]
+	typeText(m, "next draft")
+	stream("\n```go\nfunc main() {\n")
+	stream("}\n```\n\nFinished.")
+	after := m.conversationLayout()
+	if after.lines[after.start] != top || m.scroll == 0 {
+		t.Fatal("stream moved the first visible list item")
+	}
+	for range 12 {
+		m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelDown})
+	}
+	if m.scroll != 0 || !strings.Contains(m.View(), "Finished.") || string(m.input) != "next draft" {
+		t.Fatal("wheel did not restore the latest response with the draft intact")
+	}
+}
+
 func TestC015_TUIApprovalStreamingAndResume(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("old"), 0600); err != nil {
