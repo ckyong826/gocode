@@ -40,17 +40,26 @@ func installRelease(ctx context.Context, tag string, out, diagnostics io.Writer)
 	if err != nil {
 		return err
 	}
+	return installReleaseAt(ctx, tag, exe, home, os.Getenv("LOCALAPPDATA"), os.Getenv("SystemRoot"), "", out, diagnostics)
+}
+
+// installReleaseAt shares the real installer transaction with deterministic
+// integration tests. Production always uses the native path and hosted assets.
+func installReleaseAt(ctx context.Context, tag, exe, home, localAppData, systemRoot, assets string, out, diagnostics io.Writer) error {
+	if !stable.MatchString(tag) || runtime.GOARCH != "amd64" {
+		return errors.New("unsupported release or architecture")
+	}
 	var dest, shell, script, filename string
 	var args []string
 	switch runtime.GOOS {
 	case "linux":
 		dest, shell, script, filename = filepath.Join(home, ".local", "bin"), "/bin/bash", scripts.LinuxInstaller, "install.sh"
 	case "windows":
-		if os.Getenv("LOCALAPPDATA") == "" || os.Getenv("SystemRoot") == "" {
+		if localAppData == "" || systemRoot == "" {
 			return errors.New("missing Windows installation environment")
 		}
-		dest = filepath.Join(os.Getenv("LOCALAPPDATA"), "GoCode", "bin")
-		shell = filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+		dest = filepath.Join(localAppData, "GoCode", "bin")
+		shell = filepath.Join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 		script, filename = scripts.WindowsInstaller, "install.ps1"
 	default:
 		return errors.New("unsupported update platform")
@@ -80,6 +89,9 @@ func installRelease(ctx context.Context, tag string, out, diagnostics io.Writer)
 	} else {
 		args = []string{path, tag, "--only-newer"}
 	}
+	if assets != "" && runtime.GOOS == "windows" {
+		args = append(args, "-ReleaseDirectory", assets)
+	}
 	cmd := installerCommand(ctx, shell, args...)
 	cmd.Dir = dir
 	// Do not pass provider credentials or test asset overrides to installers.
@@ -90,6 +102,9 @@ func installRelease(ctx context.Context, tag string, out, diagnostics io.Writer)
 			continue
 		}
 		cmd.Env = append(cmd.Env, entry)
+	}
+	if assets != "" && runtime.GOOS == "linux" {
+		cmd.Env = append(cmd.Env, "GOCODE_INSTALL_DIR="+dest, "GOCODE_RELEASE_DIR="+assets)
 	}
 	cmd.Stdout, cmd.Stderr = out, diagnostics
 	// Cancellation is honored until the installer starts. On Windows the
