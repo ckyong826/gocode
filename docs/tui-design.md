@@ -116,3 +116,7 @@ The Linux CLI ran with container networking disabled, a fixture API key and an u
 ### Clean Windows branch verification
 
 At commit b248caa, exported the Git tree into a temporary directory, compiled all 14 package test binaries for windows/amd64, and executed them natively from their package directories. All passed. The evaluation package also invokes go as a subprocess and passed after supplying the matching portable Go 1.25.14 Windows toolchain. This run excluded the local mascot edits and untracked binary. Interactive fixtures are opt-in and verified separately.
+
+### Replay the approval
+
+Run `asciinema play docs/approval-demo.cast` to watch the actual 90×28 Linux terminal session. The capture uses the clean b248caa source snapshot and the native write fixture. It shows the approval request, keyboard selection, completed write and return to the composer. [Download recording](approval-demo.cast)
