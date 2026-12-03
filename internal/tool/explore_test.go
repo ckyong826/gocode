@@ -4,12 +4,31 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/tool"
 )
+
+func BenchmarkMentionPathsLargeDirectory(b *testing.B) {
+	root := b.TempDir()
+	const files = 1501
+	for i := range files {
+		if err := os.WriteFile(filepath.Join(root, "module-"+strconv.Itoa(i)+".go"), nil, 0600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		paths, err := tool.MentionPaths(context.Background(), root, ".")
+		if err != nil || len(paths) != files {
+			b.Fatalf("listed %d paths: %v", len(paths), err)
+		}
+	}
+}
 
 func TestExploreNeedsNoApproval(t *testing.T) {
 	root := t.TempDir()

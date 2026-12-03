@@ -101,6 +101,8 @@ BenchmarkMentionRedraw filters a fixed draft against 1,501 paths, with the singl
 
 BenchmarkMentionQueryChange alternates two queries against the same paths to exercise typing and backspace. Checking display safety after fuzzy matching reduced lookup time from 226–231 µs to 44–47 µs in two Linux amd64 runs on the same processor. Every displayed match still passes the safety check. Both versions allocated 88 bytes per lookup.
 
+BenchmarkMentionPathsLargeDirectory measures opening a directory and collecting 1,501 selectable paths through the workspace boundary. Two Linux Docker runs on the same processor took 13.2 and 14.3 ms per lookup, allocating about 4.62 MB each. Fixture creation was excluded. These are repeated local filesystem reads. Network mounts, cold storage and terminal rendering require separate measurements.
+
 ### Native write approval in a Linux PTY
 
 The opt-in TestInteractiveWriteFixture runs the production Bubble Tea program, scripted provider and native file executor in an isolated temporary workspace. Run the compiled client test binary in a terminal with GOCODE_PTY_WRITE_FIXTURE=1 and -test.run=TestInteractiveWriteFixture. Type write, press Enter, select Allow once with Left, confirm with Enter and type /exit.
