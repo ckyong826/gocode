@@ -455,3 +455,17 @@ func TestReplacementPreviewCountsChangedHunk(t *testing.T) {
 		t.Fatal("newline-only edit hidden")
 	}
 }
+
+func TestBudgetWarningAndReportedUsage(t *testing.T) {
+	m := &terminalModel{width: 42, height: 15, cfg: config{model: strings.Repeat("model", 20), contextBytes: 100}, contextBytes: 85}
+	if !strings.Contains(ansi.Strip(m.View()), "85% byte budget") {
+		t.Fatal("model displaced budget warning")
+	}
+	if m.tokenStatus() != "unavailable" {
+		t.Fatal("missing usage presented as known")
+	}
+	m.usage = provider.Usage{Known: true, InputTokens: 0, OutputTokens: 7}
+	if m.tokenStatus() != "0 input / 7 output tokens" {
+		t.Fatal("reported token counts lost")
+	}
+}

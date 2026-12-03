@@ -291,7 +291,7 @@ func (m *terminalModel) command(text string) tea.Cmd {
 		m.appendLog("\nModel: " + arg + "\n")
 	case slashThinking:
 		if arg == "" {
-			m.appendLog(fmt.Sprintf("DeepSeek thinking: %t (use /thinking on or off)", m.cfg.thinking))
+			m.appendLog("Thinking: " + m.thinkingStatus())
 			return nil
 		}
 		if arg != "on" && arg != "off" {
@@ -310,7 +310,7 @@ func (m *terminalModel) command(text string) tea.Cmd {
 		}
 		m.appendLog("Thinking " + arg)
 	case slashStatus:
-		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nContext: %s\nMode: %s\n", m.session.id, m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextStatus(), m.cfg.mode))
+		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nLocal request budget: %s\nLast reported usage: %s\nThinking: %s\nMode: %s\n", m.session.id, m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextStatus(), m.tokenStatus(), m.thinkingStatus(), m.cfg.mode))
 	case slashDetails:
 		m.verbose = !m.verbose
 		m.scroll = 0
@@ -804,15 +804,18 @@ func (m *terminalModel) View() string {
 	if m.picker != nil {
 		return m.pickerView()
 	}
-	status := fmt.Sprintf("%s/%s | %s | context %s", m.cfg.dialect, m.cfg.model, m.cfg.mode, m.contextStatus())
-	if m.usage.Known {
-		status += fmt.Sprintf(" | last usage %d in / %d out", m.usage.InputTokens, m.usage.OutputTokens)
+	status := fmt.Sprintf("%s · %s", m.cfg.model, m.cfg.mode)
+	if m.contextBytes >= 0 && m.cfg.contextBytes > 0 {
+		percent := int64(m.contextBytes) * 100 / int64(m.cfg.contextBytes)
+		budget := fmt.Sprintf("%d%% byte budget", percent)
+		if percent >= 80 {
+			status = budget + " · " + status
+		} else {
+			status += " · " + budget
+		}
 	}
 	if m.transcript.truncated {
-		status += " | older display omitted"
-	}
-	if m.contextBytes >= m.cfg.contextBytes*8/10 && m.cfg.contextBytes > 0 {
-		status += " | near budget"
+		status += " · older display omitted"
 	}
 	width := max(20, m.width)
 	layout := m.conversationLayout()
@@ -943,4 +946,21 @@ func (m *terminalModel) contextStatus() string {
 		return fmt.Sprintf("unknown / %d B", m.cfg.contextBytes)
 	}
 	return fmt.Sprintf("%d/%d B", m.contextBytes, m.cfg.contextBytes)
+}
+
+func (m *terminalModel) tokenStatus() string {
+	if !m.usage.Known {
+		return "unavailable"
+	}
+	return fmt.Sprintf("%d input / %d output tokens", m.usage.InputTokens, m.usage.OutputTokens)
+}
+
+func (m *terminalModel) thinkingStatus() string {
+	if !m.cfg.dialect.SupportsThinking() {
+		return "unavailable for this provider"
+	}
+	if m.cfg.thinking {
+		return "on"
+	}
+	return "off"
 }
