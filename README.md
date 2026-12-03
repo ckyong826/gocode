@@ -49,7 +49,23 @@ $env:DEEPSEEK_API_KEY = Read-Host "DeepSeek API key" -MaskInput
 
 Use PowerShell 7.2+ for masked input. Linux: build with `go build -o gocode ./cmd/gocode` and configure the environment in your shell. DeepSeek defaults to deepseek-flash. OpenAI requires OPENAI_API_KEY and GOCODE_MODEL (or --model). Flags precede a positional prompt.
 
-In the TUI, type `/` to discover commands, use Up/Down to select and Tab to complete. Enter completes a partial suggestion before submitting; an exact command can be submitted with Enter. Esc closes suggestions without clearing the draft. Enter sends a prompt, Ctrl+J or Alt+Enter inserts a newline, Up/Down moves between wrapped input lines and scrolls the conversation at the edges, Alt+Up/Down recalls prompts, Home/End or Ctrl+A/E moves to line edges, Alt+Left/Right moves by word, and PgUp/PgDn or the mouse wheel scrolls the transcript. The animated pixel gopher indicates idle, working and approval states, with a compact fallback on small or monochrome terminals. Streaming Markdown is batched on display ticks and rewrapped for the terminal width. Unsent drafts survive history recall. You may edit a draft during a run, but Enter does not submit it until the agent is idle. Ctrl+C clears a nonempty idle draft, interrupts an active run, or exits while idle with an empty draft. The agent streams text, reasoning when enabled, and tool activity. Each call shows its command or file path, requested/approval/completion state, exit code when available, and bounded stdout/stderr previews. Ctrl+O or /details expands the bounded arguments and output; final results replace provisional streaming output without duplication. Compact mode keeps recent live output and a short completed preview. The approval screen shows exact arguments and old/new text for edits; y permits the displayed call, n denies. Page through long requests before approving. Windows shell processes are assigned to a Job Object before executing; Linux uses a process group. Neither is a security sandbox. Esc or Ctrl+C cancels an active run; Ctrl+D cancels and exits after cleanup. /exit or Ctrl+C exits while idle.
+### Interactive controls
+
+| To | Keys |
+| --- | --- |
+| Discover a command | Type `/`, select with ↑/↓ and press Tab. Enter completes a partial match or runs an exact command. |
+| Mention a workspace path | Type `@`, filter by name and press Tab. A directory opens its children. A file inserts its path into the draft. |
+| Send or add a line | Enter sends when idle. Ctrl+J or Alt+Enter inserts a newline. |
+| Move within a draft | ↑/↓ moves between wrapped lines. Home/End or Ctrl+A/E moves to line edges. Alt+←/→ moves by word. |
+| Recall a prompt | Alt+↑/↓ browses history and preserves the current draft. Ctrl+R searches history. |
+| Read earlier output | PgUp/PgDn or the mouse wheel scrolls. ↑/↓ also scrolls at the draft edges. Ctrl+End returns to the latest output. |
+| Review tool execution | Ctrl+O or `/details` expands arguments and bounded stdout/stderr. Each call shows its command or path, state and exit code when available. |
+| Review an approval | Inspect the arguments and edit preview. Page through long requests, then press Y to allow once or N to deny. |
+| Cancel or exit | Esc closes suggestions or cancels a run. Ctrl+C clears an idle draft, interrupts a run or exits with an empty draft. Ctrl+D cancels and exits after cleanup. |
+
+You can compose the next prompt while the agent works and send it once the run finishes. The pixel gopher shows idle, working and approval states, with a compact version for small or monochrome terminals. Streaming Markdown updates on display ticks and rewraps to fit the terminal. Compact tool output shows recent activity, then replaces it with the final result.
+
+Windows uses a Job Object for shell processes and Linux uses a process group. These support cancellation. They provide no security sandbox.
 
 | Command | Action |
 | --- | --- |
