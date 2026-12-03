@@ -270,7 +270,7 @@ func TestC028_LocalIODoesNotBlockUpdate(t *testing.T) {
 // Bubble Tea input, rendering, tool approval and persistence without credentials.
 func TestInteractiveWriteFixture(t *testing.T) {
 	mode := os.Getenv("GOCODE_PTY_WRITE_FIXTURE")
-	if mode != "1" && mode != "deny" {
+	if mode != "1" && mode != "deny" && mode != "search" && mode != "read" {
 		t.Skip("requires interactive PTY")
 	}
 	home, root := t.TempDir(), t.TempDir()
@@ -282,7 +282,15 @@ func TestInteractiveWriteFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	p := writeSequence(t, root, mode == "1")
+	var p *scripted.Sequence
+	switch mode {
+	case "read":
+		p = singleToolSequence(t, root, provider.ToolCall{ID: "r", Name: "read", ArgumentsJSON: `{"path":"a.txt"}`}, "old", false)
+	case "search":
+		p = singleToolSequence(t, root, provider.ToolCall{ID: "s", Name: "search", ArgumentsJSON: `{"path":".","query":"old"}`}, "a.txt:1: old\n", false)
+	default:
+		p = writeSequence(t, root, mode == "1")
+	}
 	cfg := config{home: home, cwd: root, mode: tool.ModeDefault, model: "test", contextBytes: agent.DefaultContextBytes}
 	if err := runInteractive(context.Background(), cfg, p, s, os.Stdout); err != nil {
 		t.Fatal(err)

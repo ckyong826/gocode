@@ -96,3 +96,7 @@ With GOCODE_PTY_WRITE_FIXTURE=deny, Right selected Deny. Enter produced write [d
 ### External editor in a Linux PTY
 
 In an offline 80×24 Linux PTY, the CLI displayed the draft original. Ctrl+G invoked an external sed process configured through VISUAL. GoCode regained the terminal and displayed edited. Ctrl+Z restored original, Ctrl+C cleared the composer, and /exit returned status 0. The monochrome compact gopher and byte-budget header remained visible after the handoff. This verifies process handoff and draft recovery with a deterministic editing command. A Windows-hosted Docker terminal also displayed edited, but its control-key sequence ended with status 1; native Windows editor recovery remains unverified.
+
+### Native workspace exploration
+
+In two 80×24 Linux PTY sessions, the production TUI ran the native read and search tools in default permission mode with a scripted provider. The only input before completion was the prompt and Enter. Read showed a.txt and result: old. Search showed the literal query, directory and result: a.txt:1: old. Both displayed succeeded and run.completed, verified the expected result sent back to the provider, and exited with status 0. Reproduce using GOCODE_PTY_WRITE_FIXTURE=read or search and enter the corresponding prompt.
