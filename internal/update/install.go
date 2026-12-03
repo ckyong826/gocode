@@ -100,11 +100,23 @@ func installReleaseAt(ctx context.Context, tag, exe, home, localAppData, systemR
 		switch strings.ToUpper(key) {
 		case "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "GOCODE_RELEASE_DIR", "GOCODE_INSTALL_DIR", "BASH_ENV", "ENV":
 			continue
+		case "PSMODULEPATH":
+			if runtime.GOOS == "windows" {
+				continue
+			}
 		}
 		cmd.Env = append(cmd.Env, entry)
 	}
-	if assets != "" && runtime.GOOS == "linux" {
-		cmd.Env = append(cmd.Env, "GOCODE_INSTALL_DIR="+dest, "GOCODE_RELEASE_DIR="+assets)
+	if runtime.GOOS == "windows" {
+		// PowerShell 7's module path is not compatible with Windows
+		// PowerShell 5.1. Use the native system modules, not inherited
+		// third-party modules, for this explicitly selected executable.
+		cmd.Env = append(cmd.Env, "PSModulePath="+filepath.Join(filepath.Dir(shell), "Modules"))
+	} else {
+		cmd.Env = append(cmd.Env, "GOCODE_INSTALL_DIR="+dest)
+		if assets != "" {
+			cmd.Env = append(cmd.Env, "GOCODE_RELEASE_DIR="+assets)
+		}
 	}
 	cmd.Stdout, cmd.Stderr = out, diagnostics
 	// Cancellation is honored until the installer starts. On Windows the
