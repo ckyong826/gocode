@@ -55,6 +55,9 @@ func (m *terminalModel) pickerView() string {
 		if m.session != nil && s.id == m.session.id {
 			label += "  (current)"
 		}
+		if s.preview != "" {
+			label = s.preview + "  ·  " + label
+		}
 		if i == p.selected {
 			lines = append(lines, headingStyle.Render(ansi.Truncate("› "+label, width, "…")))
 		} else {

@@ -306,8 +306,8 @@ func (s *session) Close() error {
 // Select latest session for this workspace by file modification time. Inspect
 // only the header; resume validates the entire selected session under lock.
 type sessionSummary struct {
-	id       string
-	modified time.Time
+	id, preview string
+	modified    time.Time
 }
 
 func listSessions(ctx context.Context, dir, root string) ([]sessionSummary, error) {
@@ -338,12 +338,19 @@ func listSessions(ctx context.Context, dir, root string) ([]sessionSummary, erro
 		}
 		data, err := io.ReadAll(io.LimitReader(f, 16<<10))
 		f.Close()
-		line, _, found := bytes.Cut(data, []byte{'\n'})
+		line, rest, found := bytes.Cut(data, []byte{'\n'})
 		r, decodeErr := decodeSessionRecord(line)
 		if err != nil || !found || decodeErr != nil || r.Kind != "header" || r.Workspace != root || r.ID != id {
 			continue
 		}
-		result = append(result, sessionSummary{id: id, modified: info.ModTime()})
+		summary := sessionSummary{id: id, modified: info.ModTime()}
+		if first, _, complete := bytes.Cut(rest, []byte{'\n'}); complete {
+			if record, err := decodeSessionRecord(first); err == nil && record.Kind == "begin" {
+				preview := []rune(strings.Join(strings.Fields(terminalText(record.Prompt)), " "))
+				summary.preview = string(preview[:min(100, len(preview))])
+			}
+		}
+		result = append(result, summary)
 	}
 	sort.Slice(result, func(i, j int) bool {
 		if result[i].modified.Equal(result[j].modified) {

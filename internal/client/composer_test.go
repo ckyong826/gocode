@@ -130,6 +130,9 @@ func TestE205_SessionPickerUsesWorkspaceAndResumeContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	targetID := target.id
+	if err := target.begin("检查\nparser"); err != nil {
+		t.Fatal(err)
+	}
 	if err := target.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +145,9 @@ func TestE205_SessionPickerUsesWorkspaceAndResumeContract(t *testing.T) {
 	awaitLocalIO(t, m, m.command("/resume"))
 	if m.picker == nil || len(m.picker.sessions) != 2 {
 		t.Fatal("session picker did not filter workspace")
+	}
+	if !strings.Contains(m.View(), "检查 parser") {
+		t.Fatal("session picker should preview the first prompt on one line")
 	}
 	for i, s := range m.picker.sessions {
 		if s.id == targetID {
