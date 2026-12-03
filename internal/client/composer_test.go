@@ -506,3 +506,15 @@ func TestExternalEditorDraftResult(t *testing.T) {
 		t.Fatal("editor result must undo as one edit")
 	}
 }
+
+func TestScrollbackExportExcludesDraftAndControls(t *testing.T) {
+	m := &terminalModel{width: 80, input: []rune("unsent draft")}
+	m.appendLog("captured result\x1b[31m")
+	var out strings.Builder
+	if err := m.printScrollback(&out); err != nil {
+		t.Fatal(err)
+	}
+	if s := out.String(); !strings.Contains(s, "captured result") || strings.ContainsAny(s, "\x1b") || strings.Contains(s, "unsent draft") {
+		t.Fatalf("unexpected scrollback %q", s)
+	}
+}

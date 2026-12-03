@@ -115,6 +115,9 @@ func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *ses
 		}
 	}()
 	_, err = tea.NewProgram(m, tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(os.Stdin), tea.WithOutput(out), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+	if cfg.printTranscript {
+		err = errors.Join(err, m.printScrollback(out))
+	}
 	return errors.Join(err, m.err)
 }
 
@@ -995,4 +998,18 @@ func (m *terminalModel) thinkingStatus() string {
 		return "on"
 	}
 	return "off"
+}
+
+func (m *terminalModel) printScrollback(out io.Writer) error {
+	if m.transcript.truncated {
+		if _, err := fmt.Fprintln(out, "[Older display omitted]"); err != nil {
+			return err
+		}
+	}
+	for _, line := range m.transcript.lines(max(20, m.width)-2, m.verbose) {
+		if _, err := fmt.Fprintln(out, ansi.Strip(line)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -96,6 +96,8 @@ Bubble Tea is pinned; CI downloads verified modules before offline tests. No pai
 
 ### Styled transcript and provider reasoning (1C.7)
 
+Launch with `--print-transcript` to print the retained conversation to native terminal scrollback on exit. The output follows the current compact or expanded details setting. You can then select and copy it with the terminal.
+
 Press Ctrl+G while idle to edit the draft in your external editor. GoCode uses VISUAL, then EDITOR, then vi on Unix or Notepad on Windows. Set an executable path or a command with simple space-separated arguments (for example, code --wait). Save and close the editor to return. Ctrl+Z restores the previous draft.
 
 Press Ctrl+F while idle to find text in the displayed conversation. Ctrl+F again finds an older matching line. Enter jumps to it with your draft intact. Ctrl+End returns to the latest output.
