@@ -118,6 +118,8 @@ func (t *transcript) lines(width int, verbose bool) []string {
 }
 
 var (
+	removedStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "124", Dark: "210"})
+	addedStyle   = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "28", Dark: "114"})
 	headingStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("78"))
 	mutedStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 	inputStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("78"))

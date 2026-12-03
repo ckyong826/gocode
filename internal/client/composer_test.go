@@ -444,3 +444,14 @@ func TestFindTranscriptPreservesDraftAndJumps(t *testing.T) {
 		t.Fatal("jump lost match or draft")
 	}
 }
+
+func TestReplacementPreviewCountsChangedHunk(t *testing.T) {
+	lines := strings.Join(replacementPreview("main.go", "same\nold\nend\n", "same\nnew\nextra\nend\n", 80), "\n")
+	if ansi.Strip(lines) != "Replacement hunk +2 −1 · main.go\n- old\n+ new\n+ extra" {
+		t.Fatalf("unexpected preview: %s", lines)
+	}
+	lines = strings.Join(replacementPreview("file", "last", "last\n", 80), "\n")
+	if !strings.Contains(lines, "fragment ends without newline") {
+		t.Fatal("newline-only edit hidden")
+	}
+}

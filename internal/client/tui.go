@@ -686,9 +686,7 @@ func (m *terminalModel) approvalLines() []string {
 	}
 	call := m.approval.Call
 	text := visibleApprovalText(call.Name + "\n" + call.ArgumentsJSON)
-	if target := toolTarget(call); target != "" {
-		text = "Requested action: " + visibleApprovalText(target) + "\n\nOriginal arguments:\n" + text
-	}
+	var lines []string
 	if call.Name == "edit" {
 		var args struct {
 			Path string `json:"path"`
@@ -696,13 +694,55 @@ func (m *terminalModel) approvalLines() []string {
 			New  string `json:"new_text"`
 		}
 		if json.Unmarshal([]byte(call.ArgumentsJSON), &args) == nil {
-			text = "Exact replacement: " + visibleApprovalText(args.Path) + "\n- " +
-				strings.ReplaceAll(visibleApprovalText(args.Old), "\n", "\n- ") + "\n+ " +
-				strings.ReplaceAll(visibleApprovalText(args.New), "\n", "\n+ ") + "\n\nOriginal arguments:\n" + text
+			lines = replacementPreview(args.Path, args.Old, args.New, width)
 		}
 	}
-	lines := wrapLines(text, width)
+	if len(lines) == 0 {
+		if target := toolTarget(call); target != "" {
+			lines = wrapLines("Requested action: "+visibleApprovalText(target), width)
+		}
+	}
+	if len(lines) > 0 {
+		lines = append(lines, wrapLines("\nOriginal arguments:", width)...)
+	}
+	lines = append(lines, wrapLines(text, width)...)
 	m.preview = approvalPreview{request: m.approval, width: width, lines: lines}
+	return lines
+}
+
+func replacementPreview(path, old, replacement string, width int) []string {
+	// Retain terminators while comparing so newline-only edits remain visible.
+	before := strings.SplitAfter(old, "\n")
+	after := strings.SplitAfter(replacement, "\n")
+	if before[len(before)-1] == "" {
+		before = before[:len(before)-1]
+	}
+	if after[len(after)-1] == "" {
+		after = after[:len(after)-1]
+	}
+	for len(before) > 0 && len(after) > 0 && before[0] == after[0] {
+		before, after = before[1:], after[1:]
+	}
+	for len(before) > 0 && len(after) > 0 && before[len(before)-1] == after[len(after)-1] {
+		before, after = before[:len(before)-1], after[:len(after)-1]
+	}
+	lines := wrapLines(fmt.Sprintf("Replacement hunk +%d −%d · %s", len(after), len(before), visibleApprovalText(path)), width)
+	for _, section := range []struct {
+		prefix string
+		rows   []string
+	}{{"- ", before}, {"+ ", after}} {
+		style := removedStyle
+		if section.prefix == "+ " {
+			style = addedStyle
+		}
+		for _, row := range section.rows {
+			line := section.prefix + visibleApprovalText(strings.TrimSuffix(row, "\n"))
+			lines = append(lines, styleLines(style, wrapLines(line, width))...)
+			if !strings.HasSuffix(row, "\n") {
+				lines = append(lines, wrapLines("  (fragment ends without newline)", width)...)
+			}
+		}
+	}
 	return lines
 }
 
