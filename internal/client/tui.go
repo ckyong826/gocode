@@ -542,10 +542,37 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		if m.approval != nil {
+			if m.approvalChoice == "reason" {
+				switch msg.Type {
+				case tea.KeyEnter:
+					key = "n"
+				case tea.KeyBackspace:
+					r := []rune(m.approval.reason)
+					if len(r) > 0 {
+						m.approval.reason = string(r[:len(r)-1])
+					}
+					return m, nil
+				case tea.KeySpace, tea.KeyRunes:
+					value := string(msg.Runes)
+					if msg.Type == tea.KeySpace {
+						value = " "
+					}
+					value = strings.NewReplacer("\n", " ", "\t", " ").Replace(terminalText(value))
+					if len(m.approval.reason)+len(value) <= 512 {
+						m.approval.reason += value
+					}
+					return m, nil
+				default:
+					return m, nil
+				}
+			}
 			if msg.Paste {
 				return m, nil
 			}
 			switch key {
+			case "f":
+				m.approvalChoice = "reason"
+				return m, nil
 			case "s":
 				if _, ok := grantIdentity(m.approval.Call); ok && m.approvalPage == m.approvalPages()-1 {
 					m.approvalChoice = "s"
@@ -867,6 +894,9 @@ func (m *terminalModel) approvalPopup() []string {
 			hint = "PgDn review · n deny"
 		}
 	}
+	if m.approvalChoice == "reason" {
+		hint = "Deny: " + m.approval.reason + "▌"
+	}
 	result = append(result, renderFooter(hint, width))
 	return result
 }
@@ -897,7 +927,10 @@ func (m *terminalModel) View() string {
 	layout := m.conversationLayout()
 	footer := "Enter send · / commands · Ctrl+R history · Ctrl+O details"
 	if m.approval != nil {
-		footer = "y/n decide · ←→ select · Enter confirm · PgUp/PgDn review"
+		footer = "y/n decide · f deny with feedback · PgUp/PgDn review"
+		if m.approvalChoice == "reason" {
+			footer = "Enter sends denial and feedback · Esc cancels run"
+		}
 	} else if m.historySearch != nil {
 		footer = "Ctrl+R older · Enter use prompt · Esc back"
 		if m.historySearch.transcript {
