@@ -100,3 +100,7 @@ In an offline 80×24 Linux PTY, the CLI displayed the draft original. Ctrl+G inv
 ### Native workspace exploration
 
 In two 80×24 Linux PTY sessions, the production TUI ran the native read and search tools in default permission mode with a scripted provider. The only input before completion was the prompt and Enter. Read showed a.txt and result: old. Search showed the literal query, directory and result: a.txt:1: old. Both displayed succeeded and run.completed, verified the expected result sent back to the provider, and exited with status 0. Reproduce using GOCODE_PTY_WRITE_FIXTURE=read or search and enter the corresponding prompt.
+
+### Shell decisions, draft input and resize
+
+Two offline Linux PTYs exercised a compound shell command under default permissions. Both displayed approval before execution. After approval, stdout showed started while the command was still running. Resizing from 100×32 to 62×22 and typing next draft during a two-second delay preserved input through completion. The transcript showed exit 7 and stderr: diagnostic. The denial session returned permission denied to the scripted provider. Both fixtures exited successfully. Reproduce with the shell and shell-deny fixture modes and prompt shell.
