@@ -273,3 +273,25 @@ func TestRunRowReplacesLiveOutputAndRetainsFailure(t *testing.T) {
 		t.Fatalf("unexpected final row: %q", done)
 	}
 }
+
+func TestLiveToolOutputKeepsRecentTextAfterLimit(t *testing.T) {
+	var tr transcript
+	tr.requestTool(provider.ToolCall{ID: "s", Name: "shell", ArgumentsJSON: "{}"})
+	for _, stream := range []string{"stdout", "stderr"} {
+		tr.toolOutput(tool.OutputDelta{CallID: "s", Stream: stream, Text: "old marker\n" + strings.Repeat("界", 32<<10)})
+		tr.toolOutput(tool.OutputDelta{CallID: "s", Stream: stream, Text: "\nlatest " + stream + "\n"})
+	}
+	x := tr.entries[0].execution
+	for _, stream := range []string{x.stdout, x.stderr} {
+		if strings.Contains(stream, "old marker") || !strings.HasPrefix(stream, "…") || len([]rune(stream)) > 32<<10 {
+			t.Fatal("live output should retain a bounded tail")
+		}
+	}
+	if !strings.Contains(x.stdout, "latest stdout") || !strings.Contains(x.stderr, "latest stderr") || !tr.truncated {
+		t.Fatal("recent live output was discarded")
+	}
+	tr.finishTool("s", "succeeded", `{"stdout":"canonical result","exit_code":0}`)
+	if x.stdout != "canonical result" || x.stderr != "" {
+		t.Fatal("final result must replace provisional stream")
+	}
+}
