@@ -984,7 +984,7 @@ func approvalFrame(body, choices []string, width int) []string {
 	for _, line := range body {
 		appendRow(line)
 	}
-	result = append(result, border("├" + horizontal + "┤"))
+	result = append(result, border("├"+horizontal+"┤"))
 	for _, line := range choices {
 		appendRow(line)
 	}
@@ -1194,8 +1194,12 @@ func (m *terminalModel) printScrollback(out io.Writer) error {
 	return nil
 }
 
+// Only exact native edits are eligible: the executor checks that old_text
+// matches uniquely and rechecks file content before replacement. A whole-file
+// write has no old-content precondition, so it always needs fresh approval in
+// default mode, even when its arguments match an earlier approved write.
 func grantIdentity(call provider.ToolCall) ([32]byte, bool) {
-	if call.Name != "write" && call.Name != "edit" {
+	if call.Name != "edit" {
 		return [32]byte{}, false
 	}
 	return sha256.Sum256([]byte(call.Name + "\x00" + call.ArgumentsJSON)), true

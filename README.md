@@ -118,7 +118,7 @@ Launch with `--print-transcript` to print the retained conversation to native te
 
 In an approval popup, press F to explain a denial. Enter sends your explanation to the model with the denied tool result. Press N for an immediate denial.
 
-For native write and edit approvals, press S on the final review page and Enter to allow an identical action for this session. The grant matches the tool and exact argument bytes. Switching sessions or exiting clears grants. Shell commands still require individual approval in default mode.
+For native edit approvals, press S (or 4) on the final review page and Enter to allow an identical edit for this session. The grant matches the tool and exact argument bytes. The native edit still checks the unique old-text match and rechecks file contents before replacing. Whole-file writes and shell commands require fresh approval in default mode. Switching sessions or exiting clears grants.
 
 Press Ctrl+G while idle to edit the draft in your external editor. GoCode uses VISUAL, then EDITOR, then vi on Unix or Notepad on Windows. Set an executable path or a command with simple space-separated arguments (for example, code --wait). Save and close the editor to return. Ctrl+Z restores the previous draft.
 

@@ -225,3 +225,17 @@ The frame and pagination share the same width/height budget. Small terminal
 heights fall back to the unframed controls so the draft, review and decisions
 remain reachable. Tests check rendered border alignment, CJK text, pagination,
 choice focus, exact payload and viewport bounds. No permission-policy changes.
+
+### High-priority safety correction
+
+Whole-file writes are no longer eligible for reusable session grants. Identical
+write arguments can overwrite a file that the user has changed since the first
+approval, because the native write has no expected-old-content precondition.
+Only native edit grants remain eligible, and their exact old/new text and path
+are matched by the existing grant identity. Native edit execution still verifies
+a unique old-text occurrence and rechecks the file contents before replacement.
+This does not promise transactional isolation or undo. Default-mode writes and
+shell commands always require fresh approval; read-only and explicit full-access
+mode policies are unchanged. Regression coverage checks even a stale matching
+write grant cannot bypass review, the repeat shortcut cannot approve a write,
+and denial is delivered to the executor.

@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"crypto/sha256"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -577,7 +578,7 @@ func TestScrollbackExportExcludesDraftAndControls(t *testing.T) {
 }
 
 func TestSessionApprovalMatchesOnlyReviewedNativeAction(t *testing.T) {
-	call := provider.ToolCall{ID: "one", Name: "write", ArgumentsJSON: `{"path":"a","content":"x"}`}
+	call := provider.ToolCall{ID: "one", Name: "edit", ArgumentsJSON: `{"path":"a","old_text":"old","new_text":"x"}`}
 	r := &approvalRequest{ctx: context.Background(), reply: make(chan bool, 1), Call: call}
 	m := &terminalModel{approval: r, width: 100, height: 32}
 	typeText(m, "s")
@@ -601,7 +602,7 @@ func TestSessionApprovalMatchesOnlyReviewedNativeAction(t *testing.T) {
 	default:
 		t.Fatal("identical action not approved")
 	}
-	call.ArgumentsJSON = `{"path":"a","content":"y"}`
+	call.ArgumentsJSON = `{"path":"a","old_text":"old","new_text":"y"}`
 	changed, _ := grantIdentity(call)
 	if m.sessionGrants[changed] {
 		t.Fatal("changed payload matched")
@@ -609,6 +610,40 @@ func TestSessionApprovalMatchesOnlyReviewedNativeAction(t *testing.T) {
 	call.Name = "shell"
 	if _, ok := grantIdentity(call); ok {
 		t.Fatal("shell eligible for session grant")
+	}
+}
+
+func TestWholeFileWriteNeverUsesSessionGrant(t *testing.T) {
+	call := provider.ToolCall{ID: "write-1", Name: "write", ArgumentsJSON: `{"path":"main.go","content":"agent version"}`}
+	if _, ok := grantIdentity(call); ok {
+		t.Fatal("whole-file write is eligible for reusable approval")
+	}
+	// Simulate a stale grant left by the old implementation. Even a matching
+	// hash must not bypass review of the next write.
+	oldIdentity := sha256.Sum256([]byte(call.Name + "\x00" + call.ArgumentsJSON))
+	r := &approvalRequest{ctx: context.Background(), reply: make(chan bool, 1), Call: call}
+	m := &terminalModel{width: 100, height: 32, run: &runHandle{}, sessionGrants: map[[32]byte]bool{oldIdentity: true}}
+	m.Update(nextEvent{run: m.run, event: clientEvent{approval: r}})
+	if m.approval != r || strings.Contains(ansi.Strip(m.View()), "4 Repeat") {
+		t.Fatal("write did not require fresh approval")
+	}
+	typeText(m, "4")
+	key(m, tea.KeyEnter)
+	select {
+	case <-r.reply:
+		t.Fatal("ineligible repeat shortcut approved a write")
+	default:
+	}
+	// The user rejects the new write, for example after editing main.go.
+	typeText(m, "2")
+	key(m, tea.KeyEnter)
+	select {
+	case allowed := <-r.reply:
+		if allowed {
+			t.Fatal("write was approved despite denial")
+		}
+	default:
+		t.Fatal("denial not delivered")
 	}
 }
 
@@ -797,7 +832,6 @@ func TestApprovalFeedbackAndResponsiveChoices(t *testing.T) {
 		t.Fatal("feedback decision missing")
 	}
 }
-
 
 func TestApprovalFrameUsesTerminalCellsAndKeepsDraft(t *testing.T) {
 	for _, size := range [][2]int{{100, 32}, {80, 24}, {42, 15}, {24, 13}, {24, 8}} {
