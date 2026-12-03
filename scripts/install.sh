@@ -77,9 +77,9 @@ if [[ "$mode" == --only-newer ]]; then
         echo "Installed version is not stable; reinstall manually." >&2
         exit 1
     fi
-    a=("${BASH_REMATCH[@]:1]")
+    a=("${BASH_REMATCH[@]:1}")
     [[ "$version" =~ $stable_pattern ]]
-    b=("${BASH_REMATCH[@]:1]")
+    b=("${BASH_REMATCH[@]:1}")
     upgrade=false
     for i in 0 1 2; do
         if (( b[i] > a[i] )); then upgrade=true; break; fi
