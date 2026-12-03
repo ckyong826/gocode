@@ -429,3 +429,18 @@ func TestPromptHistorySearch(t *testing.T) {
 		t.Fatal("undo lost previous draft")
 	}
 }
+
+func TestFindTranscriptPreservesDraftAndJumps(t *testing.T) {
+	m := &terminalModel{width: 60, height: 12, input: []rune("draft"), cursor: 2}
+	m.appendLog("first marker\n" + strings.Repeat("middle\n", 30) + "last MARKER")
+	key(m, tea.KeyCtrlF)
+	typeText(m, "marker")
+	if !strings.Contains(m.View(), "last MARKER") {
+		t.Fatal("missing latest match")
+	}
+	key(m, tea.KeyCtrlF)
+	key(m, tea.KeyEnter)
+	if m.scroll == 0 || !strings.Contains(m.View(), "first marker") || string(m.input) != "draft" || m.cursor != 2 {
+		t.Fatal("jump lost match or draft")
+	}
+}

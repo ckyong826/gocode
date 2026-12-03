@@ -367,6 +367,9 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tickSpinner(m.run)
 		}
 	case tea.WindowSizeMsg:
+		if m.historySearch != nil && m.historySearch.transcript && m.width != msg.Width {
+			m.historySearch = nil
+		}
 		m.width, m.height = max(20, msg.Width), max(8, msg.Height)
 		if m.approval != nil {
 			m.approvalPage = min(m.approvalPage, m.approvalPages()-1)
@@ -467,7 +470,7 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if m.run == nil && m.approval == nil && (m.historySearch != nil || msg.Type == tea.KeyCtrlR) && msg.Type != tea.KeyCtrlD {
+		if m.run == nil && m.approval == nil && (m.historySearch != nil || msg.Type == tea.KeyCtrlR || msg.Type == tea.KeyCtrlF) && msg.Type != tea.KeyCtrlD {
 			m.searchHistoryKey(msg)
 			return m, nil
 		}
@@ -778,6 +781,9 @@ func (m *terminalModel) View() string {
 		footer = "y/n decide · ←→ select · Enter confirm · PgUp/PgDn review"
 	} else if m.historySearch != nil {
 		footer = "Ctrl+R older · Enter use prompt · Esc back"
+		if m.historySearch.transcript {
+			footer = "Ctrl+F older · Enter jump · Esc back"
+		}
 	} else if len(layout.menu) != 0 {
 		footer = "↑↓ select · Tab/Enter complete · Esc close"
 	} else if m.run != nil {
@@ -827,11 +833,14 @@ func (m *terminalModel) conversationLayout() conversationLayout {
 		input = []string{ansi.Truncate("› "+strings.ReplaceAll(string(m.input), "\n", " "), width-2, "…")}
 	}
 	if search := m.historySearch; search != nil {
-		preview := "No matching prompt"
-		if search.index >= 0 {
-			preview = strings.Join(strings.Fields(terminalText(m.inputHistory[search.index])), " ")
+		label, preview := "History", "No matching prompt"
+		if search.transcript {
+			label, preview = "Find", "No matching line"
 		}
-		input = []string{ansi.Truncate("History › "+search.query, width-2, "…"), ansi.Truncate(preview, width-2, "…")}
+		if search.index >= 0 {
+			preview = strings.Join(strings.Fields(terminalText(search.rows[search.index])), " ")
+		}
+		input = []string{ansi.Truncate(label+" › "+search.query, width-2, "…"), ansi.Truncate(preview, width-2, "…")}
 	}
 	layout.panel = renderInput(strings.Join(input, "\n"))
 	panelHeight := strings.Count(layout.panel, "\n") + 1

@@ -96,6 +96,8 @@ Bubble Tea is pinned; CI downloads verified modules before offline tests. No pai
 
 ### Styled transcript and provider reasoning (1C.7)
 
+Press Ctrl+F while idle to find text in the displayed conversation. Ctrl+F again finds an older matching line. Enter jumps to it with your draft intact. Ctrl+End returns to the latest output.
+
 Press Ctrl+R in an idle composer to search prompts from the current session. Type a substring, press Ctrl+R again for an older match, then Enter to edit the result or Esc to return to your draft.
 
 Type `@` at the start of a word to browse workspace paths. Filter by typing letters in order, use ↑/↓ to select, and press Tab to insert a file or open a directory. Completion inserts the path into the draft. GoCode reads file contents only through its normal tools. Ctrl+Z undoes a completion.

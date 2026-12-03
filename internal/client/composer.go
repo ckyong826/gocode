@@ -53,7 +53,7 @@ func slashHelpText() string {
 	for _, c := range slashCommands {
 		b.WriteString(c.usage + " — " + c.description + "\n")
 	}
-	b.WriteString("\nEnter submit · Ctrl+J/Alt+Enter newline · ↑↓ navigate/scroll · Alt+↑↓ history · Ctrl+R search history · Tab complete\nHome/End line · Ctrl+A/E line · Ctrl+Z/Y undo/redo · Ctrl+U clear before cursor · PgUp/PgDn transcript\nEsc close menu/cancel · Ctrl+O details · Ctrl+C clear/interrupt/exit\n")
+	b.WriteString("\nEnter submit · Ctrl+J/Alt+Enter newline · ↑↓ navigate/scroll · Alt+↑↓ history · Ctrl+R search history · Ctrl+F find transcript · Tab complete\nHome/End line · Ctrl+A/E line · Ctrl+Z/Y undo/redo · Ctrl+U clear before cursor · PgUp/PgDn transcript\nEsc close menu/cancel · Ctrl+O details · Ctrl+C clear/interrupt/exit\n")
 	return b.String()
 }
 
@@ -327,15 +327,24 @@ func (m *terminalModel) restoreDraft(from, to *[]draftSnapshot) {
 }
 
 type promptSearch struct {
-	query string
-	index int
+	transcript bool
+	rows       []string
+	query      string
+	index      int
 }
 
 func (m *terminalModel) searchHistoryKey(msg tea.KeyMsg) {
-	start := len(m.inputHistory) - 1
+	var older bool
 	s := m.historySearch
 	if s == nil {
-		s = &promptSearch{index: -1}
+		s = &promptSearch{index: -1, rows: m.inputHistory, transcript: msg.Type == tea.KeyCtrlF}
+		if s.transcript {
+			lines := m.transcript.lines(max(20, m.width)-2, m.verbose)
+			s.rows = make([]string, len(lines))
+			for i, line := range lines {
+				s.rows[i] = ansi.Strip(line)
+			}
+		}
 		m.historySearch = s
 	} else {
 		switch msg.Type {
@@ -344,18 +353,23 @@ func (m *terminalModel) searchHistoryKey(msg tea.KeyMsg) {
 			return
 		case tea.KeyEnter:
 			if s.index >= 0 {
+				if s.transcript {
+					m.scroll = s.index + 1
+					m.historySearch = nil
+					return
+				}
 				m.rememberEdit()
-				m.input = []rune(m.inputHistory[s.index])
+				m.input = []rune(s.rows[s.index])
 				m.cursor = len(m.input)
 				m.historySearch = nil
 				m.resetMenu()
 			}
 			return
-		case tea.KeyCtrlR:
+		case tea.KeyCtrlR, tea.KeyCtrlF:
 			if s.index <= 0 {
 				return
 			}
-			start = s.index - 1
+			older = true
 		case tea.KeyBackspace:
 			runes := []rune(s.query)
 			if len(runes) > 0 {
@@ -374,14 +388,18 @@ func (m *terminalModel) searchHistoryKey(msg tea.KeyMsg) {
 			return
 		}
 	}
+	start := len(s.rows) - 1
+	if older {
+		start = s.index - 1
+	}
 	query := strings.ToLower(s.query)
 	for i := start; i >= 0; i-- {
-		if strings.Contains(strings.ToLower(m.inputHistory[i]), query) {
+		if strings.Contains(strings.ToLower(s.rows[i]), query) {
 			s.index = i
 			return
 		}
 	}
-	if msg.Type != tea.KeyCtrlR {
+	if !older {
 		s.index = -1
 	}
 }
