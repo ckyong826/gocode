@@ -17,6 +17,7 @@ const (
 	slashResume
 	slashModel
 	slashThinking
+	slashRename
 	slashStatus
 	slashDetails
 	slashExit
@@ -31,6 +32,7 @@ var slashCommands = []slashCommand{
 	{slashHelp, "/help", "/help", "Show commands and shortcuts"},
 	{slashNew, "/new", "/new", "Start a new session"},
 	{slashResume, "/resume", "/resume ID", "Browse sessions or resume by ID"},
+	{slashRename, "/rename", "/rename NAME", "Name the current session"},
 	{slashModel, "/model", "/model [name]", "Show or change model"},
 	{slashThinking, "/thinking", "/thinking [on|off]", "Configure DeepSeek reasoning"},
 	{slashStatus, "/status", "/status", "Show workspace, model and context"},
@@ -87,7 +89,7 @@ func (m *terminalModel) suggestions() []completion {
 	for _, c := range slashCommands {
 		if strings.HasPrefix(c.name, name) {
 			full := c.name
-			if c.action == slashResume || c.action == slashModel || c.action == slashThinking {
+			if c.action == slashRename || c.action == slashResume || c.action == slashModel || c.action == slashThinking {
 				full += " "
 			}
 			result = append(result, completion{c.usage, full, c.description})

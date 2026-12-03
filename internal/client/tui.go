@@ -317,6 +317,18 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			m.appendLog("Reasoning is saved locally and returned to DeepSeek. Use /new if older history is incompatible.")
 		}
 		m.appendLog("Thinking " + arg)
+	case slashRename:
+		if arg == "" || len(arg) > 256 || terminalText(arg) != arg || strings.ContainsAny(arg, "\r\n\t") {
+			m.appendLog("Usage: /rename NAME (one line, up to 256 bytes)")
+			return nil
+		}
+		dir, id := filepath.Join(m.cfg.home, "sessions"), m.session.id
+		return m.startIO(ioRename, func(ctx context.Context) localIOResult {
+			if err := ctx.Err(); err != nil {
+				return localIOResult{err: err}
+			}
+			return localIOResult{err: saveSessionName(dir, id, arg)}
+		})
 	case slashStatus:
 		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nLocal request budget: %s\nLast reported usage: %s\nThinking: %s\nMode: %s\n", m.session.id, m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextStatus(), m.tokenStatus(), m.thinkingStatus(), m.cfg.mode))
 	case slashDetails:
@@ -954,7 +966,7 @@ func (m *terminalModel) conversationLayout() conversationLayout {
 	}
 	layout.panel = renderInput(strings.Join(input, "\n"))
 	panelHeight := strings.Count(layout.panel, "\n") + 1
-	layout.menu = m.menuLines(width-2, max(0, min(8, height-panelHeight-len(layout.activity)-m.mascotHeight()-3)))
+	layout.menu = m.menuLines(width-2, max(0, min(len(slashCommands), height-panelHeight-len(layout.activity)-m.mascotHeight()-3)))
 	layout.rows = max(0, height-panelHeight-len(layout.activity)-len(layout.menu)-len(layout.popup)-m.mascotHeight()-1)
 	layout.lines = m.transcript.lines(width-2, m.verbose)
 	layout.start = max(0, len(layout.lines)-layout.rows)

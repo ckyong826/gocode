@@ -350,6 +350,9 @@ func listSessions(ctx context.Context, dir, root string) ([]sessionSummary, erro
 				summary.preview = string(preview[:min(100, len(preview))])
 			}
 		}
+		if name := loadSessionName(dir, id); name != "" {
+			summary.preview = name
+		}
 		result = append(result, summary)
 	}
 	sort.Slice(result, func(i, j int) bool {
@@ -454,4 +457,35 @@ func uniqueRecordValue(d *json.Decoder, depth int) error {
 		_, err = d.Token()
 	}
 	return err
+}
+
+func saveSessionName(dir, id, name string) error {
+	f, err := os.CreateTemp(dir, ".rename-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.WriteString(name)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, id+".name"))
+}
+
+func loadSessionName(dir, id string) string {
+	path := filepath.Join(dir, id+".name")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || !privateMode(info) || info.Size() > 256 {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 257))
+	if err != nil || len(data) > 256 || !utf8.Valid(data) {
+		return ""
+	}
+	return strings.Join(strings.Fields(terminalText(string(data))), " ")
 }

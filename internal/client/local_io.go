@@ -13,6 +13,7 @@ const (
 	ioSave
 	ioSwitch
 	ioList
+	ioRename
 )
 
 // The task has exclusive session ownership until done closes. The update loop
@@ -87,6 +88,10 @@ func (m *terminalModel) finishIO(task *localIO) tea.Cmd {
 		m.appendLog("[" + string(result.runResult.Status) + "]")
 		if result.err != nil {
 			m.appendLog("Alt+↑ recalls the prompt. Review any tool changes before retrying.")
+		}
+	case ioRename:
+		if result.err == nil {
+			m.appendLog("Session renamed")
 		}
 	case ioList:
 		if !m.cancelling && !m.quitting && result.err == nil {

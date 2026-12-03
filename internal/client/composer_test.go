@@ -554,3 +554,20 @@ func TestSessionApprovalMatchesOnlyReviewedNativeAction(t *testing.T) {
 		t.Fatal("shell eligible for session grant")
 	}
 }
+
+func TestRenameSessionVisibleInPicker(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	s, err := createSession(filepath.Join(home, "sessions"), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	m := &terminalModel{ctx: context.Background(), session: s, cfg: config{home: home, cwd: root}, width: 80, height: 24}
+	for _, name := range []string{"first", "解析器 review"} {
+		awaitLocalIO(t, m, m.command("/rename "+name))
+	}
+	awaitLocalIO(t, m, m.command("/resume"))
+	if !strings.Contains(m.View(), "解析器 review") {
+		t.Fatal("picker lost updated name")
+	}
+}
