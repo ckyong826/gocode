@@ -224,6 +224,7 @@ jobs:
           Install-Fixture v0.2.0 $new -OnlyNewer
           if ($LASTEXITCODE -ne 0) { throw "Stable upgrade failed" }
           $exe = Join-Path $dest $(if ($IsWindows) { "gocode.exe" } else { "gocode" })
+          if ((& $exe --version) -ne "gocode v0.2.0 (commit $env:GITHUB_SHA)") { throw "Stable upgrade did not install the target version" }
           $before = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
           Install-Fixture v0.1.0 $old -OnlyNewer
           if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Stale updater replaced newer install" }
@@ -244,6 +245,16 @@ jobs:
           if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Lock contention changed install" }
           Install-Fixture v0.1.0 $old
           if ($LASTEXITCODE -ne 0 -or (& $exe --version) -ne "gocode v0.1.0 (commit $env:GITHUB_SHA)") { throw "Explicit pinned downgrade should remain possible" }
+          $env:GOCODE_TEST_STABLE_OLD = $old
+          $env:GOCODE_TEST_STABLE_NEW = $new
+          go test -count=1 -v ./internal/update -run '^TestStableUpdateIntegration
+        with:
+          name: gocode-${{ matrix.os }}-amd64
+          path: ${{ runner.temp }}/gocode-dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+          if ($LASTEXITCODE -ne 0) { throw "Stable update integration failed" }
       - uses: actions/upload-artifact@v4
         with:
           name: gocode-${{ matrix.os }}-amd64
