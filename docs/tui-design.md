@@ -214,3 +214,14 @@ choice never approves. The compact narrow-terminal version retains the decision
 keys and page navigation. Feedback keeps its cursor visible as the terminal
 narrows. This is a presentation and input-routing change, not a change to the
 executor's permission policy or the existing session-grant identity semantics.
+
+### Bordered approval panel
+
+Approval review uses a real cell-aligned rounded terminal frame, with a title,
+padded command or diff review, an internal divider, and numbered choices.
+The original JSON remains reviewable but no longer repeats the raw tool name
+on a separate line. Its styling is secondary to the action preview.
+The frame and pagination share the same width/height budget. Small terminal
+heights fall back to the unframed controls so the draft, review and decisions
+remain reachable. Tests check rendered border alignment, CJK text, pagination,
+choice focus, exact payload and viewport bounds. No permission-policy changes.

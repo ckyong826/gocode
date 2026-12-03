@@ -785,12 +785,12 @@ func (m *terminalModel) approvalLines() []string {
 	if m.approval == nil {
 		return nil
 	}
-	width := max(1, m.width-2)
+	width := m.approvalContentWidth()
 	if m.preview.request == m.approval && m.preview.width == width {
 		return m.preview.lines
 	}
 	call := m.approval.Call
-	text := visibleApprovalText(call.Name + "\n" + call.ArgumentsJSON)
+	text := visibleApprovalText(call.ArgumentsJSON)
 	var lines []string
 	if call.Name == "edit" {
 		var args struct {
@@ -816,10 +816,8 @@ func (m *terminalModel) approvalLines() []string {
 	if call.Name == "shell" {
 		lines = append(lines, wrapLines("Shell runs with your OS permissions.", width)...)
 	}
-	if len(lines) > 0 {
-		lines = append(lines, wrapLines("Original arguments:", width)...)
-	}
-	lines = append(lines, wrapLines(text, width)...)
+	lines = append(lines, styleLines(mutedStyle, wrapLines("Original arguments:", width))...)
+	lines = append(lines, styleLines(mutedStyle, wrapLines(text, width))...)
 	m.preview = approvalPreview{request: m.approval, width: width, lines: lines}
 	return lines
 }
@@ -875,11 +873,28 @@ func visibleApprovalText(text string) string {
 	return b.String()
 }
 
-// Approval choices are a focused surface above the composer. Keep two
-// decision rows at all widths, so navigation never changes page boundaries.
+// Use a real terminal frame when there is room for a readable review,
+// two decision rows, the draft, footer and at least one transcript row.
+// Very short terminals keep the same approval controls without a frame.
+func (m *terminalModel) approvalFramed() bool {
+	return m.height-m.mascotHeight() >= 11
+}
+
+func (m *terminalModel) approvalContentWidth() int {
+	width := max(20, m.width)
+	if m.approvalFramed() {
+		return width - 4 // two borders and one cell of padding on each side
+	}
+	return width - 2
+}
+
 func (m *terminalModel) approvalBodyHeight() int {
 	// Header, two choice rows, composer, footer and one transcript row.
-	return max(1, min(8, m.height-m.mascotHeight()-6))
+	reserved := 6
+	if m.approvalFramed() {
+		reserved += 3 // top/bottom border and divider
+	}
+	return max(1, min(8, m.height-m.mascotHeight()-reserved))
 }
 
 func (m *terminalModel) approvalChoices(width int, reviewed bool) []string {
@@ -906,8 +921,17 @@ func (m *terminalModel) approvalChoices(width int, reviewed bool) []string {
 	}
 	allow, deny := "1 Allow once", "2 Deny"
 	feedback, repeat := "3 Deny with feedback", "4 Repeat exact action (session)"
-	if width < 48 {
-		allow, feedback, repeat = "1 Allow", "3 Feedback", "4 Session"
+	if width < 32 {
+		allow = "1 Allow"
+	}
+	if width < 58 {
+		feedback, repeat = "3 Feedback", "4 Session"
+	}
+	if width < 24 {
+		feedback, repeat = "3 Why", "4 Repeat"
+	}
+	if width < 18 {
+		deny, feedback, repeat = "2 No", "3 Why", "4 Again"
 	}
 	if !reviewed {
 		allow = "1 Review first"
@@ -927,7 +951,7 @@ func (m *terminalModel) approvalPopup() []string {
 	if m.approval == nil {
 		return nil
 	}
-	width := max(20, m.width)
+	width := m.approvalContentWidth()
 	lines := m.approvalLines()
 	n := m.approvalBodyHeight()
 	pages := m.approvalPages()
@@ -936,10 +960,35 @@ func (m *terminalModel) approvalPopup() []string {
 	header := fmt.Sprintf("Approval required · %d/%d", page+1, pages)
 	if width >= 48 {
 		header += " · " + toolAction(m.approval.Call.Name)
+	} else if ansi.StringWidth(header) > width {
+		header = fmt.Sprintf("Approval %d/%d", page+1, pages)
 	}
 	result := []string{renderHeader(header, width)}
 	result = append(result, lines[from:min(len(lines), from+n)]...)
-	return append(result, m.approvalChoices(width, page == pages-1)...)
+	choices := m.approvalChoices(width, page == pages-1)
+	if !m.approvalFramed() {
+		return append(result, choices...)
+	}
+	return approvalFrame(result, choices, width)
+}
+
+// Frame already-wrapped rows without changing their ANSI styling. Padding
+// uses terminal cell width, not bytes, so CJK and emoji do not shift borders.
+func approvalFrame(body, choices []string, width int) []string {
+	border := func(text string) string { return mutedStyle.Render(text) }
+	horizontal := strings.Repeat("─", width+2)
+	result := []string{border("╭" + horizontal + "╮")}
+	appendRow := func(line string) {
+		result = append(result, border("│")+" "+line+strings.Repeat(" ", max(0, width-ansi.StringWidth(line)))+" "+border("│"))
+	}
+	for _, line := range body {
+		appendRow(line)
+	}
+	result = append(result, border("├" + horizontal + "┤"))
+	for _, line := range choices {
+		appendRow(line)
+	}
+	return append(result, border("╰"+horizontal+"╯"))
 }
 
 func (m *terminalModel) approvalPages() int {

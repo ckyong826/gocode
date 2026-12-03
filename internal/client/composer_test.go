@@ -797,3 +797,51 @@ func TestApprovalFeedbackAndResponsiveChoices(t *testing.T) {
 		t.Fatal("feedback decision missing")
 	}
 }
+
+
+func TestApprovalFrameUsesTerminalCellsAndKeepsDraft(t *testing.T) {
+	for _, size := range [][2]int{{100, 32}, {80, 24}, {42, 15}, {24, 13}, {24, 8}} {
+		m := &terminalModel{width: size[0], height: size[1], input: []rune("next draft"), cursor: 10}
+		m.appendLog("Earlier conversation")
+		m.approval = &approvalRequest{ctx: context.Background(), reply: make(chan bool, 1), Call: provider.ToolCall{Name: "shell", ArgumentsJSON: `{"command":"echo 你好世界 && go test ./..."}`}}
+		for page := 0; page < m.approvalPages(); page++ {
+			m.approvalPage = page
+			lines := m.approvalPopup()
+			if m.approvalFramed() {
+				if !strings.HasPrefix(ansi.Strip(lines[0]), "╭") || !strings.HasPrefix(ansi.Strip(lines[len(lines)-1]), "╰") {
+					t.Fatalf("missing real border: %q", lines)
+				}
+				for _, line := range lines {
+					if ansi.StringWidth(line) != size[0] {
+						t.Fatalf("misaligned frame at %v: %q", size, line)
+					}
+				}
+			}
+			view := ansi.Strip(m.View())
+			if !strings.Contains(view, "next draft") || len(strings.Split(view, "\n")) > size[1] {
+				t.Fatalf("approval hid composer or overflowed viewport %v: %q", size, view)
+			}
+		}
+	}
+}
+
+func TestApprovalFrameShowsExactPayloadAndChoiceFocus(t *testing.T) {
+	r := &approvalRequest{ctx: context.Background(), reply: make(chan bool, 1), Call: provider.ToolCall{Name: "shell", ArgumentsJSON: `{"command":"go test ./..."}`}}
+	m := &terminalModel{width: 90, height: 28, approval: r}
+	typeText(m, "1")
+	view := ansi.Strip(strings.Join(m.approvalPopup(), "\n"))
+	for _, want := range []string{"╭", "╰", "├", "Approval required", "Run command: go test ./...", "Original arguments:", r.Call.ArgumentsJSON, "[1 Allow once]", "2 Deny"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q: %s", want, view)
+		}
+	}
+	key(m, tea.KeyEnter)
+	select {
+	case allowed := <-r.reply:
+		if !allowed {
+			t.Fatal("selected action denied")
+		}
+	default:
+		t.Fatal("selection not confirmed")
+	}
+}
