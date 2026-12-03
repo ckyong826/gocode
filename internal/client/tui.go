@@ -984,7 +984,7 @@ func approvalFrame(body, choices []string, width int) []string {
 	for _, line := range body {
 		appendRow(line)
 	}
-	result = append(result, border("├"+horizontal+"┤"))
+	result = append(result, border("├" + horizontal + "┤"))
 	for _, line := range choices {
 		appendRow(line)
 	}
