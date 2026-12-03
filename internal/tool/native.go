@@ -27,7 +27,7 @@ func (t nativeTool) Prepare(a Arguments) (Operation, error) {
 	return t.prepare(a)
 }
 
-// NewNativeRegistry binds the four Phase 1 capabilities to a local workspace.
+// NewNativeRegistry binds native capabilities to a local workspace.
 // Delete is not a separate tool; unrestricted commands require shell approval.
 func NewNativeRegistry(root string, cfg ShellConfig) (*Registry, error) {
 	w, err := newWorkspace(root)
@@ -40,9 +40,11 @@ func NewNativeRegistry(root string, cfg ShellConfig) (*Registry, error) {
 	}
 	return NewRegistry(
 		nativeTool{provider.ToolDefinition{Name: "read", Description: "Read a UTF-8 file by inclusive, 1-based line range (default 200, maximum 500 lines).", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string","minLength":1},"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false}`}, CapabilityRead, w.prepareRead},
+		nativeTool{provider.ToolDefinition{Name: "list", Description: "List a workspace directory (use . for root). Read-only, no approval needed. Prefer over ls, dir or Get-ChildItem.", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string","minLength":1}},"required":["path"],"additionalProperties":false}`}, CapabilityRead, w.prepareList},
+		nativeTool{provider.ToolDefinition{Name: "search", Description: "Search workspace text files recursively for a case-sensitive literal, with paths and line numbers. Read-only, bounded; skips hidden entries and node_modules. Use . for root. Prefer over grep, rg or Select-String.", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string","minLength":1},"query":{"type":"string","minLength":1}},"required":["path","query"],"additionalProperties":false}`}, CapabilityRead, w.prepareSearch},
 		nativeTool{provider.ToolDefinition{Name: "write", Description: "Create or replace a UTF-8 file in an existing workspace directory.", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string","minLength":1},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}`}, CapabilityWrite, w.prepareWrite},
 		nativeTool{provider.ToolDefinition{Name: "edit", Description: "Replace one unique exact text occurrence in a workspace file.", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string","minLength":1},"old_text":{"type":"string","minLength":1},"new_text":{"type":"string"}},"required":["path","old_text","new_text"],"additionalProperties":false}`}, CapabilityWrite, w.prepareEdit},
-		nativeTool{provider.ToolDefinition{Name: "shell", Description: "Execute a command in the workspace with the configured shell; not sandboxed.", ParametersJSON: `{"type":"object","properties":{"command":{"type":"string","minLength":1}},"required":["command"],"additionalProperties":false}`}, CapabilityShell, shell.prepare},
+		nativeTool{provider.ToolDefinition{Name: "shell", Description: "Execute a command in the workspace with the configured shell; not sandboxed. Prefer read, list and search for workspace exploration without approval.", ParametersJSON: `{"type":"object","properties":{"command":{"type":"string","minLength":1}},"required":["command"],"additionalProperties":false}`}, CapabilityShell, shell.prepare},
 	)
 }
 

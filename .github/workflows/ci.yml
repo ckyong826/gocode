@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: .go-version
           cache: false
       - name: Go version
         run: go version
@@ -34,6 +34,11 @@ jobs:
           GOPROXY: https://proxy.golang.org
           GOSUMDB: sum.golang.org
         run: go mod download
+      - name: Require committed dependency metadata
+        run: git diff --exit-code -- go.mod go.sum
+      - name: Validate native installer syntax
+        if: runner.os == 'Linux'
+        run: bash -n scripts/install.sh
       - name: Check formatting
         shell: pwsh
         run: |
@@ -66,7 +71,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: .go-version
           cache: false
       - name: Download pinned modules
         env:
@@ -85,3 +90,209 @@ jobs:
         run: go run ./cmd/eval --help
       - name: Grade all reference controls (no model calls)
         run: go run ./cmd/eval --reference-control --image "$GOCODE_EVAL_TEST_IMAGE" --repeat 1 --out "$RUNNER_TEMP/eval-reference.json"
+
+  security:
+    name: Go vulnerability scan (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      GOTOOLCHAIN: local
+      GOPROXY: https://proxy.golang.org
+      GOSUMDB: sum.golang.org
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: Download and verify dependencies
+        run: |
+          go mod download
+          go mod verify
+      - name: Scan reachable vulnerabilities
+        shell: pwsh
+        run: |
+          $env:GOBIN = Join-Path $env:RUNNER_TEMP "gocode-security-bin"
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          if ($LASTEXITCODE -ne 0) { throw "Cannot install pinned govulncheck" }
+          $scanner = Join-Path $env:GOBIN $(if ($IsWindows) { "govulncheck.exe" } else { "govulncheck" })
+          & $scanner ./...
+          if ($LASTEXITCODE -ne 0) { throw "Go vulnerability scan failed or found reachable vulnerabilities" }
+
+  package:
+    name: Release candidate (${{ matrix.os }})
+    needs: [test, isolated-eval, security]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      GOCODE_BUILD_VERSION: v0.1.0-dev
+      CGO_ENABLED: "0"
+      GOARCH: amd64
+      GOPROXY: "off"
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: Download and verify modules
+        env:
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+        shell: pwsh
+        run: |
+          # Download into the shared module cache without mutating the checkout.
+          $moduleDir = Join-Path $env:RUNNER_TEMP "gocode-module-download"
+          New-Item -ItemType Directory -Path $moduleDir | Out-Null
+          Copy-Item go.mod,go.sum -Destination $moduleDir
+          Push-Location $moduleDir
+          try { go mod download; if ($LASTEXITCODE -ne 0) { throw "Module download failed" } }
+          finally { Pop-Location }
+      - name: Build and test extracted distribution
+        shell: pwsh
+        run: |
+          ./scripts/package.ps1 -Version $env:GOCODE_BUILD_VERSION -OutputDirectory (Join-Path $env:RUNNER_TEMP "gocode-dist") -ExpectedRevision $env:GITHUB_SHA
+      - name: Install and verify local release assets (no network)
+        shell: pwsh
+        run: |
+          $assets = Join-Path $env:RUNNER_TEMP "gocode-dist"
+          $dest = Join-Path $env:RUNNER_TEMP "gocode installed"
+          $env:GOCODE_INSTALL_DIR = $dest
+          $env:GOCODE_RELEASE_DIR = $assets
+          if ($IsWindows) {
+            ./scripts/install.ps1 -Version $env:GOCODE_BUILD_VERSION -InstallDirectory $dest -ReleaseDirectory $assets -NoPath
+            $exe = Join-Path $dest "gocode.exe"
+          } else {
+            bash ./scripts/install.sh $env:GOCODE_BUILD_VERSION
+            if ($LASTEXITCODE -ne 0) { throw "Install failed" }
+            $exe = Join-Path $dest "gocode"
+          }
+          $identity = & $exe --version
+          if ($LASTEXITCODE -ne 0 -or $identity -ne "gocode $env:GOCODE_BUILD_VERSION (commit $env:GITHUB_SHA)") { throw "Installed version mismatch" }
+          # Corrupt the checksum, verify failure leaves previous binary intact.
+          $before = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          $checksum = Get-ChildItem -LiteralPath $assets -Filter "*.sha256" | Select-Object -First 1
+          $original = Get-Content -LiteralPath $checksum.FullName -Raw
+          try {
+            "invalid" | Set-Content -LiteralPath $checksum.FullName -Encoding ascii
+            $rejected = $false
+            if ($IsWindows) {
+              try { ./scripts/install.ps1 -Version $env:GOCODE_BUILD_VERSION -InstallDirectory $dest -ReleaseDirectory $assets -NoPath } catch { $rejected = $true }
+            } else {
+              bash ./scripts/install.sh $env:GOCODE_BUILD_VERSION
+              $rejected = $LASTEXITCODE -ne 0
+            }
+            if (-not $rejected -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Bad checksum was accepted or installation changed" }
+          } finally {
+            [IO.File]::WriteAllText($checksum.FullName, $original)
+          }
+          # Reinstall the verified version, exercising the replacement path.
+          if ($IsWindows) {
+            ./scripts/install.ps1 -Version $env:GOCODE_BUILD_VERSION -InstallDirectory $dest -ReleaseDirectory $assets -NoPath
+          } else {
+            bash ./scripts/install.sh $env:GOCODE_BUILD_VERSION
+            if ($LASTEXITCODE -ne 0) { throw "Reinstall failed" }
+          }
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Reinstall mismatch" }
+      - name: Verify Windows running-image update and recovery
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $assets = Join-Path $env:RUNNER_TEMP "gocode-dist"
+          $dest = Join-Path $env:RUNNER_TEMP "gocode running update"
+          New-Item -ItemType Directory -Path $dest | Out-Null
+          $exe = Join-Path $dest "gocode.exe"
+          $source = Join-Path $env:RUNNER_TEMP "hold.go"
+          @'
+          package main
+          import "time"
+          func main() { time.Sleep(2*time.Minute) }
+          '@ | Set-Content -LiteralPath $source -Encoding ascii
+          go build -mod=readonly -o $exe $source
+          if ($LASTEXITCODE -ne 0) { throw "Cannot build running-image fixture" }
+          $process = Start-Process -FilePath $exe -PassThru
+          try {
+            if ($process.HasExited) { throw "Running-image fixture unexpectedly exited" }
+            ./scripts/install.ps1 -Version $env:GOCODE_BUILD_VERSION -InstallDirectory $dest -ReleaseDirectory $assets -NoPath
+            $identity = & $exe --version
+            if ($LASTEXITCODE -ne 0 -or $identity -ne "gocode $env:GOCODE_BUILD_VERSION (commit $env:GITHUB_SHA)") { throw "Running-image replacement failed" }
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id; $process.WaitForExit() }
+            $process.Dispose()
+            Get-ChildItem -LiteralPath $dest -Filter ".gocode-previous-*.exe" | Remove-Item -Force
+          }
+      - name: Stable installer monotonicity and lock contention
+        shell: pwsh
+        run: |
+          $old = Join-Path $env:RUNNER_TEMP "stable-old"
+          $new = Join-Path $env:RUNNER_TEMP "stable-new"
+          $dest = Join-Path $env:RUNNER_TEMP "stable-installed"
+          ./scripts/package.ps1 -Version v0.1.0 -OutputDirectory $old -ExpectedRevision $env:GITHUB_SHA
+          ./scripts/package.ps1 -Version v0.2.0 -OutputDirectory $new -ExpectedRevision $env:GITHUB_SHA
+          $env:GOCODE_INSTALL_DIR = $dest
+          function Install-Fixture($version, $assets, [switch]$OnlyNewer) {
+            if ($IsWindows) {
+              $ps = Join-Path $env:SystemRoot "System32/WindowsPowerShell/v1.0/powershell.exe"
+              $arguments = @("-NoProfile", "-NonInteractive", "-File", "./scripts/install.ps1", "-Version", $version, "-InstallDirectory", $dest, "-ReleaseDirectory", $assets, "-NoPath")
+              if ($OnlyNewer) { $arguments += "-OnlyNewer" }
+              & $ps @arguments
+            } else {
+              $env:GOCODE_RELEASE_DIR = $assets
+              $arguments = @("./scripts/install.sh", $version)
+              if ($OnlyNewer) { $arguments += "--only-newer" }
+              bash @arguments
+            }
+          }
+          Install-Fixture v0.1.0 $old
+          if ($LASTEXITCODE -ne 0) { throw "Initial stable install failed" }
+          Install-Fixture v0.2.0 $new -OnlyNewer
+          if ($LASTEXITCODE -ne 0) { throw "Stable upgrade failed" }
+          $exe = Join-Path $dest $(if ($IsWindows) { "gocode.exe" } else { "gocode" })
+          if ((& $exe --version) -ne "gocode v0.2.0 (commit $env:GITHUB_SHA)") { throw "Stable upgrade did not install the target version" }
+          $before = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          Install-Fixture v0.1.0 $old -OnlyNewer
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Stale updater replaced newer install" }
+          Install-Fixture v0.2.0 $new -OnlyNewer
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Same-version update changed install" }
+          $lock = Join-Path $dest ".gocode-install.lock"
+          if ($IsWindows) {
+            $held = [IO.File]::Open($lock, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            try {
+              Install-Fixture v0.1.0 $old
+              if ($LASTEXITCODE -eq 0) { throw "Concurrent installer did not reject lock contention" }
+            } finally { $held.Dispose() }
+          } else {
+            $env:GOCODE_RELEASE_DIR = $old
+            # flock retains the lock in its parent process; --close prevents
+            # the child installer inheriting the same open file description.
+            $diagnostic = & flock -n -E 99 --close $lock bash ./scripts/install.sh v0.1.0 2>&1
+            $exitCode = $LASTEXITCODE
+            $diagnostic | Write-Host
+            if ($exitCode -ne 1 -or ($diagnostic -join "`n") -notmatch 'Another GoCode installer is running') { throw "Concurrent installer did not reject lock contention" }
+          }
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $before) { throw "Lock contention changed install" }
+          Install-Fixture v0.1.0 $old
+          if ($LASTEXITCODE -ne 0 -or (& $exe --version) -ne "gocode v0.1.0 (commit $env:GITHUB_SHA)") { throw "Explicit pinned downgrade should remain possible" }
+          $env:GOCODE_TEST_STABLE_INSTALLED = $exe
+          $env:GOCODE_TEST_STABLE_NEW = $new
+          go test -count=1 -v ./internal/update -run '^TestStableUpdateIntegration$'
+          if ($LASTEXITCODE -ne 0) { throw "Stable update integration failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gocode-${{ matrix.os }}-amd64
+          path: ${{ runner.temp }}/gocode-dist/*
+          if-no-files-found: error
+          retention-days: 14

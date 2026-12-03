@@ -13,10 +13,12 @@ func TestNativeSchemaConformance(t *testing.T) {
 		t.Fatal(err)
 	}
 	valid := map[string]string{
-		"read":  `{"path":"a.txt","start_line":1,"end_line":2}`,
-		"write": `{"path":"a.txt","content":""}`,
-		"edit":  `{"path":"a.txt","old_text":"a","new_text":""}`,
-		"shell": `{"command":"echo ok"}`,
+		"read":   `{"path":"a.txt","start_line":1,"end_line":2}`,
+		"list":   `{"path":"."}`,
+		"search": `{"path":".","query":"main"}`,
+		"write":  `{"path":"a.txt","content":""}`,
+		"edit":   `{"path":"a.txt","old_text":"a","new_text":""}`,
+		"shell":  `{"command":"echo ok"}`,
 	}
 	if len(r.Definitions()) != len(valid) {
 		t.Fatal("every tool needs a conformance fixture")

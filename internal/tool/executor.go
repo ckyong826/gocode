@@ -21,6 +21,10 @@ const (
 // must honor cancellation. A missing approver never grants approval.
 type Approver func(context.Context, provider.ToolCall) (bool, error)
 
+type DenialReason string
+
+func (r DenialReason) Error() string { return "permission denied: " + string(r) }
+
 type decision uint8
 
 const (
@@ -135,6 +139,9 @@ func (e *Executor) ExecuteWithOutput(ctx context.Context, call provider.ToolCall
 		approved, err := e.approve(ctx, call)
 		if err := ctx.Err(); err != nil {
 			return cancelled(err)
+		}
+		if reason, ok := err.(DenialReason); !approved && ok {
+			return failure(StatusDenied, FailurePermission, reason.Error())
 		}
 		if err != nil {
 			return Outcome{CallID: call.ID, Status: StatusFailed, Failure: FailureApproval}, fmt.Errorf("tool approval: %w", err)

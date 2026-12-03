@@ -253,3 +253,20 @@ func TestO007_RedirectNotFollowed(t *testing.T) {
 		t.Fatalf("expected redirect rejection: %v", err)
 	}
 }
+
+func TestRateLimitRetryHint(t *testing.T) {
+	for _, tc := range []struct{ header, want string }{
+		{"15", "retry after 15 seconds"},
+		{"Mon, 02 Jan 2006 15:04:05 GMT", "retry at 2006-01-02T15:04:05Z"},
+		{"untrusted secret", "model rate limit (HTTP 429)"},
+	} {
+		p := adapter(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Retry-After", tc.header)
+			http.Error(w, "secret body", http.StatusTooManyRequests)
+		})
+		_, err := events(t, p, provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage("x")}})
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("error=%v", err)
+		}
+	}
+}

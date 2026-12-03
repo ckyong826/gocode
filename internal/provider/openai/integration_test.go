@@ -34,6 +34,11 @@ func TestO005_HTTPAgentToolTrace(t *testing.T) {
 func testHTTPAgentToolTrace(t *testing.T, dialect openai.Dialect, complete bool) {
 	t.Helper()
 	root := testutil.Workspace(t, map[string]string{"a.txt": "old"})
+	r, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	definitions := r.Definitions()
 	var turns atomic.Int32
 	p := dialectAdapter(t, dialect, func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -43,12 +48,17 @@ func testHTTPAgentToolTrace(t *testing.T, dialect openai.Dialect, complete bool)
 				ToolCallID string            `json:"tool_call_id"`
 				ToolCalls  []json.RawMessage `json:"tool_calls"`
 			}
-			Tools []json.RawMessage
+			Tools []struct{ Function struct{ Name string } }
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Tools) != 4 {
-			t.Errorf("invalid request: %v", err)
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Tools) != len(definitions) {
+			t.Errorf("invalid request: got %d tools, want %d, decode error %v", len(req.Tools), len(definitions), err)
 			w.WriteHeader(http.StatusBadRequest)
 			return
+		}
+		for i, definition := range definitions {
+			if req.Tools[i].Function.Name != definition.Name {
+				t.Errorf("tool %d: got %q, want %q", i, req.Tools[i].Function.Name, definition.Name)
+			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		switch turns.Add(1) {
@@ -77,10 +87,6 @@ func testHTTPAgentToolTrace(t *testing.T, dialect openai.Dialect, complete bool)
 			w.WriteHeader(http.StatusBadRequest)
 		}
 	})
-	r, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
 	e, err := tool.NewExecutor(r, tool.ModeFullAccess, nil)
 	if err != nil {
 		t.Fatal(err)

@@ -63,12 +63,23 @@ func validPath(name string) bool {
 // EvalSymlinks. Missing final files are allowed only for write. Parent
 // directories must already exist. The root is rechecked on each access.
 func (w workspace) resolve(name string, create bool) (string, fs.FileInfo, error) {
-	if !validPath(name) {
+	return w.resolvePath(name, create, false)
+}
+
+func (w workspace) resolvePath(name string, create, directory bool) (string, fs.FileInfo, error) {
+	if !(directory && name == ".") && !validPath(name) {
 		return "", nil, errWorkspace
 	}
 	root, err := filepath.EvalSymlinks(w.root)
 	if err != nil || !samePath(root, w.root) {
 		return "", nil, errWorkspace
+	}
+	if name == "." && directory {
+		info, err := os.Lstat(root)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return "", nil, errWorkspace
+		}
+		return root, info, nil
 	}
 	current := w.root
 	parts := strings.Split(name, "/")
@@ -87,7 +98,7 @@ func (w workspace) resolve(name string, create bool) (string, fs.FileInfo, error
 			return "", nil, errWorkspace
 		}
 		if last {
-			if !info.Mode().IsRegular() {
+			if (directory && !info.IsDir()) || (!directory && !info.Mode().IsRegular()) {
 				return "", nil, errWorkspace
 			}
 			return current, info, nil
@@ -105,30 +116,43 @@ func samePath(a, b string) bool {
 }
 
 func (w workspace) read(ctx context.Context, name string) (string, error) {
+	content, _, err := w.readBounded(ctx, name, maxFileBytes+1)
+	return content, err
+}
+
+// readBounded accounts for every byte consumed, even if the file is rejected.
+// A limit at or below maxFileBytes cannot distinguish EOF from a cut-off
+// file when exhausted, so conservatively reject that file.
+func (w workspace) readBounded(ctx context.Context, name string, budget int) (string, int, error) {
 	path, expected, err := w.resolve(name, false)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return "", 0, err
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return "", errWorkspace
+		return "", 0, errWorkspace
 	}
 	defer f.Close()
 	actual, err := f.Stat()
 	if err != nil || !actual.Mode().IsRegular() || !os.SameFile(expected, actual) {
-		return "", errWorkspace
+		return "", 0, errWorkspace
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
+	limit := min(budget, maxFileBytes+1)
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)))
+	n := len(data)
 	if err != nil {
-		return "", errors.New("cannot read file")
+		return "", n, errors.New("cannot read file")
 	}
-	if len(data) > maxFileBytes || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
-		return "", errors.New("file exceeds text size limit or is not UTF-8 text")
+	if n == limit && limit <= maxFileBytes {
+		return "", n, errors.New("search byte budget exhausted")
 	}
-	return string(data), ctx.Err()
+	if n > maxFileBytes || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
+		return "", n, errors.New("file exceeds text size limit or is not UTF-8 text")
+	}
+	return string(data), n, ctx.Err()
 }
 
 // Replace rather than truncate: this avoids mutating another hard link to the
