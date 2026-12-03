@@ -57,11 +57,15 @@ func mentionToken(text string) (prefix, dir, query string) {
 }
 
 func (m *terminalModel) refreshMentions() tea.Cmd {
+	return m.refreshMentionPaths(false)
+}
+
+func (m *terminalModel) refreshMentionPaths(workspaceChanged bool) tea.Cmd {
 	var dir string
 	if m.cfg.cwd != "" && !m.menuDismissed && m.cursor == len(m.input) && m.picker == nil && m.approval == nil && m.io == nil && m.historySearch == nil {
 		_, dir, _ = mentionToken(string(m.input))
 	}
-	if dir == m.mentions.dir {
+	if dir == m.mentions.dir && (!workspaceChanged || dir == "") {
 		return nil
 	}
 	if m.mentions.cancel != nil {
