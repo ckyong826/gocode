@@ -36,6 +36,9 @@ jobs:
         run: go mod download
       - name: Require committed dependency metadata
         run: git diff --exit-code -- go.mod go.sum
+      - name: Validate native installer syntax
+        if: runner.os == 'Linux'
+        run: bash -n scripts/install.sh
       - name: Check formatting
         shell: pwsh
         run: |
