@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 const maxExploreEntries = 2000
@@ -159,27 +160,25 @@ func (w workspace) prepareSearch(a Arguments) (Operation, error) {
 					continue
 				}
 				files++
-				content, err := w.read(ctx, rel)
+				content, consumed, err := w.readBounded(ctx, rel, maxSearchBytes-bytesRead)
+				bytesRead += consumed
 				if err != nil {
 					truncated = true
 					continue
 				}
-				bytesRead += len(content)
 				for i, line := range strings.Split(content, "\n") {
 					if err := ctx.Err(); err != nil {
 						return err
 					}
-					if !strings.Contains(line, query) {
+					index := strings.Index(line, query)
+					if index < 0 {
 						continue
 					}
 					if matches >= maxSearchMatches {
 						truncated = true
 						break
 					}
-					if len(line) > 512 {
-						runes := []rune(line)
-						line = string(runes[:min(256, len(runes))]) + "…"
-					}
+					line = matchExcerpt(line, query, index)
 					result := fmt.Sprintf("%s:%d: %s\n", rel, i+1, line)
 					if out.Len()+len(result) > maxReadBytes-128 {
 						truncated = true
@@ -202,6 +201,31 @@ func (w workspace) prepareSearch(a Arguments) (Operation, error) {
 		}
 		return success(out.String()), nil
 	}, nil
+}
+
+// Keep the complete first match visible, with bounded surrounding context.
+func matchExcerpt(line, query string, index int) string {
+	const excerptRunes = 256
+	if len(line) <= excerptRunes {
+		return line
+	}
+	runes := []rune(line)
+	first := utf8.RuneCountInString(line[:index])
+	match := utf8.RuneCountInString(query)
+	width := max(excerptRunes, match)
+	if len(runes) <= width {
+		return line
+	}
+	start := max(0, min(first-(width-match)/2, len(runes)-width))
+	end := start + width
+	result := string(runes[start:end])
+	if start > 0 {
+		result = "…" + result
+	}
+	if end < len(runes) {
+		result += "…"
+	}
+	return result
 }
 
 // MentionPaths lists selectable paths without opening file contents.
