@@ -156,3 +156,7 @@ In an 86×26 offline Linux PTY, the activity row showed elapsed time, shell, std
 ### Native Windows shell cancellation
 
 In a Windows PowerShell PTY the shell-cancel fixture requested 20,000 output lines followed by a 45-second delay and a file write. After approval, the terminal showed compact stdout and accepted the draft retained. Escape produced run.cancelled. Typing ! displayed retained!, confirming the draft remained editable. The fixture verified the original file contents at exit and returned status 0.
+
+### Session approval commands in a Linux PTY
+
+Built the CLI from the working tree at 93a608a, including local mascot edits, and ran it in an offline Docker PTY with a temporary configuration directory. In a fresh session, entering `/permissions` displayed “Exact-action session approvals: 0. Use /permissions clear to revoke all.” Entering `/permissions clear` displayed “All session approvals revoked.” The CLI accepted `/exit` and exited with status 0. This run exercised an empty grant set. The client regression test covers clearing a populated set.
