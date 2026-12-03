@@ -12,6 +12,15 @@ import (
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
+func TestCancelledMentionLookupSkipsWorkspaceResolution(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "missing")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := tool.MentionPaths(ctx, root, "."); err != context.Canceled {
+		t.Fatalf("cancelled lookup returned %v", err)
+	}
+}
+
 func BenchmarkMentionPathsLargeDirectory(b *testing.B) {
 	root := b.TempDir()
 	const files = 1501

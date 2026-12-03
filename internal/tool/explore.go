@@ -206,6 +206,9 @@ func (w workspace) prepareSearch(a Arguments) (Operation, error) {
 
 // MentionPaths lists selectable paths without opening file contents.
 func MentionPaths(ctx context.Context, root, dir string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	w, err := newWorkspace(root)
 	if err != nil {
 		return nil, err
@@ -216,6 +219,9 @@ func MentionPaths(ctx context.Context, root, dir string) ([]string, error) {
 	}
 	var paths []string
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		name := filepath.ToSlash(filepath.Join(dir, e.Name()))
 		if !validPath(name) || e.Type()&os.ModeSymlink != 0 || !(e.IsDir() || e.Type().IsRegular()) {
 			continue
@@ -227,9 +233,6 @@ func MentionPaths(ctx context.Context, root, dir string) ([]string, error) {
 			name += "/"
 		}
 		paths = append(paths, name)
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 	}
 	return paths, nil
 }
