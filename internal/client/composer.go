@@ -53,7 +53,7 @@ func slashHelpText() string {
 	for _, c := range slashCommands {
 		b.WriteString(c.usage + " — " + c.description + "\n")
 	}
-	b.WriteString("\nEnter submit · Ctrl+J/Alt+Enter newline · ↑↓ navigate/scroll · Alt+↑↓ history · Tab complete\nHome/End line · Ctrl+A/E line · Ctrl+Z/Y undo/redo · Ctrl+U clear before cursor · PgUp/PgDn transcript\nEsc close menu/cancel · Ctrl+O details · Ctrl+C clear/interrupt/exit\n")
+	b.WriteString("\nEnter submit · Ctrl+J/Alt+Enter newline · ↑↓ navigate/scroll · Alt+↑↓ history · Ctrl+R search history · Tab complete\nHome/End line · Ctrl+A/E line · Ctrl+Z/Y undo/redo · Ctrl+U clear before cursor · PgUp/PgDn transcript\nEsc close menu/cancel · Ctrl+O details · Ctrl+C clear/interrupt/exit\n")
 	return b.String()
 }
 
@@ -62,7 +62,7 @@ type completion struct {
 }
 
 func (m *terminalModel) suggestions() []completion {
-	if m.menuDismissed || m.run != nil || m.io != nil || m.approval != nil || m.cursor != len(m.input) {
+	if m.historySearch != nil || m.menuDismissed || m.run != nil || m.io != nil || m.approval != nil || m.cursor != len(m.input) {
 		return nil
 	}
 	text := string(m.input)
@@ -324,4 +324,64 @@ func (m *terminalModel) restoreDraft(from, to *[]draftSnapshot) {
 	*to = append(*to, draftSnapshot{string(m.input), m.cursor})
 	m.input, m.cursor = []rune(state.text), state.cursor
 	m.resetMenu()
+}
+
+type promptSearch struct {
+	query string
+	index int
+}
+
+func (m *terminalModel) searchHistoryKey(msg tea.KeyMsg) {
+	start := len(m.inputHistory) - 1
+	s := m.historySearch
+	if s == nil {
+		s = &promptSearch{index: -1}
+		m.historySearch = s
+	} else {
+		switch msg.Type {
+		case tea.KeyEsc, tea.KeyCtrlC:
+			m.historySearch = nil
+			return
+		case tea.KeyEnter:
+			if s.index >= 0 {
+				m.rememberEdit()
+				m.input = []rune(m.inputHistory[s.index])
+				m.cursor = len(m.input)
+				m.historySearch = nil
+				m.resetMenu()
+			}
+			return
+		case tea.KeyCtrlR:
+			if s.index <= 0 {
+				return
+			}
+			start = s.index - 1
+		case tea.KeyBackspace:
+			runes := []rune(s.query)
+			if len(runes) > 0 {
+				s.query = string(runes[:len(runes)-1])
+			}
+		case tea.KeySpace:
+			if len(s.query) < maxInputBytes {
+				s.query += " "
+			}
+		case tea.KeyRunes:
+			add := strings.NewReplacer("\n", " ", "\t", " ").Replace(terminalText(string(msg.Runes)))
+			if len(s.query)+len(add) <= maxInputBytes {
+				s.query += add
+			}
+		default:
+			return
+		}
+	}
+	query := strings.ToLower(s.query)
+	for i := start; i >= 0; i-- {
+		if strings.Contains(strings.ToLower(m.inputHistory[i]), query) {
+			s.index = i
+			return
+		}
+	}
+	if msg.Type != tea.KeyCtrlR {
+		s.index = -1
+	}
 }

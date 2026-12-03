@@ -35,6 +35,7 @@ type terminalModel struct {
 	cursor         int
 	undo, redo     []draftSnapshot
 	inputHistory   []string
+	historySearch  *promptSearch
 	historyIndex   int
 	historyDraft   string
 	historyCursor  int
@@ -156,6 +157,7 @@ func (m *terminalModel) restoreView() {
 	m.pendingText.Reset()
 	m.scroll = 0
 	m.undo, m.redo = nil, nil
+	m.historySearch = nil
 	m.inputHistory = nil
 	m.historyDraft, m.historyCursor = "", 0
 	m.resetMenu()
@@ -465,6 +467,10 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if m.run == nil && m.approval == nil && (m.historySearch != nil || msg.Type == tea.KeyCtrlR) && msg.Type != tea.KeyCtrlD {
+			m.searchHistoryKey(msg)
+			return m, nil
+		}
 		if key == "ctrl+c" || key == "esc" || key == "ctrl+d" {
 			if m.run != nil {
 				m.run.Cancel()
@@ -767,9 +773,11 @@ func (m *terminalModel) View() string {
 	}
 	width := max(20, m.width)
 	layout := m.conversationLayout()
-	footer := "Enter send · / commands · Alt+↑↓ history · Ctrl+O details"
+	footer := "Enter send · / commands · Ctrl+R history · Ctrl+O details"
 	if m.approval != nil {
 		footer = "y/n decide · ←→ select · Enter confirm · PgUp/PgDn review"
+	} else if m.historySearch != nil {
+		footer = "Ctrl+R older · Enter use prompt · Esc back"
 	} else if len(layout.menu) != 0 {
 		footer = "↑↓ select · Tab/Enter complete · Esc close"
 	} else if m.run != nil {
@@ -817,6 +825,13 @@ func (m *terminalModel) conversationLayout() conversationLayout {
 	input := m.composerLines(min(6, max(1, (height-len(layout.activity)-m.mascotHeight()-len(layout.popup))/3)))
 	if m.approval != nil {
 		input = []string{ansi.Truncate("› "+strings.ReplaceAll(string(m.input), "\n", " "), width-2, "…")}
+	}
+	if search := m.historySearch; search != nil {
+		preview := "No matching prompt"
+		if search.index >= 0 {
+			preview = strings.Join(strings.Fields(terminalText(m.inputHistory[search.index])), " ")
+		}
+		input = []string{ansi.Truncate("History › "+search.query, width-2, "…"), ansi.Truncate(preview, width-2, "…")}
 	}
 	layout.panel = renderInput(strings.Join(input, "\n"))
 	panelHeight := strings.Count(layout.panel, "\n") + 1

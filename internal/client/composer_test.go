@@ -402,3 +402,30 @@ func TestMentionResultInvalidatesEmptyMenu(t *testing.T) {
 		t.Fatal("new result hidden by cached menu")
 	}
 }
+
+func TestPromptHistorySearch(t *testing.T) {
+	m := &terminalModel{inputHistory: []string{"first 界", "other", "last 界"}, input: []rune("draft"), cursor: 2}
+	key(m, tea.KeyCtrlR)
+	typeText(m, "界")
+	if m.historySearch.index != 2 {
+		t.Fatal("missing newest match")
+	}
+	key(m, tea.KeyCtrlR)
+	if m.historySearch.index != 0 {
+		t.Fatal("missing earlier match")
+	}
+	key(m, tea.KeyEsc)
+	if string(m.input) != "draft" || m.cursor != 2 {
+		t.Fatal("cancel changed draft")
+	}
+	key(m, tea.KeyCtrlR)
+	typeText(m, "LAST")
+	key(m, tea.KeyEnter)
+	if string(m.input) != "last 界" || m.run != nil {
+		t.Fatal("selection must populate draft")
+	}
+	key(m, tea.KeyCtrlZ)
+	if string(m.input) != "draft" {
+		t.Fatal("undo lost previous draft")
+	}
+}
