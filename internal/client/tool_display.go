@@ -67,7 +67,8 @@ func (t *transcript) updateTool(id string, update func(*toolDisplay)) bool {
 	return false
 }
 
-func (t *transcript) toolOutput(delta tool.OutputDelta) {
+func (t *transcript) toolOutput(delta tool.OutputDelta) string {
+	var activity string
 	t.updateTool(delta.CallID, func(x *toolDisplay) {
 		switch delta.Stream {
 		case "stdout":
@@ -78,7 +79,9 @@ func (t *transcript) toolOutput(delta tool.OutputDelta) {
 			return
 		}
 		x.status = "running"
+		activity = x.name + " · " + delta.Stream + " · " + x.target
 	})
+	return activity
 }
 
 func (t *transcript) finishTool(id, status, content string) {

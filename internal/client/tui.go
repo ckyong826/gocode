@@ -464,8 +464,9 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.activity = "Tool requested: " + terminalText(e.Call.Name+" "+toolTarget(e.Call))
 				m.transcript.requestTool(e.Call)
 			case agent.ToolOutputDelta:
-				m.activity = "Streaming tool output"
-				m.transcript.toolOutput(e.Output)
+				if activity := m.transcript.toolOutput(e.Output); activity != "" {
+					m.activity = activity
+				}
 			case agent.ToolCompleted:
 				m.clearApproval()
 				m.activity = "Tool " + string(e.Result.Status)
@@ -979,7 +980,7 @@ func (m *terminalModel) conversationLayout() conversationLayout {
 		layout.activity = wrapLines(m.activity+" · local I/O", width-2)
 	} else if m.run != nil {
 		frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-		layout.activity = wrapLines(fmt.Sprintf("%s %s · %s · Esc cancel", frames[m.frame%len(frames)], m.activity, time.Since(m.started).Truncate(time.Second)), width-2)
+		layout.activity = wrapLines(fmt.Sprintf("%s %s · %s · Esc cancel", frames[m.frame%len(frames)], time.Since(m.started).Truncate(time.Second), m.activity), width-2)
 	}
 	layout.activity = layout.activity[:min(2, len(layout.activity))]
 	layout.popup = m.approvalPopup()
