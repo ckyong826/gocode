@@ -288,6 +288,13 @@ func TestComposerCursorAfterCombiningMark(t *testing.T) {
 	}
 }
 
+func TestComposerWrapKeepsJoinedEmojiTogether(t *testing.T) {
+	lines, _ := composerLayout([]rune("abc👩‍💻x"), 4)
+	if strings.Join(lines, "\n") != "abc\n👩‍💻x" {
+		t.Fatalf("split emoji across lines: %q", lines)
+	}
+}
+
 func TestJumpToLatestPreservesDraft(t *testing.T) {
 	m := &terminalModel{scroll: 20, input: []rune("draft"), cursor: 2}
 	key(m, tea.KeyCtrlEnd)

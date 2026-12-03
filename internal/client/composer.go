@@ -7,7 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/mattn/go-runewidth"
+	"github.com/rivo/uniseg"
 )
 
 type slashAction uint8
@@ -178,24 +178,36 @@ func composerLayout(input []rune, width int) ([]string, []cursorPoint) {
 		row++
 		col = 0
 	}
-	for i, r := range input {
-		if r == '\n' {
+	remaining := string(input)
+	i := 0
+	for len(remaining) > 0 {
+		var cluster string
+		w := 1
+		if remaining[0] < utf8.RuneSelf && (len(remaining) == 1 || remaining[1] < utf8.RuneSelf) {
+			cluster, remaining = remaining[:1], remaining[1:]
+		} else {
+			cluster, remaining, w, _ = uniseg.FirstGraphemeClusterInString(remaining, -1)
+		}
+		if cluster == "\n" {
 			points[i] = cursorPoint{row, col}
+			i++
 			next()
 			continue
 		}
-		w := runewidth.RuneWidth(r)
-		if r == '\t' {
+		if cluster == "\t" {
 			w = 4
 		}
 		if col > 0 && col+w > width {
 			next()
 		}
-		points[i] = cursorPoint{row, col}
-		if r == '\t' {
+		for range cluster {
+			points[i] = cursorPoint{row, col}
+			i++
+		}
+		if cluster == "\t" {
 			line.WriteString("    ")
 		} else {
-			line.WriteRune(r)
+			line.WriteString(cluster)
 		}
 		col += w
 	}
