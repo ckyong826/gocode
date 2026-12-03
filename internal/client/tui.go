@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,6 +57,7 @@ type terminalModel struct {
 	scroll         int // One-based top row when scrolled; zero follows the tail.
 	approvalPage   int
 	approvalChoice string
+	sessionGrants  map[[32]byte]bool
 	contextBytes   int
 	usage          provider.Usage
 	quitting       bool
@@ -158,6 +160,7 @@ func tickSpinner(run *runHandle) tea.Cmd {
 }
 
 func (m *terminalModel) restoreView() {
+	m.sessionGrants = nil
 	m.transcript = transcript{}
 	m.pendingText.Reset()
 	m.scroll = 0
@@ -418,7 +421,13 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.event.approval.ctx.Err() != nil {
 				return m, receiveEvent(m.run)
 			}
-			m.approval, m.approvalPage, m.approvalChoice = msg.event.approval, 0, ""
+			request := msg.event.approval
+			if id, ok := grantIdentity(request.Call); ok && m.sessionGrants[id] && request.Respond(true) {
+				m.activity = "Approved for this session"
+				m.transcript.updateTool(request.Call.ID, func(x *toolDisplay) { x.status = "session approved" })
+				return m, receiveEvent(m.run)
+			}
+			m.approval, m.approvalPage, m.approvalChoice = request, 0, ""
 			m.activity = "Awaiting approval"
 			m.transcript.updateTool(m.approval.Call.ID, func(x *toolDisplay) { x.status = "awaiting approval" })
 		} else {
@@ -522,6 +531,11 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			switch key {
+			case "s":
+				if _, ok := grantIdentity(m.approval.Call); ok && m.approvalPage == m.approvalPages()-1 {
+					m.approvalChoice = "s"
+				}
+				return m, nil
 			case "left":
 				m.approvalChoice = "y"
 				return m, nil
@@ -536,14 +550,22 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.approvalPage = max(0, m.approvalPage-1)
 			case "down", "pgdown":
 				m.approvalPage = min(m.approvalPage+1, m.approvalPages()-1)
-			case "y", "n":
+			case "y", "n", "s":
 				// Require the last page of a long request before permitting it.
 				if key == "n" || m.approvalPage == m.approvalPages()-1 {
 					id := m.approval.Call.ID
-					accepted := m.approval.Respond(key == "y")
+					accepted := m.approval.Respond(key != "n")
 					if accepted {
+						if key == "s" {
+							if identity, ok := grantIdentity(m.approval.Call); ok {
+								if m.sessionGrants == nil {
+									m.sessionGrants = make(map[[32]byte]bool)
+								}
+								m.sessionGrants[identity] = true
+							}
+						}
 						m.transcript.updateTool(id, func(x *toolDisplay) {
-							if key == "y" {
+							if key != "n" {
 								x.status = "approved"
 							} else {
 								x.status = "denied by user"
@@ -816,6 +838,13 @@ func (m *terminalModel) approvalPopup() []string {
 	} else if m.approvalChoice == "n" {
 		hint = " Allow once   [Deny]"
 	}
+	if _, ok := grantIdentity(m.approval.Call); ok {
+		if m.approvalChoice == "s" {
+			hint = "[Allow identical action this session] · Enter confirm"
+		} else {
+			hint += " · s session"
+		}
+	}
 	if page < m.approvalPages()-1 {
 		if m.approvalChoice == "n" {
 			hint = "PgDn review · [Deny] Enter confirm"
@@ -1012,4 +1041,11 @@ func (m *terminalModel) printScrollback(out io.Writer) error {
 		}
 	}
 	return nil
+}
+
+func grantIdentity(call provider.ToolCall) ([32]byte, bool) {
+	if call.Name != "write" && call.Name != "edit" {
+		return [32]byte{}, false
+	}
+	return sha256.Sum256([]byte(call.Name + "\x00" + call.ArgumentsJSON)), true
 }

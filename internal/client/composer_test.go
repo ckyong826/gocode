@@ -518,3 +518,39 @@ func TestScrollbackExportExcludesDraftAndControls(t *testing.T) {
 		t.Fatalf("unexpected scrollback %q", s)
 	}
 }
+
+func TestSessionApprovalMatchesOnlyReviewedNativeAction(t *testing.T) {
+	call := provider.ToolCall{ID: "one", Name: "write", ArgumentsJSON: `{"path":"a","content":"x"}`}
+	r := &approvalRequest{ctx: context.Background(), reply: make(chan bool, 1), Call: call}
+	m := &terminalModel{approval: r, width: 100, height: 32}
+	typeText(m, "s")
+	if len(m.sessionGrants) != 0 {
+		t.Fatal("grant before confirmation")
+	}
+	key(m, tea.KeyEnter)
+	id, _ := grantIdentity(call)
+	if !m.sessionGrants[id] {
+		t.Fatal("missing grant")
+	}
+	call.ID = "two"
+	second := &approvalRequest{ctx: context.Background(), reply: make(chan bool, 1), Call: call}
+	m.run = &runHandle{}
+	m.Update(nextEvent{run: m.run, event: clientEvent{approval: second}})
+	select {
+	case ok := <-second.reply:
+		if !ok {
+			t.Fatal("grant denied")
+		}
+	default:
+		t.Fatal("identical action not approved")
+	}
+	call.ArgumentsJSON = `{"path":"a","content":"y"}`
+	changed, _ := grantIdentity(call)
+	if m.sessionGrants[changed] {
+		t.Fatal("changed payload matched")
+	}
+	call.Name = "shell"
+	if _, ok := grantIdentity(call); ok {
+		t.Fatal("shell eligible for session grant")
+	}
+}
