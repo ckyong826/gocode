@@ -247,13 +247,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or (& $exe --version) -ne "gocode v0.1.0 (commit $env:GITHUB_SHA)") { throw "Explicit pinned downgrade should remain possible" }
           $env:GOCODE_TEST_STABLE_INSTALLED = $exe
           $env:GOCODE_TEST_STABLE_NEW = $new
-          go test -count=1 -v ./internal/update -run '^TestStableUpdateIntegration
-        with:
-          name: gocode-${{ matrix.os }}-amd64
-          path: ${{ runner.temp }}/gocode-dist/*
-          if-no-files-found: error
-          retention-days: 14
-
+          go test -count=1 -v ./internal/update -run '^TestStableUpdateIntegration$'
           if ($LASTEXITCODE -ne 0) { throw "Stable update integration failed" }
       - uses: actions/upload-artifact@v4
         with:
