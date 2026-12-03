@@ -1,8 +1,8 @@
-﻿# GoCode interaction design
+# GoCode interaction design
 
 ## Reference findings and current gaps
 
-| Interaction | Claude Code | Codex CLI | GoCode on the review branch |
+| Interaction | Claude Code | Codex CLI | GoCode before this PR |
 |---|---|---|---|
 | Drafting | Multiline entry, history search and external editor | Composer recall and transient menus | Multiline rune buffer, Alt+arrow history, slash completion |
 | Reading during execution | Terminal interaction and transcript controls | Fullscreen pins the composer and offers Ctrl+End | Wheel and page keys move through an anchored transcript. Returning to the tail takes repeated page presses. |
@@ -14,6 +14,20 @@ Claude documents shell-dependent multiline shortcuts. Show the bindings that the
 Codex routes input to the focused surface before handling global commands. GoCode should retain approval and picker priority when adding transcript shortcuts. [Composer source](https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/mod.rs) · [CLI features](https://developers.openai.com/codex/cli/features/)
 
 Users report losing their reading position while drafting and visible cursor movement under streaming load. Test typing while detached from the tail and scrolling under output. [Reading while drafting](https://github.com/openai/codex/issues/28828) · [Streaming jank](https://github.com/openai/codex/issues/11063)
+
+## What changed on the review branch
+
+| Before | Current behavior |
+|---|---|
+| Page repeatedly to reach the tail | Ctrl+End follows the latest output. Ctrl+F finds earlier transcript lines. |
+| Recall prompts one at a time | Ctrl+R searches session prompts. Ctrl+G opens the draft in an external editor. |
+| Type workspace paths manually | @ searches directory entries asynchronously and inserts a path. Native reads load contents when needed. |
+| Review the full replacement text | The popup leads with a replacement hunk, line counts and an explicit decision. |
+| Session list shows IDs and times | The first prompt supplies a readable preview when available in the bounded read. |
+
+Developers described valuing inline diff review while finding fullscreen mouse capture and lost scrollback frustrating during long sessions. Others reported flicker in tmux or SSH. These are individual reports. GoCode retains the docked composer, offers a plain transcript on exit, and exposes Ctrl+L to repaint a damaged screen. [Selection and scrollback discussion](https://www.reddit.com/r/ClaudeCode/comments/1uqd3af/claude_code_cli_terminal_change/) · [Flicker report](https://www.reddit.com/r/ClaudeCode/comments/1qfpugq/fix_for_claude_code_terminal_flickering/) · [Claude Code redraw shortcut](https://code.claude.com/docs/en/interactive-mode)
+
+OpenCode supports attaching a file range, editing prompts externally and separate steering and queue controls. GoCode inserts a path reference and uses its existing native read boundary to bound fetched content. Enter during execution leaves the next draft editable. [OpenCode TUI reference](https://opencode.ai/docs/cli/tui/)
 
 ## Layout studies
 

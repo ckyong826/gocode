@@ -485,6 +485,9 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.editingDraft {
 			return m, nil
 		}
+		if msg.Type == tea.KeyCtrlL {
+			return m, tea.ClearScreen
+		}
 		m.draftNotice = ""
 		if m.picker != nil {
 			return m.pickerKey(msg)
