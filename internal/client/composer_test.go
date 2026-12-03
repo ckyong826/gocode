@@ -879,3 +879,54 @@ func TestApprovalFrameShowsExactPayloadAndChoiceFocus(t *testing.T) {
 		t.Fatal("selection not confirmed")
 	}
 }
+
+func TestApprovalResizeRequiresFreshReview(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   string
+		choice string
+	}{
+		{"shell", `{"command":"` + strings.Repeat("echo x && ", 120) + `true"}`, "1"},
+		{"edit", `{"path":"a.txt","old_text":"old","new_text":"` + strings.Repeat("replacement ", 120) + `"}`, "4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &approvalRequest{ctx: context.Background(), reply: make(chan bool, 1), Call: provider.ToolCall{Name: tc.name, ArgumentsJSON: tc.args}}
+			m := &terminalModel{approval: r, width: 24, height: 8}
+			for m.approvalPage < m.approvalPages()-1 {
+				key(m, tea.KeyPgDown)
+			}
+			typeText(m, tc.choice)
+			if m.approvalChoice == "" || m.approvalPage == 0 {
+				t.Fatal("fixture must have a selected decision on a later page")
+			}
+			page, choice := m.approvalPage, m.approvalChoice
+			m.Update(tea.WindowSizeMsg{Width: 24, Height: 8})
+			if m.approvalPage != page || m.approvalChoice != choice {
+				t.Fatal("unchanged viewport reset review")
+			}
+			m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+			if m.approvalPage != 0 || m.approvalChoice != "" || m.approvalPages() < 2 {
+				t.Fatal("changed pagination must restart review and clear confirmation")
+			}
+			key(m, tea.KeyEnter)
+			select {
+			case <-r.reply:
+				t.Fatal("resize allowed an unreviewed request")
+			default:
+			}
+			for m.approvalPage < m.approvalPages()-1 {
+				key(m, tea.KeyPgDown)
+			}
+			typeText(m, tc.choice)
+			key(m, tea.KeyEnter)
+			select {
+			case allowed := <-r.reply:
+				if !allowed {
+					t.Fatal("reviewed request denied")
+				}
+			default:
+				t.Fatal("reviewed request not confirmed")
+			}
+		})
+	}
+}
