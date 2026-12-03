@@ -8,7 +8,7 @@ CI builds only after the normal Windows/Linux and isolated evaluator jobs pass. 
 
 The script creates a ZIP on Windows or tar.gz on Linux, writes a SHA-256 checksum, extracts to a path with spaces, and verifies the extracted executable's exact version, commit, and help without provider credentials. GitHub Actions retains candidates for 14 days. These are CI artifacts, not published releases. Checksums detect corruption; they are not signatures. -trimpath and pinned dependencies make the build procedure repeatable, not a proof of bit-identical builds across toolchains.
 
-To reproduce on the corresponding native amd64 platform (PowerShell 7 and Go installed), from a clean checkout:
+To reproduce on the corresponding native amd64 platform (PowerShell 7 and the exact Go compiler specified in `.go-version` installed), from a clean checkout:
 
 ```powershell
 $rev = git rev-parse HEAD
