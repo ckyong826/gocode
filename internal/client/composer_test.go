@@ -300,3 +300,25 @@ func TestMainViewFitsTerminalRows(t *testing.T) {
 		t.Fatalf("rendered %d rows in a %d-row terminal", rows, m.height)
 	}
 }
+
+func TestApprovalRequiresExplicitChoiceBeforeEnter(t *testing.T) {
+	for _, choice := range []tea.KeyType{tea.KeyLeft, tea.KeyRight} {
+		r := &approvalRequest{ctx: context.Background(), reply: make(chan bool, 1)}
+		m := &terminalModel{approval: r, width: 80, height: 24}
+		key(m, tea.KeyEnter)
+		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y"), Paste: true})
+		key(m, choice)
+		if m.approval == nil {
+			t.Fatal("approval resolved before confirmation")
+		}
+		key(m, tea.KeyEnter)
+		select {
+		case allow := <-r.reply:
+			if allow != (choice == tea.KeyLeft) {
+				t.Fatal("wrong approval decision")
+			}
+		default:
+			t.Fatal("confirmation missing")
+		}
+	}
+}

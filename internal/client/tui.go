@@ -25,40 +25,41 @@ const maxInputBytes = 64 << 10
 const maxDisplayRunes = 128 << 10
 
 type terminalModel struct {
-	ctx           context.Context
-	cfg           config
-	p             provider.Provider
-	session       *session
-	run           *runHandle
-	approval      *approvalRequest
-	input         []rune
-	cursor        int
-	undo, redo    []draftSnapshot
-	inputHistory  []string
-	historyIndex  int
-	historyDraft  string
-	historyCursor int
-	menuIndex     int
-	menuDismissed bool
-	transcript    transcript
-	pendingText   strings.Builder
-	verbose       bool
-	activity      string
-	started       time.Time
-	frame         int
-	blink         bool
-	width         int
-	height        int
-	scroll        int // One-based top row when scrolled; zero follows the tail.
-	approvalPage  int
-	contextBytes  int
-	usage         provider.Usage
-	quitting      bool
-	cancelling    bool
-	err           error
-	io            *localIO
-	preview       approvalPreview
-	picker        *sessionPicker
+	ctx            context.Context
+	cfg            config
+	p              provider.Provider
+	session        *session
+	run            *runHandle
+	approval       *approvalRequest
+	input          []rune
+	cursor         int
+	undo, redo     []draftSnapshot
+	inputHistory   []string
+	historyIndex   int
+	historyDraft   string
+	historyCursor  int
+	menuIndex      int
+	menuDismissed  bool
+	transcript     transcript
+	pendingText    strings.Builder
+	verbose        bool
+	activity       string
+	started        time.Time
+	frame          int
+	blink          bool
+	width          int
+	height         int
+	scroll         int // One-based top row when scrolled; zero follows the tail.
+	approvalPage   int
+	approvalChoice string
+	contextBytes   int
+	usage          provider.Usage
+	quitting       bool
+	cancelling     bool
+	err            error
+	io             *localIO
+	preview        approvalPreview
+	picker         *sessionPicker
 }
 
 type nextEvent struct {
@@ -375,7 +376,7 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.event.approval.ctx.Err() != nil {
 				return m, receiveEvent(m.run)
 			}
-			m.approval, m.approvalPage = msg.event.approval, 0
+			m.approval, m.approvalPage, m.approvalChoice = msg.event.approval, 0, ""
 			m.activity = "Awaiting approval"
 			m.transcript.updateTool(m.approval.Call.ID, func(x *toolDisplay) { x.status = "awaiting approval" })
 		} else {
@@ -467,6 +468,19 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		if m.approval != nil {
+			if msg.Paste {
+				return m, nil
+			}
+			switch key {
+			case "left":
+				m.approvalChoice = "y"
+				return m, nil
+			case "right":
+				m.approvalChoice = "n"
+				return m, nil
+			case "enter":
+				key = m.approvalChoice
+			}
 			switch key {
 			case "up", "pgup":
 				m.approvalPage = max(0, m.approvalPage-1)
@@ -694,9 +708,18 @@ func (m *terminalModel) approvalPopup() []string {
 	from := min(len(lines), page*n)
 	result := []string{renderHeader(fmt.Sprintf("Approval required · %d/%d", page+1, m.approvalPages()), width)}
 	result = append(result, lines[from:min(len(lines), from+n)]...)
-	hint := "y allow · n deny · Esc cancel"
+	hint := "← Allow once   Deny →"
+	if m.approvalChoice == "y" {
+		hint = "[Allow once]   Deny"
+	} else if m.approvalChoice == "n" {
+		hint = " Allow once   [Deny]"
+	}
 	if page < m.approvalPages()-1 {
-		hint = "PgDn review · n deny"
+		if m.approvalChoice == "n" {
+			hint = "PgDn review · [Deny] Enter confirm"
+		} else {
+			hint = "PgDn review · n deny"
+		}
 	}
 	result = append(result, renderFooter(hint, width))
 	return result
@@ -725,7 +748,7 @@ func (m *terminalModel) View() string {
 	layout := m.conversationLayout()
 	footer := "Enter send · / commands · Alt+↑↓ history · Ctrl+O details"
 	if m.approval != nil {
-		footer = "PgUp/PgDn review · y allow · n deny"
+		footer = "y/n decide · ←→ select · Enter confirm · PgUp/PgDn review"
 	} else if len(layout.menu) != 0 {
 		footer = "↑↓ select · Tab/Enter complete · Esc close"
 	} else if m.run != nil {
