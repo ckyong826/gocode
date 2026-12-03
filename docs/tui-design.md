@@ -104,3 +104,7 @@ In two 80×24 Linux PTY sessions, the production TUI ran the native read and sea
 ### Shell decisions, draft input and resize
 
 Two offline Linux PTYs exercised a compound shell command under default permissions. Both displayed approval before execution. After approval, stdout showed started while the command was still running. Resizing from 100×32 to 62×22 and typing next draft during a two-second delay preserved input through completion. The transcript showed exit 7 and stderr: diagnostic. The denial session returned permission denied to the scripted provider. Both fixtures exited successfully. Reproduce with the shell and shell-deny fixture modes and prompt shell.
+
+### Cancel after large shell output
+
+The Linux PTY shell-cancel fixture requests a command that prints 20,000 numbered lines, sleeps for ten seconds, then writes a file. After approval, the compact transcript displayed stdout. The composer accepted a next-turn draft while the command was active. Escape returned the interface to idle in 16 ms in this run, displaying run.cancelled and an interrupted tool status. Ctrl+C cleared the draft and /exit succeeded. The fixture checked that the original file contents remained intact at exit and the scripted provider received exactly one request. This single timing includes terminal rendering in the local Linux container.

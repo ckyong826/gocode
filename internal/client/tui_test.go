@@ -270,7 +270,7 @@ func TestC028_LocalIODoesNotBlockUpdate(t *testing.T) {
 // Bubble Tea input, rendering, tool approval and persistence without credentials.
 func TestInteractiveWriteFixture(t *testing.T) {
 	mode := os.Getenv("GOCODE_PTY_WRITE_FIXTURE")
-	if mode != "1" && mode != "deny" && mode != "search" && mode != "read" && mode != "shell" && mode != "shell-deny" {
+	if mode != "1" && mode != "deny" && mode != "search" && mode != "read" && mode != "shell" && mode != "shell-deny" && mode != "shell-cancel" {
 		t.Skip("requires interactive PTY")
 	}
 	home, root := t.TempDir(), t.TempDir()
@@ -284,6 +284,13 @@ func TestInteractiveWriteFixture(t *testing.T) {
 	defer s.Close()
 	var p *scripted.Sequence
 	switch mode {
+	case "shell-cancel":
+		reg, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := provider.ToolCall{ID: "sh", Name: "shell", ArgumentsJSON: `{"command":"seq 1 20000; sleep 10; echo unexpected > a.txt"}`}
+		p = scripted.NewSequence(toolCallTurn(call, reg.Definitions()))
 	case "shell", "shell-deny":
 		call := provider.ToolCall{ID: "sh", Name: "shell", ArgumentsJSON: `{"command":"echo started; sleep 2; echo diagnostic >&2; exit 7"}`}
 		result := `{"stdout":"started\n","stderr":"diagnostic\n","exit_code":7,"truncated":false,"timed_out":false,"failure":"nonzero_exit"}`
