@@ -36,6 +36,7 @@ type runResult struct {
 type approvalRequest struct {
 	Call     provider.ToolCall
 	ctx      context.Context
+	reason   string
 	reply    chan bool
 	answered atomic.Bool
 }
@@ -117,6 +118,9 @@ func (r *runHandle) approve(ctx context.Context, call provider.ToolCall) (bool, 
 	case <-requestCtx.Done():
 		return false, requestCtx.Err()
 	case allow := <-request.reply:
+		if !allow && request.reason != "" {
+			return false, tool.DenialReason(request.reason)
+		}
 		return allow, requestCtx.Err()
 	}
 }

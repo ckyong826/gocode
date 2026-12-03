@@ -158,3 +158,118 @@ func TestC030_ToolDisplayBounded(t *testing.T) {
 		t.Fatal("active tool display exceeded budget or disappeared")
 	}
 }
+
+func TestShellDiagnosticsKeepFinalErrorAndReportOnlyKnownExit(t *testing.T) {
+	for _, tc := range []struct{ content, want, absent string }{
+		{`{"exit_code":7,"stderr":"phase one\nphase two\nphase three\nphase four\npermission denied"}`, "permission denied", "phase one"},
+		{`{"exit_code":-1,"failure":"launch"}`, "launch", "exit -1"},
+		{`{"message":"could not start"}`, "could not start", "exit 0"},
+	} {
+		var tr transcript
+		tr.requestTool(provider.ToolCall{ID: "cmd", Name: "shell", ArgumentsJSON: `{"command":"go test"}`})
+		tr.finishTool("cmd", "failed", tc.content)
+		got := tr.entries[0].execution.render(false)
+		if !strings.Contains(got, tc.want) || strings.Contains(got, tc.absent) {
+			t.Fatalf("unexpected diagnostic: %s", got)
+		}
+	}
+}
+
+func TestTerminalPalettePreservesCodeAcrossProfiles(t *testing.T) {
+	prevProfile, prevDark := lipgloss.ColorProfile(), lipgloss.HasDarkBackground()
+	t.Cleanup(func() { lipgloss.SetColorProfile(prevProfile); lipgloss.SetHasDarkBackground(prevDark) })
+	for _, profile := range []termenv.Profile{termenv.TrueColor, termenv.ANSI256, termenv.Ascii} {
+		var light string
+		for _, dark := range []bool{false, true} {
+			lipgloss.SetColorProfile(profile)
+			lipgloss.SetHasDarkBackground(dark)
+			var tr transcript
+			tr.add(entryAnswer, "```go\nfunc hello() {}\n```")
+			raw := strings.Join(tr.lines(48, false), "\n")
+			if profile == termenv.Ascii && raw != ansi.Strip(raw) {
+				t.Fatalf("monochrome code emitted terminal styling: %q", raw)
+			}
+			if !strings.Contains(ansi.Strip(raw), "func hello() {}") {
+				t.Fatalf("code lost: %q", raw)
+			}
+			if dark && profile != termenv.Ascii && light == raw {
+				t.Fatalf("identical profile %v: %q", profile, raw)
+			}
+			if !dark {
+				light = raw
+			}
+		}
+	}
+}
+
+func TestNativeToolRowsSummarizeSuccessfulResults(t *testing.T) {
+	for _, tc := range []struct {
+		name, args, result, action, summary, hidden string
+	}{
+		{"read", `{"path":"internal/client/tui.go"}`, "package client\nfunc run() {}\n", "Read internal/client/tui.go", "Read 2 lines", "package client"},
+		{"read", `{"path":"empty.txt"}`, "", "Read empty.txt", "Read 0 lines", ""},
+		{"list", `{"path":"."}`, "file \"main.go\"\ndirectory \"internal\"\n[listing truncated]\n", "List .", "Listed 2 entries · listing truncated", "main.go"},
+		{"search", `{"path":"internal","query":"func"}`, "a.go:1: func a() {}\nb.go:2: func b() {}\n", `Search "func" in internal`, "Found 2 matching lines", "a.go:1"},
+		{"search", `{"path":".","query":"missing"}`, "No matches in searched text files.\n[search truncated; narrow directory or query]\n", `Search "missing" in .`, "Found 0 matching lines · search truncated", "No matches in searched text files."},
+		{"write", `{"path":"a.txt","content":"hello"}`, "file written", "Write a.txt", "File written", ""},
+		{"edit", `{"path":"a.txt","old_text":"hello","new_text":"world"}`, "file edited", "Edit a.txt", "File edited", ""},
+	} {
+		t.Run(tc.name+"/"+tc.summary, func(t *testing.T) {
+			var tr transcript
+			tr.requestTool(provider.ToolCall{ID: "call", Name: tc.name, ArgumentsJSON: tc.args})
+			before := ansi.Strip(strings.Join(tr.lines(100, false), "\n"))
+			if !strings.Contains(before, "● "+tc.action) || !strings.Contains(before, "requested") {
+				t.Fatalf("missing pending action: %q", before)
+			}
+			tr.finishTool("call", "succeeded", tc.result)
+			compact := ansi.Strip(strings.Join(tr.lines(100, false), "\n"))
+			if len(tr.entries) != 1 || !strings.Contains(compact, "● "+tc.action) || !strings.Contains(compact, "└ "+tc.summary) {
+				t.Fatalf("unexpected completed action: %q", compact)
+			}
+			if tc.hidden != "" && strings.Contains(compact, tc.hidden) {
+				t.Fatalf("compact row leaked verbose result: %q", compact)
+			}
+			details := ansi.Strip(strings.Join(tr.lines(100, true), "\n"))
+			if !strings.Contains(details, "arguments: ") || (tc.hidden != "" && !strings.Contains(details, tc.hidden)) {
+				t.Fatalf("details lost original data: %q", details)
+			}
+			for _, line := range tr.lines(18, true) {
+				if ansi.StringWidth(line) > 18 {
+					t.Fatalf("tool row exceeds narrow width: %q", line)
+				}
+			}
+		})
+	}
+}
+
+func TestToolRowsKeepDenialsFailuresAndUnknownResultsVisible(t *testing.T) {
+	for _, tc := range []struct{ name, status, content, want string }{
+		{"read", "failed", "file not found", "file not found"},
+		{"edit", "denied", "permission denied: preserve user changes", "preserve user changes"},
+		{"read", "cancelled", "", "cancelled"},
+		{"custom", "succeeded", "custom result", "custom result"},
+	} {
+		var tr transcript
+		tr.requestTool(provider.ToolCall{ID: "call", Name: tc.name, ArgumentsJSON: `{"path":"a.txt"}`})
+		tr.finishTool("call", tc.status, tc.content)
+		got := ansi.Strip(strings.Join(tr.lines(80, false), "\n"))
+		if !strings.Contains(got, tc.want) || !strings.Contains(got, tc.status) || strings.Contains(got, "Read 0 lines") {
+			t.Fatalf("unexpected outcome: %q", got)
+		}
+	}
+}
+
+func TestRunRowReplacesLiveOutputAndRetainsFailure(t *testing.T) {
+	var tr transcript
+	tr.requestTool(provider.ToolCall{ID: "run", Name: "shell", ArgumentsJSON: `{"command":"go test ./..."}`})
+	tr.toolOutput(tool.OutputDelta{CallID: "run", Stream: "stdout", Text: "temporary output"})
+	live := ansi.Strip(strings.Join(tr.lines(80, false), "\n"))
+	if !strings.Contains(live, "● Run go test ./...") || !strings.Contains(live, "running") || !strings.Contains(live, "temporary output") {
+		t.Fatalf("unexpected running row: %q", live)
+	}
+	tr.finishTool("run", "failed", `{"stdout":"test finished","stderr":"failure detail","exit_code":1}`)
+	done := ansi.Strip(strings.Join(tr.lines(80, false), "\n"))
+	if len(tr.entries) != 1 || !strings.Contains(done, "failed · exit 1") || !strings.Contains(done, "stderr: failure detail") || strings.Contains(done, "temporary output") {
+		t.Fatalf("unexpected final row: %q", done)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,22 @@ import (
 	"github.com/ckyong826/gocode/internal/provider/scripted"
 	"github.com/ckyong826/gocode/internal/tool"
 )
+
+func BenchmarkConversationFrameLargeDraft(b *testing.B) {
+	m := &terminalModel{width: 90, height: 28, input: []rune(strings.Repeat("context ", 7500))}
+	m.cursor = len(m.input)
+	for i := range 500 {
+		m.appendLog(fmt.Sprintf("activity %d", i))
+	}
+	m.View()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if len(m.View()) == 0 {
+			b.Fatal("empty frame")
+		}
+	}
+}
 
 func TestConversationScrollKeepsDraftAndPosition(t *testing.T) {
 	m := &terminalModel{width: 80, height: 12, input: []rune("draft"), cursor: 3,
@@ -55,6 +72,35 @@ func TestConversationScrollKeepsDraftAndPosition(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyUp, Alt: true})
 	if string(m.input) != "previous prompt" || m.scroll != 0 {
 		t.Fatal("Alt+Up should recall a prompt without scrolling")
+	}
+}
+
+func TestWheelAnchorDuringStreamedMarkdown(t *testing.T) {
+	m := &terminalModel{width: 64, height: 18, run: &runHandle{}}
+	stream := func(text string) {
+		m.Update(nextEvent{run: m.run, event: clientEvent{agent: agent.AgentEvent{Type: agent.TextDelta, Text: text}}})
+		m.Update(spinnerTick{run: m.run})
+	}
+	var list strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&list, "- Item %02d\n", i)
+	}
+	stream(list.String())
+	m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelUp})
+	before := m.conversationLayout()
+	top := before.lines[before.start]
+	typeText(m, "next draft")
+	stream("\n```go\nfunc main() {\n")
+	stream("}\n```\n\nFinished.")
+	after := m.conversationLayout()
+	if after.lines[after.start] != top || m.scroll == 0 {
+		t.Fatal("stream moved the first visible list item")
+	}
+	for range 12 {
+		m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelDown})
+	}
+	if m.scroll != 0 || !strings.Contains(m.View(), "Finished.") || string(m.input) != "next draft" {
+		t.Fatal("wheel did not restore the latest response with the draft intact")
 	}
 }
 
@@ -131,8 +177,8 @@ func TestC016_TUIMultilineCommandsAndCancel(t *testing.T) {
 	}
 	m.input, m.cursor = []rune("/help"), 5
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if m.run != nil || !strings.Contains(strings.Join(m.transcript.lines(80, true), "\n"), "/resume ID") {
-		t.Fatal("slash command reached agent")
+	if m.run != nil || !strings.Contains(strings.Join(m.transcript.lines(80, true), "\n"), "/resume [ID]") {
+		t.Fatal("/help should display local commands including the optional resume ID")
 	}
 	awaitLocalIO(t, m, m.command("/new"))
 	defer m.session.Close()
@@ -264,4 +310,65 @@ func TestC028_LocalIODoesNotBlockUpdate(t *testing.T) {
 		t.Fatal("cancelled I/O state not cleared")
 	}
 	close(release)
+}
+
+// Run the compiled client test binary directly in a terminal to exercise
+// Bubble Tea input, rendering, tool approval and persistence without credentials.
+func TestInteractiveWriteFixture(t *testing.T) {
+	mode := os.Getenv("GOCODE_PTY_WRITE_FIXTURE")
+	if mode != "1" && mode != "deny" && mode != "search" && mode != "read" && mode != "shell" && mode != "shell-deny" && mode != "shell-cancel" && mode != "feedback" {
+		t.Skip("requires interactive PTY")
+	}
+	home, root := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := createSession(filepath.Join(home, "sessions"), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var p *scripted.Sequence
+	switch mode {
+	case "feedback":
+		p = singleToolSequence(t, root, provider.ToolCall{ID: "w", Name: "write", ArgumentsJSON: `{"path":"a.txt","content":"new"}`}, "permission denied: inspect first", true)
+	case "shell-cancel":
+		reg, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := provider.ToolCall{ID: "sh", Name: "shell", ArgumentsJSON: `{"command":"seq 1 20000; sleep 10; echo unexpected > a.txt"}`}
+		if runtime.GOOS == "windows" {
+			call.ArgumentsJSON = `{"command":"1..20000; Start-Sleep -Seconds 45; Set-Content a.txt unexpected"}`
+		}
+		p = scripted.NewSequence(toolCallTurn(call, reg.Definitions()))
+	case "shell", "shell-deny":
+		call := provider.ToolCall{ID: "sh", Name: "shell", ArgumentsJSON: `{"command":"echo started; sleep 2; echo diagnostic >&2; exit 7"}`}
+		result := `{"stdout":"started\n","stderr":"diagnostic\n","exit_code":7,"truncated":false,"timed_out":false,"failure":"nonzero_exit"}`
+		if mode == "shell-deny" {
+			result = "permission denied"
+		}
+		p = singleToolSequence(t, root, call, result, true)
+	case "read":
+		p = singleToolSequence(t, root, provider.ToolCall{ID: "r", Name: "read", ArgumentsJSON: `{"path":"a.txt"}`}, "old", false)
+	case "search":
+		p = singleToolSequence(t, root, provider.ToolCall{ID: "s", Name: "search", ArgumentsJSON: `{"path":".","query":"old"}`}, "a.txt:1: old\n", false)
+	default:
+		p = writeSequence(t, root, mode == "1")
+	}
+	cfg := config{home: home, cwd: root, mode: tool.ModeDefault, model: "test", contextBytes: agent.DefaultContextBytes}
+	if err := runInteractive(context.Background(), cfg, p, s, os.Stdout); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Verify(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "a.txt"))
+	want := "old"
+	if mode == "1" {
+		want = "new"
+	}
+	if err != nil || string(data) != want {
+		t.Fatalf("file after decision: %q, %v", data, err)
+	}
 }

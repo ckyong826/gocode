@@ -306,8 +306,8 @@ func (s *session) Close() error {
 // Select latest session for this workspace by file modification time. Inspect
 // only the header; resume validates the entire selected session under lock.
 type sessionSummary struct {
-	id       string
-	modified time.Time
+	id, preview string
+	modified    time.Time
 }
 
 func listSessions(ctx context.Context, dir, root string) ([]sessionSummary, error) {
@@ -338,12 +338,22 @@ func listSessions(ctx context.Context, dir, root string) ([]sessionSummary, erro
 		}
 		data, err := io.ReadAll(io.LimitReader(f, 16<<10))
 		f.Close()
-		line, _, found := bytes.Cut(data, []byte{'\n'})
+		line, rest, found := bytes.Cut(data, []byte{'\n'})
 		r, decodeErr := decodeSessionRecord(line)
 		if err != nil || !found || decodeErr != nil || r.Kind != "header" || r.Workspace != root || r.ID != id {
 			continue
 		}
-		result = append(result, sessionSummary{id: id, modified: info.ModTime()})
+		summary := sessionSummary{id: id, modified: info.ModTime()}
+		if first, _, complete := bytes.Cut(rest, []byte{'\n'}); complete {
+			if record, err := decodeSessionRecord(first); err == nil && record.Kind == "begin" {
+				preview := []rune(strings.Join(strings.Fields(terminalText(record.Prompt)), " "))
+				summary.preview = string(preview[:min(100, len(preview))])
+			}
+		}
+		if name := loadSessionName(dir, id); name != "" {
+			summary.preview = name
+		}
+		result = append(result, summary)
 	}
 	sort.Slice(result, func(i, j int) bool {
 		if result[i].modified.Equal(result[j].modified) {
@@ -447,4 +457,35 @@ func uniqueRecordValue(d *json.Decoder, depth int) error {
 		_, err = d.Token()
 	}
 	return err
+}
+
+func saveSessionName(dir, id, name string) error {
+	f, err := os.CreateTemp(dir, ".rename-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.WriteString(name)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, id+".name"))
+}
+
+func loadSessionName(dir, id string) string {
+	path := filepath.Join(dir, id+".name")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || !privateMode(info) || info.Size() > 256 {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 257))
+	if err != nil || len(data) > 256 || !utf8.Valid(data) {
+		return ""
+	}
+	return strings.Join(strings.Fields(terminalText(string(data))), " ")
 }

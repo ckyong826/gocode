@@ -17,25 +17,25 @@ import (
 
 func writeSequence(t *testing.T, root string, approved bool) *scripted.Sequence {
 	t.Helper()
-	reg, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	u := provider.UserMessage("write")
 	c := provider.ToolCall{ID: "w", Name: "write", ArgumentsJSON: `{"path":"a.txt","content":"new"}`}
-	assistant := provider.Message{Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentToolCall, Call: c}}}
 	content := "permission denied"
 	if approved {
 		content = "file written"
 	}
-	result := provider.Message{Role: provider.RoleTool, Content: []provider.ContentBlock{{Kind: provider.ContentToolResult, Result: provider.ToolResult{CallID: c.ID, Content: content, IsError: !approved}}}}
+	return singleToolSequence(t, root, c, content, !approved)
+}
+
+func singleToolSequence(t *testing.T, root string, c provider.ToolCall, content string, isError bool) *scripted.Sequence {
+	t.Helper()
+	reg, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := provider.UserMessage(c.Name)
+	assistant := provider.Message{Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentToolCall, Call: c}}}
+	result := provider.Message{Role: provider.RoleTool, Content: []provider.ContentBlock{{Kind: provider.ContentToolResult, Result: provider.ToolResult{CallID: c.ID, Content: content, IsError: isError}}}}
 	return scripted.NewSequence(
-		scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{u}, Tools: reg.Definitions()}, Events: []provider.StreamEvent{
-			{Type: provider.EventToolCallStart, CallID: c.ID, Name: c.Name},
-			{Type: provider.EventToolArgumentsDelta, CallID: c.ID, Text: c.ArgumentsJSON},
-			{Type: provider.EventToolCallEnd, CallID: c.ID},
-			{Type: provider.EventResponseCompleted, FinishReason: provider.FinishToolCalls},
-		}},
+		toolCallTurn(c, reg.Definitions()),
 		scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{u, assistant, result}, Tools: reg.Definitions()}, Events: []provider.StreamEvent{
 			{Type: provider.EventTextDelta, Text: "done"},
 			{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop},
@@ -229,4 +229,13 @@ func TestC022_RuntimeLimitReleasesFullQueue(t *testing.T) {
 	if len(run.events) != cap(run.events) {
 		t.Fatal("test did not reach full queue")
 	}
+}
+
+func toolCallTurn(c provider.ToolCall, tools []provider.ToolDefinition) scripted.Turn {
+	return scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage(c.Name)}, Tools: tools}, Events: []provider.StreamEvent{
+		{Type: provider.EventToolCallStart, CallID: c.ID, Name: c.Name},
+		{Type: provider.EventToolArgumentsDelta, CallID: c.ID, Text: c.ArgumentsJSON},
+		{Type: provider.EventToolCallEnd, CallID: c.ID},
+		{Type: provider.EventResponseCompleted, FinishReason: provider.FinishToolCalls},
+	}}
 }

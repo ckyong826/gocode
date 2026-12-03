@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,6 +124,16 @@ func (p *Provider) Stream(ctx context.Context, req provider.CompletionRequest) (
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			value := strings.TrimSpace(resp.Header.Get("Retry-After"))
+			if seconds, err := strconv.ParseUint(value, 10, 64); err == nil {
+				return nil, fmt.Errorf("model rate limit (HTTP 429); retry after %d seconds", seconds)
+			}
+			if when, err := http.ParseTime(value); err == nil {
+				return nil, fmt.Errorf("model rate limit (HTTP 429); retry at %s", when.UTC().Format(time.RFC3339))
+			}
+			return nil, errors.New("model rate limit (HTTP 429)")
+		}
 		return nil, fmt.Errorf("model HTTP status %d", resp.StatusCode)
 	}
 	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))

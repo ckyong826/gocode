@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/glamour/styles"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 )
 
 type entryKind uint8
@@ -25,6 +26,7 @@ type transcriptEntry struct {
 	kind         entryKind
 	text         []rune
 	cache        []string
+	startRow     int
 	cacheWidth   int
 	cacheVerbose bool
 	execution    *toolDisplay
@@ -92,7 +94,17 @@ func safeStyled(text string) string {
 func (t *transcript) lines(width int, verbose bool) []string {
 	width = max(12, width)
 	if t.renderer == nil {
-		style := styles.DarkStyleConfig
+		style := styles.LightStyleConfig
+		theme := "github"
+		if lipgloss.HasDarkBackground() {
+			style = styles.DarkStyleConfig
+			theme = "dracula"
+		}
+		// Named themes avoid Glamour registering both palettes under one global name.
+		style.CodeBlock.Chroma = nil
+		if lipgloss.ColorProfile() != termenv.Ascii {
+			style.CodeBlock.Theme = theme
+		}
 		style.Document = glamouransi.StyleBlock{}
 		for _, heading := range []*glamouransi.StyleBlock{&style.H1, &style.H2, &style.H3, &style.H4, &style.H5, &style.H6} {
 			*heading = glamouransi.StyleBlock{}
@@ -112,15 +124,19 @@ func (t *transcript) lines(width int, verbose bool) []string {
 			(e.kind == entryUser || e.kind == entryAnswer || t.entries[i-1].kind == entryAnswer) {
 			result = append(result, "")
 		}
+		e.startRow = len(result)
 		result = append(result, e.cache...)
 	}
 	return result
 }
 
 var (
-	headingStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("78"))
-	mutedStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
-	inputStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("78"))
+	removedStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "124", Dark: "210"})
+	addedStyle   = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "28", Dark: "114"})
+	accentColor  = lipgloss.AdaptiveColor{Light: "22", Dark: "78"}
+	headingStyle = lipgloss.NewStyle().Bold(true).Foreground(accentColor)
+	mutedStyle   = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "240", Dark: "248"})
+	inputStyle   = lipgloss.NewStyle().Foreground(accentColor)
 )
 
 func renderHeader(s string, width int) string {
@@ -154,7 +170,21 @@ func (t *transcript) render(e *transcriptEntry, width int, verbose bool) []strin
 	case entryUser:
 		return styleLines(headingStyle, wrapLines("› "+text, width))
 	case entryTool:
-		return styleLines(mutedStyle, wrapLines(e.execution.render(verbose), width))
+		lines := wrapLines(e.execution.render(verbose), width)
+		if len(lines) == 0 {
+			return lines
+		}
+		styleLines(mutedStyle, lines[1:])
+		status, _, _ := strings.Cut(e.execution.status, " · ")
+		switch status {
+		case "succeeded":
+			lines[0] = headingStyle.Render(lines[0])
+		case "failed", "error", "denied", "cancelled", "interrupted":
+			lines[0] = removedStyle.Bold(true).Render(lines[0])
+		default:
+			lines[0] = lipgloss.NewStyle().Bold(true).Render(lines[0])
+		}
+		return lines
 	}
 	return wrapLines(text, width)
 }

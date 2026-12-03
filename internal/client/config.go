@@ -18,20 +18,21 @@ import (
 )
 
 type config struct {
-	dialect      openai.Dialect
-	model        string
-	key          string
-	cwd          string
-	mode         tool.Mode
-	prompt       string
-	home         string
-	resume       string
-	latest       bool
-	contextBytes int
-	history      []provider.Message
-	instructions string
-	thinking     bool
-	startupCheck func(context.Context, string) string
+	dialect         openai.Dialect
+	model           string
+	key             string
+	cwd             string
+	mode            tool.Mode
+	prompt          string
+	home            string
+	resume          string
+	latest          bool
+	printTranscript bool
+	contextBytes    int
+	history         []provider.Message
+	instructions    string
+	thinking        bool
+	startupCheck    func(context.Context, string) string
 }
 
 type localSettings struct {
@@ -113,6 +114,7 @@ func parseConfig(args []string, getenv func(string) string, diagnostics io.Write
 	resume := flags.String("resume", "", "resume session by ID")
 	latest := flags.Bool("continue", false, "resume latest workspace session")
 	contextBytes := flags.Int("context-bytes", budget, "normalized request byte limit")
+	printTranscript := flags.Bool("print-transcript", false, "print the retained conversation to terminal scrollback after interactive exit")
 	thinking := flags.Bool("thinking", settings.Thinking, "enable DeepSeek provider reasoning")
 	flags.Usage = func() {
 		fmt.Fprintln(diagnostics, "Usage: gocode [--cwd dir] [options] [prompt]")
@@ -134,7 +136,7 @@ func parseConfig(args []string, getenv func(string) string, diagnostics io.Write
 		return config{}, errors.New("invalid context byte budget")
 	}
 	cfg := config{dialect: openai.Dialect(*selected), model: *model, mode: tool.Mode(*mode), prompt: prompt,
-		home: home, resume: *resume, latest: *latest, contextBytes: *contextBytes, thinking: *thinking}
+		home: home, resume: *resume, latest: *latest, printTranscript: *printTranscript, contextBytes: *contextBytes, thinking: *thinking}
 	cfg.key, err = cfg.dialect.ResolveAPIKey(getenv)
 	if err != nil {
 		return config{}, err
