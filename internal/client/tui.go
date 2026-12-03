@@ -252,6 +252,16 @@ func (m *terminalModel) command(text string) tea.Cmd {
 	switch lookupSlash(command) {
 	case slashHelp:
 		m.appendLog(slashHelpText())
+	case slashPermissions:
+		switch arg {
+		case "":
+			m.appendLog(fmt.Sprintf("Exact-action session approvals: %d. Use /permissions clear to revoke all.", len(m.sessionGrants)))
+		case "clear":
+			m.sessionGrants = nil
+			m.appendLog("All session approvals revoked.")
+		default:
+			m.appendLog("Usage: /permissions [clear]")
+		}
 	case slashNew, slashResume:
 		if command == "/resume" && arg == "" {
 			dir, root := filepath.Join(m.cfg.home, "sessions"), m.cfg.cwd

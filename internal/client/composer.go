@@ -20,6 +20,7 @@ const (
 	slashRename
 	slashStatus
 	slashDetails
+	slashPermissions
 	slashExit
 )
 
@@ -37,6 +38,7 @@ var slashCommands = []slashCommand{
 	{slashThinking, "/thinking", "/thinking [on|off]", "Configure DeepSeek reasoning"},
 	{slashStatus, "/status", "/status", "Show workspace, model and context"},
 	{slashDetails, "/details", "/details", "Toggle expanded tool output"},
+	{slashPermissions, "/permissions", "/permissions [clear]", "Count or revoke session approvals"},
 	{slashExit, "/exit", "/exit", "Exit GoCode"},
 }
 

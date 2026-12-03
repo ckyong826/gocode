@@ -21,6 +21,21 @@ func key(m *terminalModel, k tea.KeyType) {
 	m.Update(tea.KeyMsg{Type: k})
 }
 
+func TestPermissionsClearRequiresExplicitArgument(t *testing.T) {
+	id := [32]byte{1}
+	m := &terminalModel{sessionGrants: map[[32]byte]bool{id: true}}
+	for _, command := range []string{"/permissions", "/permissions typo"} {
+		m.command(command)
+		if !m.sessionGrants[id] {
+			t.Fatalf("%s revoked an approval", command)
+		}
+	}
+	m.command("/permissions clear")
+	if m.sessionGrants[id] {
+		t.Fatal("approval survived revocation")
+	}
+}
+
 func typeText(m *terminalModel, text string) {
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(text)})
 }
