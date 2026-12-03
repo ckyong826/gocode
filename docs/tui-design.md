@@ -112,3 +112,7 @@ The Linux PTY shell-cancel fixture requests a command that prints 20,000 numbere
 ### Offline provider and post-exit transcript
 
 The Linux CLI ran with container networking disabled, a fixture API key and an unreachable proxy. Submitting offline prompt ended with run.failed and open model stream: model HTTP request failed. The idle composer immediately accepted a second draft. After clearing it and exiting with --print-transcript, the PTY emitted the submitted prompt and provider error after the alternate-screen exit sequence. The unsent draft was absent from this plain transcript. No provider charges were incurred. The observed generic failure hint was subsequently revised to expose Alt+Up prompt recall for manual retry.
+
+### Clean Windows branch verification
+
+At commit b248caa, exported the Git tree into a temporary directory, compiled all 14 package test binaries for windows/amd64, and executed them natively from their package directories. All passed. The evaluation package also invokes go as a subprocess and passed after supplying the matching portable Go 1.25.14 Windows toolchain. This run excluded the local mascot edits and untracked binary. Interactive fixtures are opt-in and verified separately.
