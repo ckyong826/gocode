@@ -78,14 +78,17 @@ func (s nativeCredentialStore) remove(d openai.Dialect) error {
 }
 
 type limitedSecretOutput struct {
-	bytes.Buffer
+	buf      bytes.Buffer
 	exceeded bool
 }
+
+func (b *limitedSecretOutput) Bytes() []byte { return b.buf.Bytes() }
+func (b *limitedSecretOutput) Len() int     { return b.buf.Len() }
 
 func (b *limitedSecretOutput) Write(p []byte) (int, error) {
 	if b.Len()+len(p) > 4096 {
 		b.exceeded = true
 		return 0, errStoreUnavailable
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
