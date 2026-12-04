@@ -32,7 +32,7 @@ func resolveCredential(dialect openai.Dialect, sessionKey string, getenv func(st
 	})
 	if lookupErr != nil {
 		// Storage diagnostics may contain private OS or credential data.
-		return "", errors.New("cannot retrieve saved provider credential")
+		return "", errors.New("cannot retrieve saved provider credential; run gocode setup or use environment variables")
 	}
 	return key, err
 }
