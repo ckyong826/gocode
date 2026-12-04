@@ -162,7 +162,7 @@ func readConfigOptions(args []string, getenv func(string) string, diagnostics io
 	thinking := flags.Bool("thinking", settings.Thinking, "enable DeepSeek provider reasoning")
 	flags.Usage = func() {
 		fmt.Fprintln(diagnostics, "Usage: gocode [--cwd dir] [options] [prompt]")
-		fmt.Fprintln(diagnostics, "       gocode setup | login [provider] | logout [provider] | config [set model MODEL]")
+		fmt.Fprintln(diagnostics, "       gocode setup | login [provider] | logout [provider] | config [set model MODEL | test --allow-api-call]")
 		fmt.Fprintln(diagnostics, "       gocode update | gocode --version")
 		flags.PrintDefaults()
 		fmt.Fprintln(diagnostics, "Without a prompt, launch the interactive TUI. One-shot default mode denies writes and shell.")
