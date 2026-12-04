@@ -138,9 +138,6 @@ func readConfigOptions(args []string, getenv func(string) string, diagnostics io
 		providerName = string(openai.DialectOpenAI)
 	}
 	modelName := getenv("GOCODE_MODEL")
-	if modelName == "" && (settings.Provider == "" || settings.Provider == providerName) {
-		modelName = settings.Model
-	}
 	modeName := settings.Mode
 	if modeName == "" {
 		modeName = string(tool.ModeDefault)
@@ -194,8 +191,8 @@ func readConfigOptions(args []string, getenv func(string) string, diagnostics io
 			explicitModel = true
 		}
 	})
-	if !explicitModel && getenv("GOCODE_MODEL") == "" && *selected != providerName {
-		cfg.model = ""
+	if !explicitModel && modelName == "" && (settings.Provider == "" || settings.Provider == *selected) {
+		cfg.model = settings.Model
 	}
 	var explicitThinking bool
 	flags.Visit(func(f *flag.Flag) {

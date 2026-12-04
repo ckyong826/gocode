@@ -65,16 +65,10 @@ func manageConfig(ctx context.Context, args []string, out, diagnostics io.Writer
 			return err
 		}
 		if args[0] == "logout" {
-			if err := withSettingsLock(cfg.home, func(localSettings) error {
-				if err := store.remove(cfg.dialect); err != nil {
-					return errStoreUnavailable
-				}
-				return nil
-			}); err != nil {
-				return err
-			}
-			_, err := fmt.Fprintln(out, "Saved credential removed. Environment credentials are unchanged.")
-			return err
+			return logoutCredential(ctx, cfg.home, cfg.dialect, store, out)
+		}
+		if ciExecution(os.Getenv) {
+			return errors.New("login requires a non-CI interactive terminal")
 		}
 		choice, err := runSetupWizard(ctx, cfg, true, out)
 		if err != nil {
@@ -94,6 +88,9 @@ func manageConfig(ctx context.Context, args []string, out, diagnostics io.Writer
 }
 
 func configureStartup(ctx context.Context, cfg config, store credentialStore, out io.Writer) (config, error) {
+	if ciExecution(os.Getenv) {
+		return config{}, errors.New("setup requires a non-CI interactive terminal")
+	}
 	choice, err := runSetupWizard(ctx, cfg, false, out)
 	if err != nil {
 		return config{}, err
@@ -119,7 +116,7 @@ func configureStartup(ctx context.Context, cfg config, store credentialStore, ou
 }
 
 func testConnection(ctx context.Context, cfg config, store credentialStore, out io.Writer) error {
-	cfg, err := completeConfig(cfg, "", os.Getenv, terminalCredentialLookup(out, store))
+	cfg, err := completeConfig(cfg, "", os.Getenv, terminalCredentialLookup(out, store, true))
 	if err != nil {
 		return err
 	}
@@ -141,10 +138,38 @@ func testConnection(ctx context.Context, cfg config, store credentialStore, out 
 	return err
 }
 
-// Headless runs use explicit environment credentials, so they never open a
-// desktop keyring unlock dialog. Interactive runs may use the OS store.
-func terminalCredentialLookup(out io.Writer, store credentialStore) credentialLookup {
-	if !interactiveTerminal(out) {
+// Explicit logout is independent of model/workspace/settings validity.
+func logoutCredential(ctx context.Context, home string, d openai.Dialect, store credentialStore, out io.Writer) error {
+	if _, err := credentialTarget(home, d); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := withConfigLock(home, func() error {
+		if err := store.remove(d); err != nil {
+			return errStoreUnavailable
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(out, "Saved credential removed. Environment credentials are unchanged.")
+	return err
+}
+
+func ciExecution(getenv func(string) string) bool {
+	return strings.TrimSpace(getenv("CI")) != ""
+}
+
+// Execution intent and terminal capability are separate. A one-shot command
+// may be attached to a terminal, but it must never unlock a desktop keyring.
+func allowCredentialLookup(interactive, terminal, ci bool) bool {
+	return interactive && terminal && !ci
+}
+
+func terminalCredentialLookup(out io.Writer, store credentialStore, interactive bool) credentialLookup {
+	if !allowCredentialLookup(interactive, interactiveTerminal(out), ciExecution(os.Getenv)) {
 		return nil
 	}
 	return store.get

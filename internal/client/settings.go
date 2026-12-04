@@ -48,7 +48,7 @@ func validateSettings(s localSettings) error {
 
 // Serialize GoCode settings writers. A crash can leave a stale lock; remove
 // it only after confirming no configuration command is running.
-func withSettingsLock(home string, edit func(localSettings) error) error {
+func withConfigLock(home string, edit func() error) error {
 	if err := os.MkdirAll(home, 0700); err != nil {
 		return errors.New("cannot create configuration directory")
 	}
@@ -65,11 +65,18 @@ func withSettingsLock(home string, edit func(localSettings) error) error {
 	if err := lock.Close(); err != nil {
 		return errors.New("cannot close settings lock")
 	}
-	settings, err := loadSettings(home)
-	if err != nil {
-		return err
-	}
-	return edit(settings)
+	return edit()
+}
+
+// Credential recovery needs the same writer lock, but not valid preferences.
+func withSettingsLock(home string, edit func(localSettings) error) error {
+	return withConfigLock(home, func() error {
+		settings, err := loadSettings(home)
+		if err != nil {
+			return err
+		}
+		return edit(settings)
+	})
 }
 
 func updateSettings(home string, change func(*localSettings)) error {
