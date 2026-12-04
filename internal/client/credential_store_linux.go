@@ -83,7 +83,7 @@ type limitedSecretOutput struct {
 }
 
 func (b *limitedSecretOutput) Bytes() []byte { return b.buf.Bytes() }
-func (b *limitedSecretOutput) Len() int     { return b.buf.Len() }
+func (b *limitedSecretOutput) Len() int      { return b.buf.Len() }
 
 func (b *limitedSecretOutput) Write(p []byte) (int, error) {
 	if b.Len()+len(p) > 4096 {
