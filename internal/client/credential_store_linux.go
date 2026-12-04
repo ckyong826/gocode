@@ -37,10 +37,16 @@ func (s nativeCredentialStore) secretTool(d openai.Dialect, action, key string) 
 	if action == "store" {
 		cmd.Stdin = strings.NewReader(key)
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	var stdout, stderr limitedSecretOutput
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.WaitDelay = 2 * time.Second
+	err = cmd.Run()
+	out := stdout.Bytes()
 	defer clear(out)
+	defer clear(stderr.Bytes())
+	if stdout.exceeded || stderr.exceeded {
+		return "", errStoreUnavailable
+	}
 	if err != nil {
 		var exit *exec.ExitError
 		if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 1 && stderr.Len() == 0 && action != "store" {
@@ -69,4 +75,17 @@ func (s nativeCredentialStore) put(d openai.Dialect, key string) error {
 func (s nativeCredentialStore) remove(d openai.Dialect) error {
 	_, err := s.secretTool(d, "clear", "")
 	return err
+}
+
+type limitedSecretOutput struct {
+	bytes.Buffer
+	exceeded bool
+}
+
+func (b *limitedSecretOutput) Write(p []byte) (int, error) {
+	if b.Len()+len(p) > 4096 {
+		b.exceeded = true
+		return 0, errStoreUnavailable
+	}
+	return b.Buffer.Write(p)
 }
