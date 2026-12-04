@@ -21,3 +21,12 @@ OS credential storage protects against accidental plaintext exposure, not a mali
 ## Verification
 
 F001–F010 cover credential precedence, safe settings persistence, secure-store failure, session-only use, strict settings, masked wizard/cancellation, new-session provider switching and headless command dispatch. F011 is an explicitly opted-in native store round trip using synthetic keys: GOCODE_TEST_OS_CREDENTIALS=1 go test ./internal/client -run '^TestF011_' -count=1 -v. A passing fake store test is not proof of native OS behavior. Full CI, native-store round trip and actual terminal acceptance must be verified separately; existing environment-only eval behavior remains unchanged.
+
+## Review remediation
+
+- Resolve the final provider before selecting its saved model; explicit model flags and environment model overrides still win.
+- Implicit native credential lookup requires interactive execution, terminal capability and non-CI mode. One-shot requests attached to a terminal stay environment-only. Explicit setup/login reject CI.
+- Explicit provider logout needs only the configuration home and provider identity; it shares the writer lock without parsing unrelated settings. Provider login also uses that lock without re-reading preferences.
+- Propagate caller context through credential lookups and native operations. Confirmed writes use a cancellation-independent context to finish commit/rollback; Linux subprocesses remain time-bounded. Windows synchronous native calls cannot be interrupted after entering the OS.
+- Discard a newly created session on failed or cancelled provider switch before releasing its session lock. No previous history is deleted.
+- F012–F019 cover lookup eligibility, final-provider model precedence, rollback, failed switch cleanup, recovery logout, cancellation, fake HTTP connection probing and simulated restart. Native keyring round trips and actual terminal acceptance remain separate release gates.

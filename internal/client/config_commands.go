@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ckyong826/gocode/internal/agent"
+	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
 )
 
@@ -124,6 +125,11 @@ func testConnection(ctx context.Context, cfg config, store credentialStore, out 
 	if err != nil {
 		return err
 	}
+	return probeConnection(ctx, p, out)
+}
+
+// Reuse the real provider stream lifecycle, with a fake endpoint in tests.
+func probeConnection(ctx context.Context, p provider.Provider, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if _, err := fmt.Fprintln(out, "Testing provider connection (one short model request; charges may apply)."); err != nil {
@@ -134,7 +140,7 @@ func testConnection(ctx context.Context, cfg config, store credentialStore, out 
 	if err := agent.New(p).Run(ctx, "Reply OK.", func(agent.AgentEvent) {}); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(out, "Provider connection verified.")
+	_, err := fmt.Fprintln(out, "Provider connection verified.")
 	return err
 }
 

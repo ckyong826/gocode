@@ -53,7 +53,7 @@ On Windows, close GoCode before reinstalling, because Windows locks a running pr
 
 Open a terminal in your project and run `gocode`. On first launch without a usable configuration, GoCode opens a setup wizard: select OpenAI or DeepSeek, enter a model ID and masked API key (or reuse an existing key), then choose OS credential storage or session-only use. Setup makes no model request. Use `gocode setup` to reconfigure and start a new session later.
 
-Windows uses Credential Manager. Linux persistent credentials require an available Secret Service keyring and the `secret-tool` command (e.g. libsecret-tools); headless Linux/WSL may not have one. Choose session-only use or environment credentials when secure storage is unavailable. No plaintext key is saved. Headless or redirected runs use environment variables; they do not start the setup wizard or unlock a desktop keyring. An explicit connection check, `gocode config test --allow-api-call`, sends a small model request and can incur charges.
+Windows uses Credential Manager. Linux persistent credentials require an available Secret Service keyring and the `secret-tool` command (e.g. libsecret-tools); headless Linux/WSL may not have one. Choose session-only use or environment credentials when secure storage is unavailable. No plaintext key is saved. One-shot, CI (nonempty CI environment variable), headless or redirected runs use environment variables; they do not start the setup wizard or implicitly unlock a desktop keyring. Explicit logout with a provider can recover even if settings.json is malformed. An explicit connection check, `gocode config test --allow-api-call`, sends a small model request and can incur charges.
 
 Other commands:
 
