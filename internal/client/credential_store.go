@@ -1,7 +1,12 @@
 package client
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"path/filepath"
+	"runtime"
+	"strings"
 
 	"github.com/ckyong826/gocode/internal/provider/openai"
 )
@@ -16,10 +21,17 @@ type credentialStore interface {
 
 var errStoreUnavailable = errors.New("OS credential storage unavailable; use session-only credentials or environment variables")
 
-func credentialTarget(d openai.Dialect) (string, error) {
+func credentialTarget(home string, d openai.Dialect) (string, error) {
 	switch d {
 	case openai.DialectOpenAI, openai.DialectDeepSeek:
-		return "GoCode/" + string(d), nil
+		abs, err := filepath.Abs(home)
+		if err != nil {
+			return "", errors.New("invalid configuration directory")
+		}
+		if runtime.GOOS == "windows" {
+			abs = strings.ToLower(abs)
+		}
+		return fmt.Sprintf("GoCode/%x/%s", sha256.Sum256([]byte(abs)), d), nil
 	default:
 		return "", errors.New("unsupported provider")
 	}
