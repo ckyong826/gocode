@@ -74,6 +74,10 @@ func loadSettings(home string) (localSettings, error) {
 }
 
 func parseConfig(args []string, getenv func(string) string, diagnostics io.Writer) (config, error) {
+	return parseConfigWithCredentials(args, getenv, diagnostics, nil)
+}
+
+func parseConfigWithCredentials(args []string, getenv func(string) string, diagnostics io.Writer, lookup credentialLookup) (config, error) {
 	home := getenv("GOCODE_HOME")
 	if home == "" {
 		dir, err := os.UserConfigDir()
@@ -137,7 +141,7 @@ func parseConfig(args []string, getenv func(string) string, diagnostics io.Write
 	}
 	cfg := config{dialect: openai.Dialect(*selected), model: *model, mode: tool.Mode(*mode), prompt: prompt,
 		home: home, resume: *resume, latest: *latest, printTranscript: *printTranscript, contextBytes: *contextBytes, thinking: *thinking}
-	cfg.key, err = cfg.dialect.ResolveAPIKey(getenv)
+	cfg.key, err = resolveCredential(cfg.dialect, "", getenv, lookup)
 	if err != nil {
 		return config{}, err
 	}
