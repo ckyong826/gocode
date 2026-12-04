@@ -43,7 +43,7 @@ func commitInteractiveConfig(ctx context.Context, cfg config, previous *session,
 	if choice.reuse && choice.dialect == cfg.dialect {
 		choice.key = cfg.key
 	}
-	nextCfg, err := configuredChoice(cfg, choice, getenv, store)
+	nextCfg, err := configuredChoice(ctx, cfg, choice, getenv, store)
 	if err != nil {
 		return localIOResult{err: err}
 	}
@@ -75,9 +75,9 @@ func commitInteractiveConfig(ctx context.Context, cfg config, previous *session,
 	// After confirmation, finish the settings/credential transaction even
 	// when cancellation arrives. Never leave a partially applied active UI.
 	if loginOnly {
-		err = applyLogin(cfg.home, store, choice)
+		err = applyLogin(ctx, cfg.home, store, choice)
 	} else {
-		err = applySetup(cfg.home, store, choice)
+		err = applySetup(ctx, cfg.home, store, choice)
 	}
 	if err != nil {
 		return closeNew(err)

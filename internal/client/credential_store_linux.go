@@ -16,7 +16,7 @@ type nativeCredentialStore struct{ home string }
 
 // secret-tool talks to Secret Service. No key is passed in argv, diagnostics,
 // or the inherited child environment. Headless systems may lack a keyring.
-func (s nativeCredentialStore) secretTool(d openai.Dialect, action, key string) (string, error) {
+func (s nativeCredentialStore) secretTool(ctx context.Context, d openai.Dialect, action, key string) (string, error) {
 	target, err := credentialTarget(s.home, d)
 	if err != nil {
 		return "", err
@@ -25,7 +25,7 @@ func (s nativeCredentialStore) secretTool(d openai.Dialect, action, key string) 
 	if err != nil || os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
 		return "", errStoreUnavailable
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	args := []string{action}
 	if action == "store" {
@@ -60,20 +60,20 @@ func (s nativeCredentialStore) secretTool(d openai.Dialect, action, key string) 
 	return "", nil
 }
 
-func (s nativeCredentialStore) get(d openai.Dialect) (string, error) {
-	return s.secretTool(d, "lookup", "")
+func (s nativeCredentialStore) get(ctx context.Context, d openai.Dialect) (string, error) {
+	return s.secretTool(ctx, d, "lookup", "")
 }
 
-func (s nativeCredentialStore) put(d openai.Dialect, key string) error {
+func (s nativeCredentialStore) put(ctx context.Context, d openai.Dialect, key string) error {
 	if err := validCredential(d, key); err != nil {
 		return err
 	}
-	_, err := s.secretTool(d, "store", key)
+	_, err := s.secretTool(ctx, d, "store", key)
 	return err
 }
 
-func (s nativeCredentialStore) remove(d openai.Dialect) error {
-	_, err := s.secretTool(d, "clear", "")
+func (s nativeCredentialStore) remove(ctx context.Context, d openai.Dialect) error {
+	_, err := s.secretTool(ctx, d, "clear", "")
 	return err
 }
 

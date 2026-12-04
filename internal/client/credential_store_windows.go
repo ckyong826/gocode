@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"errors"
 	"runtime"
 	"unsafe"
@@ -36,7 +37,10 @@ var (
 
 type nativeCredentialStore struct{ home string }
 
-func (s nativeCredentialStore) get(d openai.Dialect) (string, error) {
+func (s nativeCredentialStore) get(ctx context.Context, d openai.Dialect) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	name, err := credentialTarget(s.home, d)
 	if err != nil {
 		return "", err
@@ -64,7 +68,10 @@ func (s nativeCredentialStore) get(d openai.Dialect) (string, error) {
 	return string(unsafe.Slice(c.blob, int(c.blobSize))), nil
 }
 
-func (s nativeCredentialStore) put(d openai.Dialect, key string) error {
+func (s nativeCredentialStore) put(ctx context.Context, d openai.Dialect, key string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	name, err := credentialTarget(s.home, d)
 	if err != nil {
 		return err
@@ -93,7 +100,10 @@ func (s nativeCredentialStore) put(d openai.Dialect, key string) error {
 	return nil
 }
 
-func (s nativeCredentialStore) remove(d openai.Dialect) error {
+func (s nativeCredentialStore) remove(ctx context.Context, d openai.Dialect) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	name, err := credentialTarget(s.home, d)
 	if err != nil {
 		return err

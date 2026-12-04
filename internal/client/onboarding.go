@@ -25,7 +25,7 @@ type setupChoice struct {
 // Store the credential before committing settings. A failed settings write
 // restores the previous key where possible; a crash between stores is not
 // transactional. Serialize setup/login/logout for a single config home.
-func applySetup(home string, store credentialStore, choice setupChoice) error {
+func applySetup(ctx context.Context, home string, store credentialStore, choice setupChoice) error {
 	if !choice.reuse {
 		if err := validCredential(choice.dialect, choice.key); err != nil {
 			return err
@@ -34,6 +34,8 @@ func applySetup(home string, store credentialStore, choice setupChoice) error {
 	if choice.model == "" {
 		return errors.New("model required")
 	}
+	// Once confirmed, finish commit or rollback despite caller cancellation.
+	ctx = context.WithoutCancel(ctx)
 	return withSettingsLock(home, func(s localSettings) error {
 		if s.Provider != string(choice.dialect) {
 			s.Thinking = false
@@ -45,19 +47,19 @@ func applySetup(home string, store credentialStore, choice setupChoice) error {
 		if choice.reuse || !choice.persist {
 			return saveSettings(home, s)
 		}
-		old, err := store.get(choice.dialect)
+		old, err := store.get(ctx, choice.dialect)
 		if err != nil {
 			return errStoreUnavailable
 		}
-		if err := store.put(choice.dialect, choice.key); err != nil {
+		if err := store.put(ctx, choice.dialect, choice.key); err != nil {
 			return errStoreUnavailable
 		}
 		if err := saveSettings(home, s); err != nil {
 			var rollback error
 			if old == "" {
-				rollback = store.remove(choice.dialect)
+				rollback = store.remove(ctx, choice.dialect)
 			} else {
-				rollback = store.put(choice.dialect, old)
+				rollback = store.put(ctx, choice.dialect, old)
 			}
 			if rollback != nil {
 				return errors.New("settings not saved; credential rollback failed; run gocode login or logout to recover")
@@ -223,23 +225,28 @@ func runSetupWizard(ctx context.Context, cfg config, loginOnly bool, out io.Writ
 	return m.choice, nil
 }
 
-func configuredChoice(cfg config, choice setupChoice, getenv func(string) string, store credentialStore) (config, error) {
+func configuredChoice(ctx context.Context, cfg config, choice setupChoice, getenv func(string) string, store credentialStore) (config, error) {
 	if cfg.dialect != choice.dialect {
 		cfg.thinking = false
 	}
 	cfg.dialect, cfg.model = choice.dialect, choice.model
-	return completeConfig(cfg, choice.key, getenv, store.get)
+	next, err := completeConfig(cfg, choice.key, getenv, storeLookup(ctx, store))
+	if ctx.Err() != nil {
+		return config{}, ctx.Err()
+	}
+	return next, err
 }
 
-func applyLogin(home string, store credentialStore, choice setupChoice) error {
+func applyLogin(ctx context.Context, home string, store credentialStore, choice setupChoice) error {
 	if err := validCredential(choice.dialect, choice.key); err != nil {
 		return err
 	}
 	if !choice.persist {
 		return nil
 	}
-	return withSettingsLock(home, func(localSettings) error {
-		if err := store.put(choice.dialect, choice.key); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	return withConfigLock(home, func() error {
+		if err := store.put(ctx, choice.dialect, choice.key); err != nil {
 			return errStoreUnavailable
 		}
 		return nil

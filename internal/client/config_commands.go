@@ -77,7 +77,7 @@ func manageConfig(ctx context.Context, args []string, out, diagnostics io.Writer
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := applyLogin(cfg.home, store, choice); err != nil {
+		if err := applyLogin(ctx, cfg.home, store, choice); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintln(out, "Saved credential updated. Environment credentials take precedence.")
@@ -98,7 +98,7 @@ func configureStartup(ctx context.Context, cfg config, store credentialStore, ou
 	if ctx.Err() != nil {
 		return config{}, ctx.Err()
 	}
-	next, err := configuredChoice(cfg, choice, os.Getenv, store)
+	next, err := configuredChoice(ctx, cfg, choice, os.Getenv, store)
 	if err != nil {
 		return config{}, err
 	}
@@ -108,7 +108,7 @@ func configureStartup(ctx context.Context, cfg config, store credentialStore, ou
 	if err := ctx.Err(); err != nil {
 		return config{}, err
 	}
-	if err := applySetup(cfg.home, store, choice); err != nil {
+	if err := applySetup(ctx, cfg.home, store, choice); err != nil {
 		return config{}, err
 	}
 	fmt.Fprintln(out, "Setup complete. Environment overrides apply on the next launch. No connection test was made.")
@@ -116,7 +116,7 @@ func configureStartup(ctx context.Context, cfg config, store credentialStore, ou
 }
 
 func testConnection(ctx context.Context, cfg config, store credentialStore, out io.Writer) error {
-	cfg, err := completeConfig(cfg, "", os.Getenv, terminalCredentialLookup(out, store, true))
+	cfg, err := completeConfig(cfg, "", os.Getenv, terminalCredentialLookup(ctx, out, store, true))
 	if err != nil {
 		return err
 	}
@@ -147,7 +147,7 @@ func logoutCredential(ctx context.Context, home string, d openai.Dialect, store 
 		return err
 	}
 	if err := withConfigLock(home, func() error {
-		if err := store.remove(d); err != nil {
+		if err := store.remove(context.WithoutCancel(ctx), d); err != nil {
 			return errStoreUnavailable
 		}
 		return nil
@@ -168,9 +168,9 @@ func allowCredentialLookup(interactive, terminal, ci bool) bool {
 	return interactive && terminal && !ci
 }
 
-func terminalCredentialLookup(out io.Writer, store credentialStore, interactive bool) credentialLookup {
+func terminalCredentialLookup(ctx context.Context, out io.Writer, store credentialStore, interactive bool) credentialLookup {
 	if !allowCredentialLookup(interactive, interactiveTerminal(out), ciExecution(os.Getenv)) {
 		return nil
 	}
-	return store.get
+	return storeLookup(ctx, store)
 }

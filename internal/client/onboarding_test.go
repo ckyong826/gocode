@@ -19,11 +19,11 @@ type memoryCredentials struct {
 	err  error
 }
 
-func (m *memoryCredentials) get(d openai.Dialect) (string, error) {
+func (m *memoryCredentials) get(_ context.Context, d openai.Dialect) (string, error) {
 	return m.keys[d], m.err
 }
 
-func (m *memoryCredentials) put(d openai.Dialect, key string) error {
+func (m *memoryCredentials) put(_ context.Context, d openai.Dialect, key string) error {
 	if m.err != nil {
 		return m.err
 	}
@@ -31,7 +31,7 @@ func (m *memoryCredentials) put(d openai.Dialect, key string) error {
 	return nil
 }
 
-func (m *memoryCredentials) remove(d openai.Dialect) error {
+func (m *memoryCredentials) remove(_ context.Context, d openai.Dialect) error {
 	delete(m.keys, d)
 	return m.err
 }
@@ -63,17 +63,17 @@ func TestF005_SetupStoresOnlyNonSecretSettings(t *testing.T) {
 	home := t.TempDir()
 	store := &memoryCredentials{keys: map[openai.Dialect]string{}}
 	choice := setupChoice{dialect: openai.DialectDeepSeek, model: "deepseek-flash", key: "synthetic-private-key", persist: true}
-	if err := applySetup(home, store, choice); err != nil {
+	if err := applySetup(context.Background(), home, store, choice); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(home, "settings.json"))
 	if err != nil || strings.Contains(string(data), choice.key) || store.keys[choice.dialect] != choice.key {
 		t.Fatal("key stored incorrectly")
 	}
-	if err := store.remove(choice.dialect); err != nil {
+	if err := store.remove(context.Background(), choice.dialect); err != nil {
 		t.Fatal(err)
 	}
-	if key, _ := store.get(choice.dialect); key != "" {
+	if key, _ := store.get(context.Background(), choice.dialect); key != "" {
 		t.Fatal("logout retained saved key")
 	}
 }
@@ -82,14 +82,14 @@ func TestF006_SetupFailureAndSessionOnly(t *testing.T) {
 	home := t.TempDir()
 	store := &memoryCredentials{keys: map[openai.Dialect]string{}, err: errors.New("private storage error")}
 	choice := setupChoice{dialect: openai.DialectDeepSeek, model: "deepseek-flash", key: "synthetic-key", persist: true}
-	if err := applySetup(home, store, choice); err == nil || strings.Contains(err.Error(), "private storage error") {
+	if err := applySetup(context.Background(), home, store, choice); err == nil || strings.Contains(err.Error(), "private storage error") {
 		t.Fatal("storage failure not redacted")
 	}
 	if _, err := os.Stat(filepath.Join(home, "settings.json")); !os.IsNotExist(err) {
 		t.Fatal("failed credential operation changed settings")
 	}
 	choice.persist = false
-	if err := applySetup(home, store, choice); err != nil {
+	if err := applySetup(context.Background(), home, store, choice); err != nil {
 		t.Fatal(err)
 	}
 	if len(store.keys) != 0 {
@@ -205,23 +205,23 @@ func TestF011_NativeCredentialRoundTrip(t *testing.T) {
 	for _, d := range []openai.Dialect{openai.DialectOpenAI, openai.DialectDeepSeek} {
 		d := d
 		t.Cleanup(func() {
-			if err := store.remove(d); err != nil {
+			if err := store.remove(context.Background(), d); err != nil {
 				t.Error("cannot remove synthetic credential")
 			}
 		})
-		if err := store.put(d, "synthetic-"+string(d)); err != nil {
+		if err := store.put(context.Background(), d, "synthetic-"+string(d)); err != nil {
 			t.Fatal("OS credential write failed")
 		}
 	}
 	for _, d := range []openai.Dialect{openai.DialectOpenAI, openai.DialectDeepSeek} {
-		got, err := store.get(d)
+		got, err := store.get(context.Background(), d)
 		if err != nil || got != "synthetic-"+string(d) {
 			t.Fatal("OS credential read or provider separation failed")
 		}
-		if err := store.remove(d); err != nil {
+		if err := store.remove(context.Background(), d); err != nil {
 			t.Fatal("OS credential deletion failed")
 		}
-		if got, err := store.get(d); err != nil || got != "" {
+		if got, err := store.get(context.Background(), d); err != nil || got != "" {
 			t.Fatal("credential remained after deletion")
 		}
 	}

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -14,9 +15,9 @@ import (
 // The OS store is scoped to this account and provider, not the workspace.
 // A missing entry returns an empty key with no error.
 type credentialStore interface {
-	get(openai.Dialect) (string, error)
-	put(openai.Dialect, string) error
-	remove(openai.Dialect) error
+	get(context.Context, openai.Dialect) (string, error)
+	put(context.Context, openai.Dialect, string) error
+	remove(context.Context, openai.Dialect) error
 }
 
 var errStoreUnavailable = errors.New("OS credential storage unavailable; use session-only credentials or environment variables")
@@ -40,4 +41,18 @@ func credentialTarget(home string, d openai.Dialect) (string, error) {
 func validCredential(d openai.Dialect, key string) error {
 	_, err := d.ResolveAPIKey(func(string) string { return key })
 	return err
+}
+
+// storeLookup binds the caller context to the canonical credential resolver.
+func storeLookup(ctx context.Context, store credentialStore) credentialLookup {
+	return func(d openai.Dialect) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		key, err := store.get(ctx, d)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return key, err
+	}
 }
