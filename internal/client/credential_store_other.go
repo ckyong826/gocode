@@ -14,5 +14,10 @@ func (nativeCredentialStore) get(context.Context, openai.Dialect) (string, error
 	return "", errStoreUnavailable
 }
 
-func (nativeCredentialStore) put(context.Context, openai.Dialect, string) error { return errStoreUnavailable }
-func (nativeCredentialStore) remove(context.Context, openai.Dialect) error      { return errStoreUnavailable }
+func (nativeCredentialStore) put(context.Context, openai.Dialect, string) error {
+	return errStoreUnavailable
+}
+
+func (nativeCredentialStore) remove(context.Context, openai.Dialect) error {
+	return errStoreUnavailable
+}
