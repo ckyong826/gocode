@@ -14,7 +14,7 @@ import (
 
 func configHome(getenv func(string) string) (string, error) {
 	if home := getenv("GOCODE_HOME"); home != "" {
-		return home, nil
+		return filepath.Abs(home)
 	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
