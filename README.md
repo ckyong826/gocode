@@ -1,4 +1,5 @@
 # GoCode
+<img width="1672" height="941" alt="Chibi Hamster POC Tech Cover" src="https://github.com/user-attachments/assets/b67ab8c0-33e8-4d19-8e44-8481bc54f5b4" />
 
 A local-first coding harness written in Go. Go 1.23 or newer.
 
