@@ -2,17 +2,17 @@
 
 A local-first coding harness written in Go. Go 1.23 or newer.
 
-## Installation (release candidates)
+## Installing GoCode
 
-Windows amd64 and Linux amd64 packages are produced by the CI packaging job after tests pass. Download the matching archive and its `.sha256` file from the approved run's artifacts, verify its SHA-256, and extract to a folder you control. No public v0.1.0 release is published yet. `gocode --version` prints version and build commit without credentials. The evaluator remains a separate source-built tool; see [evaluation](docs/phase-1d-evaluation.md) and [release readiness](docs/phase-1e-release.md).
+GoCode is a single program you download and run. You do not need Go, Node.js, Docker, a package manager or administrator rights to use the normal command line. Docker is only needed for isolated evaluation.
 
-## Install from the terminal (planned for the approved release)
+Supported systems: **Windows 64-bit** and **Linux 64-bit**. The `shell` tool needs PowerShell on Windows and Bash on Linux.
 
-GoCode uses a native executable; no Go compiler, Node.js, Docker, administrator rights or package manager is required for ordinary CLI use. Only Windows amd64 and Linux amd64 are supported by these installers. The shell tool requires Bash on Linux or PowerShell on Windows. Docker is needed only for isolated evaluation.
+> **Heads-up:** v0.1.0 is not published yet, so these install commands will fail until the maintainer publishes that release. Until then, use [build from source](#build-from-source). The evaluator (`cmd/eval`) is always built from source; see [evaluation](docs/phase-1d-evaluation.md) and [release readiness](docs/phase-1e-release.md).
 
-**The commands below are release instructions for v0.1.0 after the maintainer publishes that tag and its matching assets. They will not work before publication.** Inspect the installer source before running it. The explicit version prevents accidentally selecting a different release.
+### Step 1 — Install (Linux)
 
-Linux (Bash):
+Open a terminal and run these lines one at a time:
 
 ```bash
 installer="$(mktemp)"
@@ -22,9 +22,20 @@ export PATH="$HOME/.local/bin:$PATH"
 gocode --version
 ```
 
-Add the PATH export to your shell's startup file if needed. The installer deliberately does not modify shell configuration files. It uses curl, tar, sha256sum, mktemp and flock (util-linux).
+What each line does:
 
-Windows (64-bit PowerShell):
+1. `installer="$(mktemp)"` makes a temporary file name for the installer.
+2. The `curl` line downloads the installer for exactly version `v0.1.0` and runs it. The installer then fetches the release archive, checks its SHA-256, and installs the program to `~/.local/bin`.
+3. `rm -f -- "$installer"` deletes the temporary installer.
+4. `export PATH=...` makes the new command available in this shell, and `gocode --version` proves the install works.
+
+The installer does not edit your shell startup files. To use `gocode` in new terminals, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` or `~/.zshrc`. It needs `curl`, `tar`, `sha256sum`, `mktemp` and `flock` (from util-linux).
+
+Want to read the code before running it? Open `scripts/install.sh` in the repository — it is the same file that URL downloads.
+
+### Step 1 — Install (Windows, 64-bit PowerShell)
+
+Open PowerShell and run:
 
 ```powershell
 $installer = Join-Path $env:TEMP "gocode-install.ps1"
@@ -33,11 +44,83 @@ Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/ckyong826/g
 gocode --version
 ```
 
-The installer installs to `%LOCALAPPDATA%\GoCode\bin` and adds that directory to the user and current process PATH. If script execution is blocked by your local policy, use the archive installation method instead; do not disable your organization's security policy. Linux installs to `~/.local/bin`.
+The first two lines download the installer for exactly `v0.1.0` into your temp folder. The third line runs it. The fourth checks that the command works. GoCode installs to `%LOCALAPPDATA%\GoCode\bin`, and that folder is added to your user and current-session PATH. If your organisation blocks PowerShell scripts, use the manual archive method below — do not disable the security policy.
 
-Both scripts download version-specific release assets, check the published SHA-256, extract only the native executable, verify its version/build identity, and replace the previous executable only after verification. Close GoCode before reinstalling on Windows. Stable installations notify about new stable releases in the interactive TUI (best-effort daily check). Run `gocode update` to explicitly install the latest stable release, or use the versioned installer for a custom installation. Set `GOCODE_NO_UPDATE_CHECK=1` to disable startup checks. Installers use a persistent OS-backed lock file in the install directory; concurrent replacement fails safely. Explicit updates recheck the installed version under the lock and never downgrade it. Pinned manual installs can select an older version intentionally. No automatic replacement or background service. A checksum detects corruption but is not an independent signature or protection against a compromised publisher.
+On Windows, close GoCode before reinstalling, because Windows locks a running program.
 
-To uninstall, remove the installed executable and optionally its PATH entry. Configuration and sessions remain intact. For manual archive installation or CI candidates, download the corresponding archive/checksum, verify using `sha256sum` on Linux or `Get-FileHash -Algorithm SHA256` on Windows, extract and add its folder to PATH.
+### Step 2 — First run
+
+Start GoCode in the folder you want it to work in (the workspace) and give it an API key. DeepSeek is the simplest default.
+
+PowerShell:
+
+```powershell
+$env:GOCODE_PROVIDER = "deepseek"
+$env:DEEPSEEK_API_KEY = Read-Host "DeepSeek API key" -MaskInput
+gocode --cwd .
+```
+
+Bash:
+
+```bash
+export GOCODE_PROVIDER=deepseek
+read -rs -p "DeepSeek API key: " DEEPSEEK_API_KEY && export DEEPSEEK_API_KEY
+gocode --cwd .
+```
+
+Reading files and searching the workspace needs no approval. GoCode asks before writing files or running shell commands: press `y` in the popup to allow one action, `n` or Esc to refuse. Type `/help` inside the session for every command and key.
+
+### Step 3 — Update or uninstall
+
+- **Update:** run `gocode update` for the newest stable release, or re-run the versioned install command to pin a version. Stable builds also show a notice when a newer release exists (a best-effort daily check; disable it with `GOCODE_NO_UPDATE_CHECK=1`). Updates never silently downgrade, and no background service runs.
+- **Uninstall:** delete the program (`~/.local/bin/gocode` or `%LOCALAPPDATA%\GoCode\bin\gocode.exe`) and optionally its PATH entry. Your settings and saved sessions are left untouched.
+
+### If the install fails
+
+| Symptom | Likely cause and fix |
+| --- | --- |
+| Download returns `404` / "not found" | v0.1.0 is not published yet, or the version in the URL is wrong. |
+| `checksum` / digest mismatch | The download was corrupted or incomplete. Nothing was replaced — run the command again. |
+| `gocode: command not found` right after installing | This shell has an old PATH. Re-run the `export PATH=...` line or open a new terminal. |
+| PowerShell says running scripts is disabled | Your execution policy blocks scripts. Use the manual archive method below; do not change the policy. |
+
+A SHA-256 checksum proves the file arrived intact. It is **not** a signature and does not protect you if the publisher's own files were tampered with.
+
+### Manual archive install (CI candidates or blocked scripts)
+
+Download the archive for your system and its matching `.sha256` file from the approved CI run's artifacts, verify the hash, then extract and add the folder to your PATH.
+
+```bash
+# Linux
+sha256sum -c gocode-v0.1.0-linux-amd64.tar.gz.sha256
+tar -xzf gocode-v0.1.0-linux-amd64.tar.gz
+export PATH="$PWD:$PATH"
+```
+
+```powershell
+# Windows
+Get-FileHash -Algorithm SHA256 .\gocode-v0.1.0-windows-amd64.zip
+Expand-Archive .\gocode-v0.1.0-windows-amd64.zip -DestinationPath .
+```
+
+## Build from source
+
+Use this while no release is published. You need Go 1.23 or newer and nothing else.
+
+```bash
+git clone https://github.com/ckyong826/gocode.git
+cd gocode
+go build -o gocode ./cmd/gocode      # Windows: go build -o gocode.exe ./cmd/gocode
+./gocode --version
+```
+
+Start it as in step 2, but run `./gocode` instead of `gocode`. Optionally check the build:
+
+```bash
+go test ./... && go vet ./...
+```
+
+The separate evaluation tool builds with `go build -o gocode-eval ./cmd/eval`.
 
 ## Start an interactive session (Phase 1C)
 
