@@ -75,12 +75,7 @@ func manageConfig(ctx context.Context, args []string, out, diagnostics io.Writer
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := withSettingsLock(cfg.home, func(localSettings) error {
-			if err := store.put(choice.dialect, choice.key); err != nil {
-				return errStoreUnavailable
-			}
-			return nil
-		}); err != nil {
+		if err := applyLogin(cfg.home, store, choice); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintln(out, "Saved credential updated. Environment credentials take precedence.")
@@ -98,12 +93,19 @@ func configureStartup(ctx context.Context, cfg config, store credentialStore, ou
 	if ctx.Err() != nil {
 		return config{}, ctx.Err()
 	}
+	next, err := configuredChoice(cfg, choice, os.Getenv, store)
+	if err != nil {
+		return config{}, err
+	}
+	if _, err := openai.New(openai.Config{Dialect: next.dialect, Model: next.model, APIKey: next.key, Thinking: next.thinking}); err != nil {
+		return config{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return config{}, err
+	}
 	if err := applySetup(cfg.home, store, choice); err != nil {
 		return config{}, err
 	}
-	if cfg.dialect != choice.dialect {
-		cfg.thinking = false
-	}
-	cfg.dialect, cfg.model = choice.dialect, choice.model
-	return completeConfig(cfg, choice.key, os.Getenv, store.get)
+	fmt.Fprintln(out, "Setup complete. Environment overrides apply on the next launch. No connection test was made.")
+	return next, nil
 }
