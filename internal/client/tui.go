@@ -66,6 +66,7 @@ type terminalModel struct {
 	io             *localIO
 	preview        approvalPreview
 	picker         *sessionPicker
+	wizard         *setupWizard
 }
 
 type nextEvent struct {
@@ -295,6 +296,20 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			}
 			return localIOResult{session: next, contextBytes: measureSessionContext(cfg, p, next)}
 		})
+	case slashProvider, slashLogin:
+		if m.run != nil || m.io != nil || m.approval != nil {
+			return nil
+		}
+		if arg != "" {
+			m.appendLog("Run " + command + " without arguments. Never enter an API key in the composer.")
+			return nil
+		}
+		m.wizard = &setupWizard{choice: setupChoice{dialect: m.cfg.dialect, model: m.cfg.model, persist: true}, loginOnly: command == "/login"}
+		if m.wizard.loginOnly {
+			m.wizard.stage = 2
+		}
+	case slashConfig:
+		m.appendLog(fmt.Sprintf("Provider: %s\nModel: %s\nMode: %s\nThinking: %s\nAPI keys are not displayed. Use /provider or /login to configure.", m.cfg.dialect, terminalText(m.cfg.model), m.cfg.mode, m.thinkingStatus()))
 	case slashModel:
 		if arg == "" {
 			m.appendLog("\nModel: " + m.cfg.model + "\n")
@@ -352,6 +367,14 @@ func (m *terminalModel) command(text string) tea.Cmd {
 }
 
 func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.wizard != nil {
+		if key, ok := msg.(tea.KeyMsg); ok {
+			return m, m.configureKey(key)
+		}
+		if _, ok := msg.(tea.MouseMsg); ok {
+			return m, nil
+		}
+	}
 	if result, ok := msg.(mentionResult); ok {
 		if result.seq == m.mentions.seq {
 			m.mentions.paths = result.paths
@@ -1010,6 +1033,13 @@ func (m *terminalModel) approvalPages() int {
 }
 
 func (m *terminalModel) View() string {
+	if m.wizard != nil {
+		lines := strings.Split(strings.TrimSuffix(m.wizard.View(), "\n"), "\n")
+		for i := range lines {
+			lines[i] = ansi.Truncate(lines[i], max(20, m.width), "…")
+		}
+		return strings.Join(lines[:min(max(8, m.height), len(lines))], "\n")
+	}
 	if m.picker != nil {
 		return m.pickerView()
 	}
