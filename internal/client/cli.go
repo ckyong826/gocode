@@ -25,12 +25,66 @@ func RunCLI(ctx context.Context, args []string, out, diagnostics io.Writer) int 
 
 // RunCLIWithStartupCheck optionally runs a client-only notification check.
 func RunCLIWithStartupCheck(ctx context.Context, args []string, out, diagnostics io.Writer, check func(context.Context, string) string) int {
-	cfg, err := parseConfig(args, os.Getenv, diagnostics)
+	// An explicit provider logout is a recovery operation, even when the
+	// saved settings are invalid.
+	if len(args) == 2 && args[0] == "logout" {
+		home, err := configHome(os.Getenv)
+		if err == nil {
+			err = logoutCredential(ctx, home, openai.Dialect(args[1]), nativeCredentialStore{home: home}, out)
+		}
+		if err != nil {
+			fmt.Fprintln(diagnostics, "gocode:", terminalText(err.Error()))
+			if ctx.Err() != nil {
+				return 130
+			}
+			return 2
+		}
+		return 0
+	}
+	options := args
+	command := ""
+	if len(args) > 0 && configCommand(args[0]) {
+		command = args[0]
+		options = nil
+	}
+	cfg, err := readConfigOptions(options, os.Getenv, diagnostics)
 	if errors.Is(err, flag.ErrHelp) {
 		return 0
 	}
 	if err != nil {
 		fmt.Fprintln(diagnostics, "gocode:", terminalText(err.Error()))
+		return 2
+	}
+	store := nativeCredentialStore{home: cfg.home}
+	if command != "" && command != "setup" {
+		if err := manageConfig(ctx, args, out, diagnostics, cfg, store); err != nil {
+			fmt.Fprintln(diagnostics, "gocode:", terminalText(err.Error()))
+			if errors.Is(err, errSetupCancelled) || ctx.Err() != nil {
+				return 130
+			}
+			return 2
+		}
+		return 0
+	}
+	if command == "setup" {
+		if len(args) != 1 {
+			fmt.Fprintln(diagnostics, "Usage: gocode setup")
+			return 2
+		}
+		cfg, err = configureStartup(ctx, cfg, store, out)
+	} else {
+		resolved, resolveErr := completeConfig(cfg, "", os.Getenv, terminalCredentialLookup(ctx, out, store, cfg.prompt == ""))
+		if resolveErr != nil && len(args) == 0 && interactiveTerminal(out) && !ciExecution(os.Getenv) {
+			cfg, err = configureStartup(ctx, cfg, store, out)
+		} else {
+			cfg, err = resolved, resolveErr
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(diagnostics, "gocode:", terminalText(err.Error()))
+		if errors.Is(err, errSetupCancelled) || ctx.Err() != nil {
+			return 130
+		}
 		return 2
 	}
 	cfg.startupCheck = check
