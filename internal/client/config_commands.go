@@ -52,7 +52,7 @@ func manageConfig(ctx context.Context, args []string, out, diagnostics io.Writer
 		}); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(out, "Model preference saved. Environment overrides still apply.")
+		_, err := fmt.Fprintln(out, "Model preference saved for the selected provider. Environment overrides still apply.")
 		return err
 	case "login", "logout":
 		if len(args) > 2 {
@@ -119,7 +119,7 @@ func configureStartup(ctx context.Context, cfg config, store credentialStore, ou
 }
 
 func testConnection(ctx context.Context, cfg config, store credentialStore, out io.Writer) error {
-	cfg, err := completeConfig(cfg, "", os.Getenv, store.get)
+	cfg, err := completeConfig(cfg, "", os.Getenv, terminalCredentialLookup(out, store))
 	if err != nil {
 		return err
 	}
@@ -139,4 +139,13 @@ func testConnection(ctx context.Context, cfg config, store credentialStore, out 
 	}
 	_, err = fmt.Fprintln(out, "Provider connection verified.")
 	return err
+}
+
+// Headless runs use explicit environment credentials, so they never open a
+// desktop keyring unlock dialog. Interactive runs may use the OS store.
+func terminalCredentialLookup(out io.Writer, store credentialStore) credentialLookup {
+	if !interactiveTerminal(out) {
+		return nil
+	}
+	return store.get
 }
