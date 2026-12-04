@@ -12,12 +12,12 @@ import (
 	"github.com/ckyong826/gocode/internal/provider/openai"
 )
 
-type nativeCredentialStore struct{}
+type nativeCredentialStore struct{ home string }
 
 // secret-tool talks to Secret Service. No key is passed in argv, diagnostics,
 // or the inherited child environment. Headless systems may lack a keyring.
-func secretTool(d openai.Dialect, action, key string) (string, error) {
-	target, err := credentialTarget(d)
+func (s nativeCredentialStore) secretTool(d openai.Dialect, action, key string) (string, error) {
+	target, err := credentialTarget(s.home, d)
 	if err != nil {
 		return "", err
 	}
@@ -54,19 +54,19 @@ func secretTool(d openai.Dialect, action, key string) (string, error) {
 	return "", nil
 }
 
-func (nativeCredentialStore) get(d openai.Dialect) (string, error) {
-	return secretTool(d, "lookup", "")
+func (s nativeCredentialStore) get(d openai.Dialect) (string, error) {
+	return s.secretTool(d, "lookup", "")
 }
 
-func (nativeCredentialStore) put(d openai.Dialect, key string) error {
+func (s nativeCredentialStore) put(d openai.Dialect, key string) error {
 	if err := validCredential(d, key); err != nil {
 		return err
 	}
-	_, err := secretTool(d, "store", key)
+	_, err := s.secretTool(d, "store", key)
 	return err
 }
 
-func (nativeCredentialStore) remove(d openai.Dialect) error {
-	_, err := secretTool(d, "clear", "")
+func (s nativeCredentialStore) remove(d openai.Dialect) error {
+	_, err := s.secretTool(d, "clear", "")
 	return err
 }
