@@ -78,10 +78,15 @@ func (s nativeCredentialStore) put(d openai.Dialect, key string) error {
 	}
 	blob := []byte(key)
 	defer clear(blob)
-	c := winCredential{kind: genericCredential, target: target, blobSize: uint32(len(blob)), blob: &blob[0], persist: localMachinePersistence}
+	username, err := windows.UTF16PtrFromString("gocode")
+	if err != nil {
+		return errStoreUnavailable
+	}
+	c := winCredential{kind: genericCredential, target: target, blobSize: uint32(len(blob)), blob: &blob[0], persist: localMachinePersistence, username: username}
 	ok, _, _ := credWrite.Call(uintptr(unsafe.Pointer(&c)), 0)
 	runtime.KeepAlive(blob)
 	runtime.KeepAlive(target)
+	runtime.KeepAlive(username)
 	if ok == 0 {
 		return errStoreUnavailable
 	}
