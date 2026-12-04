@@ -19,14 +19,17 @@ type setupChoice struct {
 	model   string
 	key     string
 	persist bool
+	reuse   bool
 }
 
 // Store the credential before committing settings. A failed settings write
 // restores the previous key where possible; a crash between stores is not
 // transactional. Serialize setup/login/logout for a single config home.
 func applySetup(home string, store credentialStore, choice setupChoice) error {
-	if err := validCredential(choice.dialect, choice.key); err != nil {
-		return err
+	if !choice.reuse {
+		if err := validCredential(choice.dialect, choice.key); err != nil {
+			return err
+		}
 	}
 	if choice.model == "" {
 		return errors.New("model required")
@@ -39,7 +42,7 @@ func applySetup(home string, store credentialStore, choice setupChoice) error {
 		if err := validateSettings(s); err != nil {
 			return err
 		}
-		if !choice.persist {
+		if choice.reuse || !choice.persist {
 			return saveSettings(home, s)
 		}
 		old, err := store.get(choice.dialect)
@@ -76,6 +79,7 @@ type setupWizard struct {
 	choice    setupChoice
 	stage     int
 	loginOnly bool
+	saveOnly  bool
 	accepted  bool
 	cancelled bool
 	message   string
@@ -94,15 +98,25 @@ func (m *setupWizard) View() string {
 	case 1:
 		prompt = "Model ID: " + terminalText(m.choice.model) + "▌\nEnter continue"
 	case 2:
-		prompt = "API key: " + strings.Repeat("•", utf8.RuneCountInString(m.choice.key)) + "▌\nEnter continue (input masked)"
+		prompt = fmt.Sprintf("API key (%s): %s▌\nInput masked · Enter continue", m.choice.dialect, strings.Repeat("•", min(16, utf8.RuneCountInString(m.choice.key))))
+		if !m.loginOnly {
+			prompt += "\nLeave blank to reuse an environment/saved key"
+		}
 	case 3:
 		mode := "Save API key in OS credential store"
 		if !m.choice.persist {
-			mode = "Use key for this session only (save model preferences)"
+			mode = "Use key for this session only"
+			if !m.loginOnly {
+				mode += " (save model preferences)"
+			}
 		}
-		prompt = mode + "\n↑/↓ switch · Enter confirm setup"
+		if m.choice.reuse {
+			prompt = "Save model preferences; reuse existing key\nEnter confirm setup"
+		} else {
+			prompt = mode + "\n↑/↓ switch · Enter confirm setup"
+		}
 	}
-	return "GoCode · Setup\n\n" + prompt + "\n" + m.message + "\nEsc / Ctrl+C cancel\n"
+	return "GoCode · Setup\n\n" + prompt + "\n" + m.message + "\nShift+Tab back · Ctrl+U clear · Esc cancel\n"
 }
 
 func (m *setupWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -112,10 +126,24 @@ func (m *setupWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	m.message = ""
 	switch k.Type {
-	case tea.KeyEsc, tea.KeyCtrlC:
+	case tea.KeyEsc, tea.KeyCtrlC, tea.KeyCtrlD:
 		m.cancelled = true
 		m.choice.key = ""
 		return m, tea.Quit
+	case tea.KeyShiftTab:
+		if m.stage > 0 && (!m.loginOnly || m.stage > 2) {
+			if m.stage == 2 {
+				m.choice.key = ""
+			}
+			m.stage--
+			m.choice.reuse = false
+		}
+	case tea.KeyCtrlU:
+		if m.stage == 1 {
+			m.choice.model = ""
+		} else if m.stage == 2 {
+			m.choice.key = ""
+		}
 	case tea.KeyUp, tea.KeyDown, tea.KeyLeft, tea.KeyRight:
 		if m.stage == 0 {
 			if m.choice.dialect == openai.DialectOpenAI {
@@ -123,7 +151,7 @@ func (m *setupWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else {
 				m.choice.dialect, m.choice.model = openai.DialectOpenAI, ""
 			}
-		} else if m.stage == 3 {
+		} else if m.stage == 3 && !m.choice.reuse {
 			m.choice.persist = !m.choice.persist
 		}
 	case tea.KeyEnter:
@@ -137,11 +165,12 @@ func (m *setupWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.stage = 2
 		case 2:
-			if validCredential(m.choice.dialect, m.choice.key) != nil {
+			m.choice.reuse = !m.loginOnly && m.choice.key == ""
+			if !m.choice.reuse && validCredential(m.choice.dialect, m.choice.key) != nil {
 				m.message = "Enter a valid API key."
 				return m, nil
 			}
-			if m.loginOnly {
+			if m.saveOnly {
 				m.accepted = true
 				return m, tea.Quit
 			}
@@ -182,14 +211,37 @@ func runSetupWizard(ctx context.Context, cfg config, loginOnly bool, out io.Writ
 	if !interactiveTerminal(out) {
 		return setupChoice{}, errors.New("setup requires an interactive terminal; use provider environment variables in scripts")
 	}
-	m := &setupWizard{choice: setupChoice{dialect: cfg.dialect, model: cfg.model, persist: true}, loginOnly: loginOnly}
+	m := &setupWizard{choice: setupChoice{dialect: cfg.dialect, model: cfg.model, persist: true}, loginOnly: loginOnly, saveOnly: loginOnly}
 	if loginOnly {
 		m.stage = 2
 	}
-	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(os.Stdin), tea.WithOutput(out)).Run()
+	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(os.Stdin), tea.WithOutput(out)).Run()
 	if err != nil || ctx.Err() != nil || !m.accepted {
 		m.choice.key = ""
 		return setupChoice{}, errSetupCancelled
 	}
 	return m.choice, nil
+}
+
+func configuredChoice(cfg config, choice setupChoice, getenv func(string) string, store credentialStore) (config, error) {
+	if cfg.dialect != choice.dialect {
+		cfg.thinking = false
+	}
+	cfg.dialect, cfg.model = choice.dialect, choice.model
+	return completeConfig(cfg, choice.key, getenv, store.get)
+}
+
+func applyLogin(home string, store credentialStore, choice setupChoice) error {
+	if err := validCredential(choice.dialect, choice.key); err != nil {
+		return err
+	}
+	if !choice.persist {
+		return nil
+	}
+	return withSettingsLock(home, func(localSettings) error {
+		if err := store.put(choice.dialect, choice.key); err != nil {
+			return errStoreUnavailable
+		}
+		return nil
+	})
 }
