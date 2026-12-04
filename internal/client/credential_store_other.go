@@ -4,7 +4,7 @@ package client
 
 import "github.com/ckyong826/gocode/internal/provider/openai"
 
-type nativeCredentialStore struct{}
+type nativeCredentialStore struct{ home string }
 
 func (nativeCredentialStore) get(openai.Dialect) (string, error) {
 	return "", errStoreUnavailable
