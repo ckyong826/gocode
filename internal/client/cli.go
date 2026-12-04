@@ -57,7 +57,7 @@ func RunCLIWithStartupCheck(ctx context.Context, args []string, out, diagnostics
 		}
 		cfg, err = configureStartup(ctx, cfg, store, out)
 	} else {
-		resolved, resolveErr := completeConfig(cfg, "", os.Getenv, store.get)
+		resolved, resolveErr := completeConfig(cfg, "", os.Getenv, terminalCredentialLookup(out, store))
 		if resolveErr != nil && len(args) == 0 && interactiveTerminal(out) {
 			cfg, err = configureStartup(ctx, cfg, store, out)
 		} else {
