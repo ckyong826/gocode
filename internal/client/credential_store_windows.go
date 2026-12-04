@@ -27,17 +27,17 @@ const localMachinePersistence = 2
 const maxCredentialBytes = 2560
 
 var (
-	advapi       = windows.NewLazySystemDLL("advapi32.dll")
-	credRead     = advapi.NewProc("CredReadW")
-	credWrite    = advapi.NewProc("CredWriteW")
-	credDelete   = advapi.NewProc("CredDeleteW")
-	credFree     = advapi.NewProc("CredFree")
+	advapi     = windows.NewLazySystemDLL("advapi32.dll")
+	credRead   = advapi.NewProc("CredReadW")
+	credWrite  = advapi.NewProc("CredWriteW")
+	credDelete = advapi.NewProc("CredDeleteW")
+	credFree   = advapi.NewProc("CredFree")
 )
 
-type nativeCredentialStore struct{}
+type nativeCredentialStore struct{ home string }
 
-func (nativeCredentialStore) get(d openai.Dialect) (string, error) {
-	name, err := credentialTarget(d)
+func (s nativeCredentialStore) get(d openai.Dialect) (string, error) {
+	name, err := credentialTarget(s.home, d)
 	if err != nil {
 		return "", err
 	}
@@ -64,8 +64,8 @@ func (nativeCredentialStore) get(d openai.Dialect) (string, error) {
 	return string(unsafe.Slice(c.blob, int(c.blobSize))), nil
 }
 
-func (nativeCredentialStore) put(d openai.Dialect, key string) error {
-	name, err := credentialTarget(d)
+func (s nativeCredentialStore) put(d openai.Dialect, key string) error {
+	name, err := credentialTarget(s.home, d)
 	if err != nil {
 		return err
 	}
@@ -88,8 +88,8 @@ func (nativeCredentialStore) put(d openai.Dialect, key string) error {
 	return nil
 }
 
-func (nativeCredentialStore) remove(d openai.Dialect) error {
-	name, err := credentialTarget(d)
+func (s nativeCredentialStore) remove(d openai.Dialect) error {
+	name, err := credentialTarget(s.home, d)
 	if err != nil {
 		return err
 	}
