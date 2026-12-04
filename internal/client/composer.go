@@ -17,6 +17,9 @@ const (
 	slashNew
 	slashResume
 	slashModel
+	slashProvider
+	slashLogin
+	slashConfig
 	slashThinking
 	slashRename
 	slashStatus
@@ -35,7 +38,10 @@ var slashCommands = []slashCommand{
 	{slashNew, "/new", "/new", "Start a new session"},
 	{slashResume, "/resume", "/resume [ID]", "Browse sessions or resume by ID"},
 	{slashRename, "/rename", "/rename NAME", "Name the current session"},
-	{slashModel, "/model", "/model [name]", "Show or change model"},
+	{slashModel, "/model", "/model [name]", "Show or change active model"},
+	{slashProvider, "/provider", "/provider", "Configure provider and model"},
+	{slashLogin, "/login", "/login", "Enter a masked API key for active provider"},
+	{slashConfig, "/config", "/config", "Show active configuration (no secrets)"},
 	{slashThinking, "/thinking", "/thinking [on|off]", "Configure DeepSeek reasoning"},
 	{slashStatus, "/status", "/status", "Show workspace, model and context"},
 	{slashDetails, "/details", "/details", "Toggle expanded tool output"},
