@@ -135,7 +135,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     env:
-      GOCODE_BUILD_VERSION: v0.1.0-dev
+      GOCODE_BUILD_VERSION: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'release: publish v0.1.0') && 'v0.1.0' || 'v0.1.0-dev' }}
       CGO_ENABLED: "0"
       GOARCH: amd64
       GOPROXY: "off"
@@ -161,6 +161,27 @@ jobs:
           Push-Location $moduleDir
           try { go mod download; if ($LASTEXITCODE -ne 0) { throw "Module download failed" } }
           finally { Pop-Location }
+      - name: Native Windows credential storage round trip
+        if: runner.os == 'Windows' && env.GOCODE_BUILD_VERSION == 'v0.1.0'
+        shell: pwsh
+        env:
+          GOCODE_TEST_OS_CREDENTIALS: "1"
+        run: go test -count=1 -v ./internal/client -run '^TestF011_'
+      - name: Native Linux credential storage round trip
+        if: runner.os == 'Linux' && env.GOCODE_BUILD_VERSION == 'v0.1.0'
+        shell: bash
+        env:
+          GOCODE_TEST_OS_CREDENTIALS: "1"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          export XDG_DATA_HOME="$(mktemp -d)"
+          trap 'rm -rf "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME"' EXIT
+          dbus-run-session -- bash -euc '
+            printf "%s" "gocode-ci-disposable-keyring" | gnome-keyring-daemon --unlock --components=secrets
+            go test -count=1 -v ./internal/client -run "^TestF011_"
+          '
       - name: Build and test extracted distribution
         shell: pwsh
         run: |
@@ -296,3 +317,53 @@ jobs:
           path: ${{ runner.temp }}/gocode-dist/*
           if-no-files-found: error
           retention-days: 14
+
+  publish-v010:
+    name: Publish v0.1.0 (explicit maintainer release commit only)
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'release: publish v0.1.0' }}
+    needs: [package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: gocode-publish-v0.1.0
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gocode-*-amd64
+          merge-multiple: true
+          path: dist
+      - name: Verify all four release assets and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=v0.1.0
+          for platform in linux-amd64.tar.gz windows-amd64.zip; do
+            name="gocode-$version-$platform"
+            test -f "dist/$name" && test -f "dist/$name.sha256"
+            (cd dist && sha256sum -c "$name.sha256")
+          done
+          test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 4
+          # Never overwrite or silently move an existing tag or release.
+          if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it" >&2
+            exit 1
+          fi
+          # Check for an existing tag through the API; fail closed for errors
+          # other than an explicit 404.
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$version" >"$RUNNER_TEMP/tag-response" 2>"$RUNNER_TEMP/tag-error"; then
+            echo "Tag already exists; refusing to replace it" >&2
+            exit 1
+          fi
+          grep -q 'HTTP 404' "$RUNNER_TEMP/tag-error"
+          gh release create "$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "GoCode v0.1.0" --notes-file docs/release-notes-v0.1.0.md --draft dist/*
+          # Draft until all assets have been uploaded successfully.
+          gh release edit "$version" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$version" --repo "$GITHUB_REPOSITORY" --json url,isDraft,tagName,assets
