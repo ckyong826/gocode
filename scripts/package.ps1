@@ -36,7 +36,8 @@ try {
     New-Item -ItemType Directory -Path $root -Force | Out-Null
     go build -mod=readonly -trimpath -buildvcs=true -ldflags "-X main.releaseVersion=$Version" -o (Join-Path $root $exe) ./cmd/gocode
     if ($LASTEXITCODE -ne 0) { throw "Go build failed" }
-    Copy-Item -LiteralPath (Join-Path $repo "README.md"), (Join-Path $repo "docs/release-notes-v0.1.0.md") -Destination $root
+    Copy-Item -LiteralPath (Join-Path $repo "README.md"), (Join-Path $repo "LICENSE"), (Join-Path $repo "docs/release-notes-v0.1.0.md") -Destination $root
+    & (Join-Path $repo "scripts/third-party-notices.ps1") -Destination (Join-Path $root "third-party")
     New-Item -ItemType Directory -Path $output | Out-Null
     if ($IsWindows) {
         $archive = Join-Path $output "$name.zip"
@@ -56,7 +57,11 @@ try {
         tar -xzf $archive -C $install
         if ($LASTEXITCODE -ne 0) { throw "Archive extraction failed" }
     }
-    $installed = Join-Path (Join-Path $install $name) $exe
+    $extracted = Join-Path $install $name
+    foreach ($required in @("LICENSE", "third-party/README.txt", "third-party/go/LICENSE")) {
+        if (-not (Test-Path -LiteralPath (Join-Path $extracted $required) -PathType Leaf)) { throw "Missing packaged notice: $required" }
+    }
+    $installed = Join-Path $extracted $exe
     $env:GOCODE_HOME = Join-Path $stage "clean-home"
     foreach ($key in @("OPENAI_API_KEY","DEEPSEEK_API_KEY","GOCODE_PROVIDER","GOCODE_MODEL")) {
         [Environment]::SetEnvironmentVariable($key, $null, "Process")
