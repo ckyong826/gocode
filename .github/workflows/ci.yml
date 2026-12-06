@@ -135,7 +135,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     env:
-      GOCODE_BUILD_VERSION: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'release: publish v0.1.0') && 'v0.1.0' || 'v0.1.0-dev' }}
+      GOCODE_BUILD_VERSION: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: publish v0.1.0') || (github.event_name == 'pull_request' && github.head_ref == 'release/v0.1.0') || github.ref == 'refs/heads/release/v0.1.0') && 'v0.1.0' || 'v0.1.0-dev' }}
       CGO_ENABLED: "0"
       GOARCH: amd64
       GOPROXY: "off"
@@ -320,7 +320,7 @@ jobs:
 
   publish-v010:
     name: Publish v0.1.0 (explicit maintainer release commit only)
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'release: publish v0.1.0' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: publish v0.1.0') }}
     needs: [package]
     runs-on: ubuntu-latest
     timeout-minutes: 10
