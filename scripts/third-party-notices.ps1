@@ -42,8 +42,22 @@ foreach ($module in $modules) {
     $folder = "{0:D3}" -f $i
     $target = Join-Path $Destination $folder
     $count = Copy-Notices $fields[2] $target
-    if ($count -lt 1) { throw "Missing upstream notices: $($fields[0])@$($fields[1])" }
-    $manifest.Add("$folder : $($fields[0])@$($fields[1]) ($count files)")
+    if ($count -lt 1) {
+        # The v0.0.1 tag predates the upstream MIT LICENSE commit. The
+        # upstream history confirms that the only intervening change is the
+        # addition of this license file; preserve its exact text and provenance.
+        if ($fields[0] -ceq "github.com/mattn/go-localereader" -and $fields[1] -ceq "v0.0.1") {
+            $override = Join-Path $PSScriptRoot "../third_party/licenses/mattn-go-localereader-v0.0.1/LICENSE"
+            if (-not (Test-Path -LiteralPath $override -PathType Leaf)) { throw "Missing reviewed license override: $($fields[0])@$($fields[1])" }
+            Copy-Item -LiteralPath $override -Destination (Join-Path $target "LICENSE")
+            $count = 1
+            $manifest.Add("$folder : $($fields[0])@$($fields[1]) — MIT; original upstream LICENSE added in commit 2491eb6c1c75720122ef321ed7acc3a8d9de95b1 (source code unchanged since v0.0.1)")
+        } else {
+            throw "Missing upstream notices: $($fields[0])@$($fields[1]); add a reviewed, provenance-documented override or resolve upstream metadata"
+        }
+    } else {
+        $manifest.Add("$folder : $($fields[0])@$($fields[1]) ($count files)")
+    }
 }
 $goRoot = (go env GOROOT).Trim()
 if ($LASTEXITCODE -ne 0) { throw "Cannot locate Go standard library" }
