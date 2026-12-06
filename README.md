@@ -9,7 +9,7 @@ GoCode is a single program you download and run. You do not need Go, Node.js, Do
 
 Supported systems: **Windows 64-bit** and **Linux 64-bit**. The `shell` tool needs PowerShell on Windows and Bash on Linux.
 
-> **Heads-up:** v0.1.0 is not published yet, so these install commands will fail until the maintainer publishes that release. Until then, use [build from source](#build-from-source). The evaluator (`cmd/eval`) is always built from source; see [evaluation](docs/phase-1d-evaluation.md) and [release readiness](docs/phase-1e-release.md).
+> Download the verified binaries from the [v0.1.0 release page](https://github.com/ckyong826/gocode/releases/tag/v0.1.0) once published. GoCode is MIT-licensed; binary archives contain upstream dependency notices. The evaluator (`cmd/eval`) is built separately from source.
 
 ### Step 1 — Install (Linux)
 
@@ -74,7 +74,7 @@ Reading files and searching the workspace needs no approval. GoCode asks before 
 
 | Symptom | Likely cause and fix |
 | --- | --- |
-| Download returns `404` / "not found" | v0.1.0 is not published yet, or the version in the URL is wrong. |
+| Download returns `404` / "not found" | Check that the release exists and the version in the URL is correct. |
 | `checksum` / digest mismatch | The download was corrupted or incomplete. Nothing was replaced — run the command again. |
 | `gocode: command not found` right after installing | This shell has an old PATH. Re-run the `export PATH=...` line or open a new terminal. |
 | PowerShell says running scripts is disabled | Your execution policy blocks scripts. Use the manual archive method below; do not change the policy. |
@@ -83,13 +83,13 @@ A SHA-256 checksum proves the file arrived intact. It is **not** a signature and
 
 ### Manual archive install (CI candidates or blocked scripts)
 
-Download the archive for your system and its matching `.sha256` file from the approved CI run's artifacts, verify the hash, then extract and add the folder to your PATH.
+Download the archive for your system and its matching `.sha256` file from the [release page](https://github.com/ckyong826/gocode/releases/tag/v0.1.0), verify the hash, then extract and add the folder to your PATH.
 
 ```bash
 # Linux
 sha256sum -c gocode-v0.1.0-linux-amd64.tar.gz.sha256
 tar -xzf gocode-v0.1.0-linux-amd64.tar.gz
-export PATH="$PWD:$PATH"
+export PATH="$PWD/gocode-v0.1.0-linux-amd64:$PATH"
 ```
 
 ```powershell
@@ -100,7 +100,7 @@ Expand-Archive .\gocode-v0.1.0-windows-amd64.zip -DestinationPath .
 
 ## Build from source
 
-Use this while no release is published. You need Go 1.23 or newer and nothing else.
+For source builds, use Go 1.26 or newer (CI and packaging use the version in `.go-version`).
 
 ```bash
 git clone https://github.com/ckyong826/gocode.git
