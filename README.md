@@ -1,7 +1,7 @@
 # GoCode
 <img width="1672" height="941" alt="Chibi Hamster POC Tech Cover" src="https://github.com/user-attachments/assets/b67ab8c0-33e8-4d19-8e44-8481bc54f5b4" />
 
-A local-first coding harness written in Go. Go 1.23 or newer.
+A local-first coding harness written in Go. Go 1.26 or newer.
 
 ## Installing GoCode
 
@@ -51,30 +51,24 @@ On Windows, close GoCode before reinstalling, because Windows locks a running pr
 
 ### Step 2 — First run
 
-Start GoCode in the folder you want it to work in (the workspace) and give it an API key. DeepSeek is the simplest default.
+Open a terminal in your project and run `gocode`. On first launch without a usable configuration, GoCode opens a setup wizard: select OpenAI or DeepSeek, enter a model ID and masked API key (or reuse an existing key), then choose OS credential storage or session-only use. Setup makes no model request. Use `gocode setup` to reconfigure and start a new session later.
 
-PowerShell:
+Windows uses Credential Manager. Linux persistent credentials require an available Secret Service keyring and the `secret-tool` command (e.g. libsecret-tools); headless Linux/WSL may not have one. Choose session-only use or environment credentials when secure storage is unavailable. No plaintext key is saved. One-shot, CI (nonempty CI environment variable), headless or redirected runs use environment variables; they do not start the setup wizard or implicitly unlock a desktop keyring. Explicit logout with a provider can recover even if settings.json is malformed. An explicit connection check, `gocode config test --allow-api-call`, sends a small model request and can incur charges.
 
-```powershell
-$env:GOCODE_PROVIDER = "deepseek"
-$env:DEEPSEEK_API_KEY = Read-Host "DeepSeek API key" -MaskInput
-gocode --cwd .
-```
+Other commands:
 
-Bash:
-
-```bash
-export GOCODE_PROVIDER=deepseek
-read -rs -p "DeepSeek API key: " DEEPSEEK_API_KEY && export DEEPSEEK_API_KEY
-gocode --cwd .
-```
+- `gocode config`: display effective non-secret settings.
+- `gocode config set model MODEL`: save a model for the selected provider.
+- `gocode login [openai|deepseek]`: enter a masked key and save it in the OS store.
+- `gocode logout [openai|deepseek]`: remove the saved provider key; does not unset environment variables.
+- Inside the TUI, `/provider` opens configuration, `/login` changes the active provider's key, `/config` shows active settings, and `/model NAME` changes the active model for this session. Changing providers creates a fresh session.
 
 Reading files and searching the workspace needs no approval. GoCode asks before writing files or running shell commands: press `y` in the popup to allow one action, `n` or Esc to refuse. Type `/help` inside the session for every command and key.
 
 ### Step 3 — Update or uninstall
 
 - **Update:** run `gocode update` for the newest stable release, or re-run the versioned install command to pin a version. Stable builds also show a notice when a newer release exists (a best-effort daily check; disable it with `GOCODE_NO_UPDATE_CHECK=1`). Updates never silently downgrade, and no background service runs.
-- **Uninstall:** delete the program (`~/.local/bin/gocode` or `%LOCALAPPDATA%\GoCode\bin\gocode.exe`) and optionally its PATH entry. Your settings and saved sessions are left untouched.
+- **Uninstall:** delete the program (`~/.local/bin/gocode` or `%LOCALAPPDATA%\GoCode\bin\gocode.exe`) and optionally its PATH entry. Your settings, saved sessions and OS credentials are left untouched. Run logout for each provider before uninstalling if you also want to remove stored credentials.
 
 ### If the install fails
 
@@ -181,7 +175,7 @@ By default GoCode uses the OS user configuration directory + `gocode` (Windows: 
 {"provider":"deepseek","model":"deepseek-flash","mode":"default","context_bytes":2097152}
 ```
 
-Flags override environment provider/model defaults, which override settings and built-in defaults. Credentials are environment-only; no key field in settings. Full access must be requested explicitly as a flag. Global `AGENTS.md` in the GoCode config directory, the discovered Git repository-root `AGENTS.md`, and workspace-root `AGENTS.md` are read before every prompt in increasing precedence, without widening tool access. Nested per-file instructions are not discovered.
+Flags override environment provider/model defaults, which override settings and built-in defaults. Keys are resolved from an explicit setup/session key, then the selected provider environment variable, then the OS credential store for interactive use. No key field exists in settings.json. Secure storage is scoped by OS account, configuration directory and provider; it is not protection against malicious commands running as the same OS user. Full access must be requested explicitly as a flag. Global `AGENTS.md` in the GoCode config directory, the discovered Git repository-root `AGENTS.md`, and workspace-root `AGENTS.md` are read before every prompt in increasing precedence, without widening tool access. Nested per-file instructions are not discovered.
 
 Sessions are versioned JSONL in `sessions/` under the configuration directory. Complete conversation turns include tool calls/results and reported usage. Interrupted turns are marked, not replayed; inspect the workspace for partial effects. If a process crashes, its lock file may remain; remove it only after confirming no client is using the session. Session files contain raw prompts and tool output: treat them as private, not sanitized diagnostics. Existing Unix session files and directories with group/other permissions are rejected; use private permissions (0600 for files and 0700 for directories). Windows relies on OS directory ACLs. Do not enter secrets.
 

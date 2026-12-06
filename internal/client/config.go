@@ -58,29 +58,73 @@ func loadSettings(home string) (localSettings, error) {
 		return settings, err
 	}
 	defer f.Close()
-	decoder := json.NewDecoder(io.LimitReader(f, 16<<10))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&settings); err != nil {
+	data, err := io.ReadAll(io.LimitReader(f, (16<<10)+1))
+	if err != nil || len(data) > 16<<10 {
+		return settings, errors.New("cannot read settings.json")
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	start, err := decoder.Token()
+	if err != nil || start != json.Delim('{') {
 		return settings, errors.New("invalid settings.json")
 	}
-	var extra any
-	if decoder.Decode(&extra) != io.EOF {
+	seen := make(map[string]bool)
+	for decoder.More() {
+		token, err := decoder.Token()
+		name, ok := token.(string)
+		if err != nil || !ok || seen[name] {
+			return settings, errors.New("invalid or duplicate settings field")
+		}
+		switch name {
+		case "provider", "model", "mode", "context_bytes", "thinking":
+		default:
+			return settings, errors.New("unknown settings field")
+		}
+		seen[name] = true
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil || string(value) == "null" {
+			return settings, errors.New("invalid settings value")
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return settings, errors.New("invalid settings.json")
+	}
+	if _, err := decoder.Token(); err != io.EOF {
 		return settings, errors.New("invalid trailing settings data")
 	}
-	if settings.Mode == string(tool.ModeFullAccess) {
-		return settings, errors.New("full-access requires explicit --mode flag")
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return settings, errors.New("invalid settings.json")
 	}
-	return settings, nil
+	return settings, validateSettings(settings)
 }
 
 func parseConfig(args []string, getenv func(string) string, diagnostics io.Writer) (config, error) {
-	home := getenv("GOCODE_HOME")
-	if home == "" {
-		dir, err := os.UserConfigDir()
-		if err != nil {
-			return config{}, err
-		}
-		home = filepath.Join(dir, "gocode")
+	return parseConfigWithCredentials(args, getenv, diagnostics, nil)
+}
+
+func parseConfigWithCredentials(args []string, getenv func(string) string, diagnostics io.Writer, lookup credentialLookup) (config, error) {
+	cfg, err := readConfigOptions(args, getenv, diagnostics)
+	if err != nil {
+		return config{}, err
+	}
+	return completeConfig(cfg, "", getenv, lookup)
+}
+
+func completeConfig(cfg config, sessionKey string, getenv func(string) string, lookup credentialLookup) (config, error) {
+	if strings.TrimSpace(cfg.model) == "" {
+		return config{}, errors.New("model required; run gocode setup or set GOCODE_MODEL or --model")
+	}
+	key, err := resolveCredential(cfg.dialect, sessionKey, getenv, lookup)
+	if err != nil {
+		return config{}, err
+	}
+	cfg.key = key
+	return cfg, nil
+}
+
+func readConfigOptions(args []string, getenv func(string) string, diagnostics io.Writer) (config, error) {
+	home, err := configHome(getenv)
+	if err != nil {
+		return config{}, err
 	}
 	settings, err := loadSettings(home)
 	if err != nil {
@@ -94,9 +138,6 @@ func parseConfig(args []string, getenv func(string) string, diagnostics io.Write
 		providerName = string(openai.DialectOpenAI)
 	}
 	modelName := getenv("GOCODE_MODEL")
-	if modelName == "" {
-		modelName = settings.Model
-	}
 	modeName := settings.Mode
 	if modeName == "" {
 		modeName = string(tool.ModeDefault)
@@ -118,6 +159,7 @@ func parseConfig(args []string, getenv func(string) string, diagnostics io.Write
 	thinking := flags.Bool("thinking", settings.Thinking, "enable DeepSeek provider reasoning")
 	flags.Usage = func() {
 		fmt.Fprintln(diagnostics, "Usage: gocode [--cwd dir] [options] [prompt]")
+		fmt.Fprintln(diagnostics, "       gocode setup | login [provider] | logout [provider] | config [set model MODEL | test --allow-api-call]")
 		fmt.Fprintln(diagnostics, "       gocode update | gocode --version")
 		flags.PrintDefaults()
 		fmt.Fprintln(diagnostics, "Without a prompt, launch the interactive TUI. One-shot default mode denies writes and shell.")
@@ -137,9 +179,29 @@ func parseConfig(args []string, getenv func(string) string, diagnostics io.Write
 	}
 	cfg := config{dialect: openai.Dialect(*selected), model: *model, mode: tool.Mode(*mode), prompt: prompt,
 		home: home, resume: *resume, latest: *latest, printTranscript: *printTranscript, contextBytes: *contextBytes, thinking: *thinking}
-	cfg.key, err = cfg.dialect.ResolveAPIKey(getenv)
-	if err != nil {
-		return config{}, err
+	switch cfg.dialect {
+	case openai.DialectOpenAI, openai.DialectDeepSeek:
+	default:
+		return config{}, errors.New("unsupported model provider")
+	}
+	// A saved model belongs to the saved provider, not a flag-selected provider.
+	var explicitModel bool
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "model" {
+			explicitModel = true
+		}
+	})
+	if !explicitModel && modelName == "" && (settings.Provider == "" || settings.Provider == *selected) {
+		cfg.model = settings.Model
+	}
+	var explicitThinking bool
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "thinking" {
+			explicitThinking = true
+		}
+	})
+	if !explicitThinking && settings.Provider != "" && settings.Provider != *selected {
+		cfg.thinking = false
 	}
 	if cfg.thinking && !cfg.dialect.SupportsThinking() {
 		return config{}, errors.New("--thinking is supported only for DeepSeek")
@@ -147,9 +209,7 @@ func parseConfig(args []string, getenv func(string) string, diagnostics io.Write
 	if cfg.dialect == openai.DialectDeepSeek && cfg.model == "" {
 		cfg.model = "deepseek-flash"
 	}
-	if strings.TrimSpace(cfg.model) == "" {
-		return config{}, errors.New("model required; set GOCODE_MODEL or --model")
-	}
+
 	switch cfg.mode {
 	case tool.ModeDefault, tool.ModeReadOnly, tool.ModeFullAccess:
 	default:

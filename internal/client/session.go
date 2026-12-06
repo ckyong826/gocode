@@ -303,6 +303,20 @@ func (s *session) Close() error {
 	return err
 }
 
+// discardNew removes a newly created, unused session before releasing its
+// exclusive lock. Never use this on restored or committed sessions.
+func (s *session) discardNew() error {
+	if s.lock == "" || s.file == nil || s.pending != "" || len(s.history) != 0 {
+		return errors.New("cannot discard active or unowned session")
+	}
+	err := s.file.Close()
+	s.file = nil
+	if err == nil {
+		err = os.Remove(strings.TrimSuffix(s.lock, ".lock"))
+	}
+	return errors.Join(err, s.Close())
+}
+
 // Select latest session for this workspace by file modification time. Inspect
 // only the header; resume validates the entire selected session under lock.
 type sessionSummary struct {

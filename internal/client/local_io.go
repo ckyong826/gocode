@@ -4,6 +4,7 @@ import (
 	"context"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/ckyong826/gocode/internal/provider"
 )
 
 type localIOKind uint8
@@ -14,6 +15,7 @@ const (
 	ioSwitch
 	ioList
 	ioRename
+	ioConfigure
 )
 
 // The task has exclusive session ownership until done closes. The update loop
@@ -27,6 +29,8 @@ type localIO struct {
 
 type localIOResult struct {
 	run          *runHandle
+	cfg          *config
+	provider     provider.Provider
 	session      *session
 	sessions     []sessionSummary
 	prompt       string
@@ -96,6 +100,16 @@ func (m *terminalModel) finishIO(task *localIO) tea.Cmd {
 	case ioList:
 		if !m.cancelling && !m.quitting && result.err == nil {
 			m.picker = &sessionPicker{sessions: result.sessions}
+		}
+	case ioConfigure:
+		if result.cfg != nil {
+			m.cfg, m.p = *result.cfg, result.provider
+			if result.session != nil {
+				m.session = result.session
+				m.restoreView()
+			}
+			m.contextBytes = result.contextBytes
+			m.appendLog("Configuration updated. Environment overrides apply on the next launch. No connection test was made.")
 		}
 	case ioSwitch:
 		if result.session != nil {
