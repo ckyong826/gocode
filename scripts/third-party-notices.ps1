@@ -41,6 +41,7 @@ foreach ($module in $modules) {
     $i++
     $folder = "{0:D3}" -f $i
     $target = Join-Path $Destination $folder
+    New-Item -ItemType Directory -Path $target -Force | Out-Null
     $count = Copy-Notices $fields[2] $target
     if ($count -lt 1) {
         # The v0.0.1 tag predates the upstream MIT LICENSE commit. The
