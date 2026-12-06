@@ -320,7 +320,7 @@ jobs:
 
   publish-v010:
     name: Publish v0.1.0 (explicit maintainer release commit only)
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: publish v0.1.0') }}
+    if: ${{ github.repository == 'ckyong826/gocode' && github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: publish v0.1.0') }}
     needs: [package]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -367,3 +367,36 @@ jobs:
           # Draft until all assets have been uploaded successfully.
           gh release edit "$version" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           gh release view "$version" --repo "$GITHUB_REPOSITORY" --json url,isDraft,tagName,assets
+
+  hosted-install-v010:
+    name: Hosted v0.1.0 install (${{ matrix.os }})
+    needs: [publish-v010]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the published binary from GitHub Releases
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP "gocode hosted install"
+          if ($IsWindows) {
+            $installer = Join-Path $env:RUNNER_TEMP "gocode-install.ps1"
+            Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/ckyong826/gocode/v0.1.0/scripts/install.ps1" -OutFile $installer -TimeoutSec 60
+            & $installer -Version v0.1.0 -InstallDirectory $dest -NoPath
+            $exe = Join-Path $dest "gocode.exe"
+          } else {
+            $installer = Join-Path $env:RUNNER_TEMP "gocode-install.sh"
+            curl -fsSLo $installer "https://raw.githubusercontent.com/ckyong826/gocode/v0.1.0/scripts/install.sh"
+            if ($LASTEXITCODE -ne 0) { throw "Cannot fetch hosted installer" }
+            $env:GOCODE_INSTALL_DIR = $dest
+            bash $installer v0.1.0
+            if ($LASTEXITCODE -ne 0) { throw "Hosted installation failed" }
+            $exe = Join-Path $dest "gocode"
+          }
+          if ((& $exe --version) -ne "gocode v0.1.0 (commit $env:GITHUB_SHA)" -or $LASTEXITCODE -ne 0) { throw "Hosted release identity mismatch" }
