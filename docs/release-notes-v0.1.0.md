@@ -1,21 +1,23 @@
-# GoCode v0.1.0 — draft release notes
+# GoCode v0.1.0
 
-Status: release candidate only. No release tag or public release is authorized by this document.
+First public early-stage release of GoCode, a local-first coding harness written in Go. MIT-licensed.
 
-## Included
+## Highlights
 
-- Synchronous agent engine with OpenAI-compatible and DeepSeek streaming.
-- Native read, write, edit and shell tools with explicit permission modes.
-- Interactive TUI, approval prompts, Markdown, optional provider-exposed thinking, cancellation and local sessions.
-- Workspace guidance via AGENTS.md and normalized request byte budgets.
-- Separate source-built evaluation CLI with independent grading and opt-in isolated Linux benchmarking.
+- Streaming OpenAI and DeepSeek adapters; native read, list, search, write, edit and shell tools with explicit permission modes.
+- Interactive terminal interface, inline approvals, tool output, Markdown, session resume, command discovery and workspace path completion.
+- First-run setup, model and provider selection, masked key entry, OS credential storage or session-only use.
+- Workspace instructions via AGENTS.md, request-byte budgets, cancellation and local conversation history.
+- Independent, source-built isolated coding evaluator.
 
-## Distribution
+## Installation
 
-Initial supported packages: Windows amd64 ZIP and Linux amd64 tar.gz. Each candidate archive contains the native CLI, README and these notes, plus a separate SHA-256 checksum. The evaluator is built from source separately, not shipped in the interactive binary. Version-specific Linux Bash and Windows PowerShell installers verify the release archive checksum and install the executable per user. Stable-release update notifications and explicit `gocode update` reuse the native installers; no unattended replacement. Publication requires an approved project license and applicable third-party notices.
+Windows amd64 and Linux amd64 only. Download the platform archive and matching SHA-256 file, or use the version-pinned native installer documented in README. Archives include GoCode's MIT license and upstream dependency notices. No Go compiler, Node.js or Docker is required for ordinary usage. Run gocode to configure a supported provider and model; API access is separate and may incur charges.
 
-## Known limitations
+## Limitations
 
-Normal shell execution is unsandboxed and runs with the user's OS authority. Cancellation cannot undo completed changes. Sessions are sensitive local data, not encrypted. Terminal input now supports slash-command completion, multiline navigation and a workspace session picker. Compact tool history shows commands/paths, status and bounded output; Ctrl+O expands details. Real terminal rendering and usability still require manual verification, including Windows and narrow terminals. Context measurement is not exact tokenization. Docker evaluation is limited to trusted disposable Linux environments and is not a hostile-code security service.
+Approved shell commands run with your OS user's authority, without a general security sandbox. OS credential storage is not protection against malicious processes running as the same user. Linux persistent credentials require Secret Service and secret-tool; use session-only or environment credentials on headless systems. Session history is sensitive local data. Cancellation cannot undo completed effects. Context compaction and broader agent extensions are future work.
 
-Actual live model baseline, credentialed thinking-mode/manual terminal verification, vulnerability review and final release approval remain release gates. Reference controls validate the grader, not model capability. No performance or security guarantee is claimed.
+The automated suite covers deterministic provider behavior, tool permissions, sessions, onboarding, isolated reference grading, dependency scanning and native packaging. Initial live cases were reported successful by the maintainer; the repeated paid baseline and independent rubric evidence are not established. Manual terminal acceptance was deferred. Native credential integration is a release workflow gate. No broad coding-performance or security guarantees.
+
+Checksums detect corruption, not publisher compromise. No unattended binary update service; users explicitly run gocode update.
