@@ -11,6 +11,22 @@ Supported systems: **Windows 64-bit** and **Linux 64-bit**. The `shell` tool nee
 
 > Download the verified binaries from the [v0.1.0 release page](https://github.com/ckyong826/gocode/releases/tag/v0.1.0) once published. GoCode is MIT-licensed; binary archives contain upstream dependency notices. The evaluator (`cmd/eval`) is built separately from source.
 
+### Quick install (one line)
+
+Linux (Bash):
+
+```bash
+installer="$(mktemp)" && curl -fsSLo "$installer" https://raw.githubusercontent.com/ckyong826/gocode/v0.1.0/scripts/install.sh && bash "$installer" v0.1.0 && rm -f -- "$installer" && export PATH="$HOME/.local/bin:$PATH"
+```
+
+Windows (PowerShell):
+
+```powershell
+$installer = Join-Path $env:TEMP "gocode-install.ps1"; Invoke-WebRequest -ErrorAction Stop -UseBasicParsing https://raw.githubusercontent.com/ckyong826/gocode/v0.1.0/scripts/install.ps1 -OutFile $installer; if ($?) { & $installer -Version v0.1.0 }
+```
+
+Inspect the version-pinned installer source before executing it. Run `gocode --version` and then `gocode` to start setup. If the release has not appeared yet, use the source-build instructions.
+
 ### Step 1 — Install (Linux)
 
 Open a terminal and run these lines one at a time:
