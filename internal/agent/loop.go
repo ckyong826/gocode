@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ckyong826/gocode/internal/provider"
@@ -154,12 +152,6 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 			return &LimitError{Reason: LimitToolCalls, Used: used + len(calls), Limit: a.limits.MaxToolCalls}
 		}
 		req.Messages = append(req.Messages, response.Message)
-		if len(calls) > 1 && recorder == nil && a.allReadOnly(calls) {
-			if err := a.executeReadOnlyBatch(ctx, calls, &used, emit, input != nil, sink, &req); err != nil {
-				return err
-			}
-			continue
-		}
 		for _, call := range calls {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -194,75 +186,4 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 		}
 	}
 	return &LimitError{Reason: LimitModelTurns, Used: a.limits.MaxModelTurns, Limit: a.limits.MaxModelTurns}
-}
-
-func (a *Agent) allReadOnly(calls []provider.ToolCall) bool {
-	for _, call := range calls {
-		if !a.executor.IsReadOnly(call.Name) {
-			return false
-		}
-	}
-	return true
-}
-
-func (a *Agent) executeReadOnlyBatch(
-	ctx context.Context,
-	calls []provider.ToolCall,
-	used *int,
-	emit func(AgentEvent),
-	streamOutput bool,
-	sink func(context.Context, AgentEvent),
-	req *provider.CompletionRequest,
-) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	*used += len(calls)
-	for _, call := range calls {
-		emit(AgentEvent{Type: ToolRequested, Call: call})
-	}
-
-	outcomes := make([]tool.Outcome, len(calls))
-	errs := make([]error, len(calls))
-
-	var outputMu sync.Mutex
-	var output func(context.Context, tool.OutputDelta)
-	if streamOutput && sink != nil {
-		output = func(outputCtx context.Context, delta tool.OutputDelta) {
-			outputMu.Lock()
-			sink(outputCtx, AgentEvent{Type: ToolOutputDelta, Output: delta})
-			outputMu.Unlock()
-		}
-	}
-
-	workers := min(len(calls), max(1, runtime.GOMAXPROCS(0)))
-	jobs := make(chan int, len(calls))
-	for i := range calls {
-		jobs <- i
-	}
-	close(jobs)
-
-	var wg sync.WaitGroup
-	wg.Add(workers)
-	for w := 0; w < workers; w++ {
-		go func() {
-			defer wg.Done()
-			for idx := range jobs {
-				outcomes[idx], errs[idx] = a.executor.ExecuteWithOutput(ctx, calls[idx], output)
-			}
-		}()
-	}
-	wg.Wait()
-
-	for i := range calls {
-		emit(AgentEvent{Type: ToolCompleted, Result: outcomes[i]})
-		if errs[i] != nil {
-			return errs[i]
-		}
-		req.Messages = append(req.Messages, provider.Message{
-			Role:    provider.RoleTool,
-			Content: []provider.ContentBlock{{Kind: provider.ContentToolResult, Result: outcomes[i].ModelResult()}},
-		})
-	}
-	return nil
 }

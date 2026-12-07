@@ -169,20 +169,13 @@ func (w workspace) prepareSearch(a Arguments) (Operation, error) {
 				if !strings.Contains(content, query) {
 					continue
 				}
-				rest := content
-				for lineNum := 1; len(rest) > 0; lineNum++ {
+				lineNum := 0
+				for line := range strings.Lines(content) {
+					lineNum++
 					if err := ctx.Err(); err != nil {
 						return err
 					}
-					var line string
-					nl := strings.IndexByte(rest, '\n')
-					if nl < 0 {
-						line = rest
-						rest = ""
-					} else {
-						line = rest[:nl]
-						rest = rest[nl+1:]
-					}
+					line = strings.TrimSuffix(line, "\n")
 					index := strings.Index(line, query)
 					if index < 0 {
 						continue

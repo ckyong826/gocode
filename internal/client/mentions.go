@@ -12,6 +12,7 @@ import (
 )
 
 const mentionCacheTTL = 2 * time.Second
+const maxMentionCacheEntries = 32
 
 type mentionCacheEntry struct {
 	paths   []string
@@ -32,6 +33,7 @@ type mentionResult struct {
 	seq   uint64
 	key   string
 	paths []string
+	err   error
 }
 
 func mentionToken(text string) (prefix, dir, query string) {
@@ -101,8 +103,8 @@ func (m *terminalModel) refreshMentionPaths(workspaceChanged bool) tea.Cmd {
 	root, seq := m.cfg.cwd, m.mentions.seq
 	return func() tea.Msg {
 		defer cancel()
-		paths, _ := tool.MentionPaths(ctx, root, dir)
-		return mentionResult{seq: seq, key: key, paths: paths}
+		paths, err := tool.MentionPaths(ctx, root, dir)
+		return mentionResult{seq: seq, key: key, paths: paths, err: err}
 	}
 }
 

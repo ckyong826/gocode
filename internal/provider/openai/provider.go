@@ -87,20 +87,11 @@ func New(cfg Config) (*Provider, error) {
 	if cfg.MaxCompletionTokens < 1 || cfg.MaxCompletionTokens > 32768 {
 		return nil, errors.New("invalid completion token limit")
 	}
-	var transport http.RoundTripper
-	if base, ok := http.DefaultTransport.(*http.Transport); ok {
-		cloned := base.Clone()
-		cloned.MaxIdleConnsPerHost = 8
-		cloned.IdleConnTimeout = 90 * time.Second
-		cloned.ForceAttemptHTTP2 = true
-		transport = cloned
-	}
 	return &Provider{
 		dialect: cfg.Dialect, endpoint: u.String(), model: cfg.Model, apiKey: cfg.APIKey,
 		maxCompletionTokens: cfg.MaxCompletionTokens, thinking: cfg.Thinking,
 		client: &http.Client{
-			Transport: transport,
-			Timeout:   5 * time.Minute,
+			Timeout: 5 * time.Minute,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

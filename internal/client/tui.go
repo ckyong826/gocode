@@ -92,33 +92,30 @@ func receiveEvent(run *runHandle) tea.Cmd {
 		if first.approval != nil {
 			return nextEvent{run: run, event: first}
 		}
-		var batch []clientEvent
-		done := false
-		for i := 0; i < maxEventBatch; i++ {
-			select {
-			case ev, ok := <-run.events:
-				if !ok {
-					done = true
-					goto finished
-				}
-				if batch == nil {
-					batch = make([]clientEvent, 1, 8)
-					batch[0] = first
-				}
-				batch = append(batch, ev)
-				if ev.approval != nil {
-					goto finished
-				}
-			default:
-				goto finished
-			}
-		}
-	finished:
-		if batch == nil {
+		batch, done := drainEvents(run.events, first)
+		if len(batch) == 1 && !done {
 			return nextEvent{run: run, event: first}
 		}
 		return nextEventBatch{run: run, events: batch, done: done}
 	}
+}
+
+// drainEvents collects immediately available events after first without
+// blocking. It stops at an approval request, a full batch, or channel close.
+func drainEvents(events <-chan clientEvent, first clientEvent) (batch []clientEvent, closed bool) {
+	batch = []clientEvent{first}
+	for len(batch) <= maxEventBatch && batch[len(batch)-1].approval == nil {
+		select {
+		case ev, ok := <-events:
+			if !ok {
+				return batch, true
+			}
+			batch = append(batch, ev)
+		default:
+			return batch, false
+		}
+	}
+	return batch, false
 }
 
 func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *session, out io.Writer) (runErr error) {
@@ -487,8 +484,8 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	if result, ok := msg.(mentionResult); ok {
-		if result.key != "" {
-			if m.mentions.cache == nil {
+		if result.key != "" && result.seq == m.mentions.seq && result.err == nil {
+			if m.mentions.cache == nil || len(m.mentions.cache) >= maxMentionCacheEntries {
 				m.mentions.cache = make(map[string]mentionCacheEntry)
 			}
 			m.mentions.cache[result.key] = mentionCacheEntry{paths: result.paths, fetched: time.Now()}
