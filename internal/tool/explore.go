@@ -166,9 +166,22 @@ func (w workspace) prepareSearch(a Arguments) (Operation, error) {
 					truncated = true
 					continue
 				}
-				for i, line := range strings.Split(content, "\n") {
+				if !strings.Contains(content, query) {
+					continue
+				}
+				rest := content
+				for lineNum := 1; len(rest) > 0; lineNum++ {
 					if err := ctx.Err(); err != nil {
 						return err
+					}
+					var line string
+					nl := strings.IndexByte(rest, '\n')
+					if nl < 0 {
+						line = rest
+						rest = ""
+					} else {
+						line = rest[:nl]
+						rest = rest[nl+1:]
 					}
 					index := strings.Index(line, query)
 					if index < 0 {
@@ -179,7 +192,7 @@ func (w workspace) prepareSearch(a Arguments) (Operation, error) {
 						break
 					}
 					line = matchExcerpt(line, query, index)
-					result := fmt.Sprintf("%s:%d: %s\n", rel, i+1, line)
+					result := fmt.Sprintf("%s:%d: %s\n", rel, lineNum, line)
 					if out.Len()+len(result) > maxReadBytes-128 {
 						truncated = true
 						break

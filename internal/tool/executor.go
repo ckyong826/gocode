@@ -77,6 +77,13 @@ func (e *Executor) Definitions() []provider.ToolDefinition {
 	return e.registry.Definitions()
 }
 
+// IsReadOnly reports whether name resolves to a read-only tool that requires no
+// interactive approval in the executor's current mode.
+func (e *Executor) IsReadOnly(name string) bool {
+	entry, ok := e.registry.resolve(name)
+	return ok && entry.capability == CapabilityRead && e.decision(entry.capability) == allow
+}
+
 // Execute returns correlated tool errors for model-correctable failures and
 // permission denials. Cancellation and approval infrastructure failures are
 // run errors. There is no retry or rollback. The agent must handle both.

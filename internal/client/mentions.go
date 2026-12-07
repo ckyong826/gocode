@@ -3,12 +3,20 @@ package client
 import (
 	"context"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/ckyong826/gocode/internal/tool"
 )
+
+const mentionCacheTTL = 2 * time.Second
+
+type mentionCacheEntry struct {
+	paths   []string
+	fetched time.Time
+}
 
 type mentionState struct {
 	dir         string
@@ -17,10 +25,12 @@ type mentionState struct {
 	paths       []string
 	cachedText  string
 	cachedItems []completion
+	cache       map[string]mentionCacheEntry
 }
 
 type mentionResult struct {
 	seq   uint64
+	key   string
 	paths []string
 }
 
@@ -61,6 +71,9 @@ func (m *terminalModel) refreshMentions() tea.Cmd {
 }
 
 func (m *terminalModel) refreshMentionPaths(workspaceChanged bool) tea.Cmd {
+	if workspaceChanged {
+		m.mentions.cache = nil
+	}
 	var dir string
 	if m.cfg.cwd != "" && !m.menuDismissed && m.cursor == len(m.input) && m.picker == nil && m.approval == nil && m.io == nil && m.historySearch == nil {
 		_, dir, _ = mentionToken(string(m.input))
@@ -71,9 +84,17 @@ func (m *terminalModel) refreshMentionPaths(workspaceChanged bool) tea.Cmd {
 	if m.mentions.cancel != nil {
 		m.mentions.cancel()
 	}
-	m.mentions = mentionState{dir: dir, seq: m.mentions.seq + 1}
+	cache := m.mentions.cache
+	m.mentions = mentionState{dir: dir, seq: m.mentions.seq + 1, cache: cache}
 	if dir == "" {
 		return nil
+	}
+	key := m.cfg.cwd + "\x00" + dir
+	if !workspaceChanged && cache != nil {
+		if entry, ok := cache[key]; ok && time.Since(entry.fetched) < mentionCacheTTL {
+			m.mentions.paths = entry.paths
+			return nil
+		}
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.mentions.cancel = cancel
@@ -81,7 +102,7 @@ func (m *terminalModel) refreshMentionPaths(workspaceChanged bool) tea.Cmd {
 	return func() tea.Msg {
 		defer cancel()
 		paths, _ := tool.MentionPaths(ctx, root, dir)
-		return mentionResult{seq, paths}
+		return mentionResult{seq: seq, key: key, paths: paths}
 	}
 }
 

@@ -295,3 +295,40 @@ func TestLiveToolOutputKeepsRecentTextAfterLimit(t *testing.T) {
 		t.Fatal("final result must replace provisional stream")
 	}
 }
+
+func TestIncrementalMarkdownParity(t *testing.T) {
+	doc := "## Overview\n\nParagraph one with **bold** and `inline code`.\n\n- First bullet\n- Second bullet\n\n```go\nfunc hello() {\n\n    println(\"hi\")\n}\n```\n\nFinal paragraph here.\n"
+	var trStream, trFull transcript
+	for i := 0; i < len(doc); i += 17 {
+		end := min(len(doc), i+17)
+		trStream.add(entryAnswer, doc[i:end])
+		_ = trStream.lines(60, false)
+	}
+	trFull.add(entryAnswer, doc)
+	got := ansi.Strip(strings.Join(trStream.lines(60, false), "\n"))
+	trFull.lines(60, false)
+	if trStream.entries[0].committedLen == 0 {
+		t.Fatal("expected incremental markdown split to cache committed prefix")
+	}
+	// Verify full content preserved and formatted identically to non-split render
+	rendered, err := trStream.renderer.Render(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ansi.Strip(strings.Join(markdownLines(rendered, 60), "\n"))
+	if got != want {
+		t.Fatalf("incremental markdown mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func BenchmarkTranscriptStreaming(b *testing.B) {
+	chunk := "## Section\n\nSome markdown text with **bold**, *italic*, and `code` tokens.\n\n"
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		var tr transcript
+		for j := 0; j < 40; j++ {
+			tr.add(entryAnswer, chunk)
+			_ = tr.lines(80, false)
+		}
+	}
+}
