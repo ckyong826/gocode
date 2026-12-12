@@ -146,6 +146,35 @@ func measureRequest(req provider.CompletionRequest) (int, error) {
 	return len(data), err
 }
 
+// requestSizer incrementally tracks the exact JSON byte size of a growing
+// CompletionRequest as messages are appended, avoiding O(N^2) re-marshaling.
+type requestSizer struct {
+	total int
+	count int
+}
+
+func (s *requestSizer) Size(req provider.CompletionRequest) (int, error) {
+	n := len(req.Messages)
+	if s.count == 0 || n < s.count {
+		size, err := measureRequest(req)
+		if err != nil {
+			return 0, err
+		}
+		s.total = size
+		s.count = n
+		return s.total, nil
+	}
+	for i := s.count; i < n; i++ {
+		msgBytes, err := json.Marshal(req.Messages[i])
+		if err != nil {
+			return 0, err
+		}
+		s.total += 1 + len(msgBytes)
+		s.count++
+	}
+	return s.total, nil
+}
+
 // MeasureConversation reports normalized bytes without executing requests or
 // tools. An empty prompt measures retained context before new input.
 func (a *Agent) MeasureConversation(input ConversationInput) (int, error) {

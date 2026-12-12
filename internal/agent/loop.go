@@ -82,13 +82,14 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 		req = a.conversationRequest(ConversationInput{Prompt: prompt}, true)
 	}
 	used := 0
+	var sizer requestSizer
 	for turn := 0; turn < a.limits.MaxModelTurns; turn++ {
 		modelTurn := uint64(turn + 1)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if input != nil {
-			size, err := measureRequest(req)
+			size, err := sizer.Size(req)
 			if err != nil {
 				return err
 			}
@@ -123,7 +124,7 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 			if input != nil {
 				req.Messages = append(req.Messages, response.Message)
 				result.Messages = cloneMessages(req.Messages[prefix:])
-				size, err := measureRequest(req)
+				size, err := sizer.Size(req)
 				if err != nil {
 					return err
 				}

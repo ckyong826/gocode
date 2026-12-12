@@ -2,6 +2,7 @@ package openai
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,7 +28,9 @@ type stream struct {
 	scanner *bufio.Scanner
 
 	pending      []provider.StreamEvent
+	pendingIdx   int
 	current      provider.StreamEvent
+	frameBuf     bytes.Buffer
 	calls        map[int]callState
 	ids          map[string]bool
 	order        []int
@@ -61,9 +64,13 @@ func (s *stream) Next() bool {
 			s.err = err
 			return false
 		}
-		if len(s.pending) > 0 {
-			s.current = s.pending[0]
-			s.pending = s.pending[1:]
+		if s.pendingIdx < len(s.pending) {
+			s.current = s.pending[s.pendingIdx]
+			s.pendingIdx++
+			if s.pendingIdx == len(s.pending) {
+				s.pending = s.pending[:0]
+				s.pendingIdx = 0
+			}
 			return true
 		}
 		if s.done {
@@ -99,36 +106,44 @@ func (s *stream) Close() error {
 // SSE data lines are joined with newline. Blank lines dispatch an event;
 // comments and other SSE fields do not contribute to its payload.
 func (s *stream) frame() (string, error) {
-	var data strings.Builder
+	s.frameBuf.Reset()
 	hasData := false
 	for s.scanner.Scan() {
-		line := s.scanner.Text()
+		line := s.scanner.Bytes()
 		s.bytes += len(line) + 1
 		if s.bytes > maxWireBytes {
 			return "", ErrProtocol
 		}
-		if line == "" {
+		if len(line) == 0 {
 			if hasData {
 				s.frames++
 				if s.frames > maxFrames {
 					return "", ErrProtocol
 				}
-				return data.String(), nil
+				return s.frameBuf.String(), nil
 			}
 			continue
 		}
-		field, value, _ := strings.Cut(line, ":")
-		if field != "data" {
+		colon := bytes.IndexByte(line, ':')
+		var field []byte
+		var value []byte
+		if colon >= 0 {
+			field = line[:colon]
+			value = line[colon+1:]
+		} else {
+			field = line
+		}
+		if !bytes.Equal(field, []byte("data")) {
 			continue
 		}
-		value = strings.TrimPrefix(value, " ")
+		value = bytes.TrimPrefix(value, []byte(" "))
 		if hasData {
-			data.WriteByte('\n')
+			s.frameBuf.WriteByte('\n')
 		}
-		if data.Len()+len(value) > maxFrameBytes {
+		if s.frameBuf.Len()+len(value) > maxFrameBytes {
 			return "", ErrProtocol
 		}
-		data.WriteString(value)
+		s.frameBuf.Write(value)
 		hasData = true
 	}
 	if err := s.ctx.Err(); err != nil {

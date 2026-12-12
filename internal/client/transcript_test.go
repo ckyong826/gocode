@@ -295,3 +295,15 @@ func TestLiveToolOutputKeepsRecentTextAfterLimit(t *testing.T) {
 		t.Fatal("final result must replace provisional stream")
 	}
 }
+
+func BenchmarkTranscriptStreaming(b *testing.B) {
+	chunk := "## Section\n\nSome markdown text with **bold**, *italic*, and `code` tokens.\n\n"
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		var tr transcript
+		for j := 0; j < 40; j++ {
+			tr.add(entryAnswer, chunk)
+			_ = tr.lines(80, false)
+		}
+	}
+}

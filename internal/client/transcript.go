@@ -1,7 +1,6 @@
 package client
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/charmbracelet/glamour"
@@ -75,19 +74,49 @@ func (t *transcript) trim() {
 	}
 }
 
-var sgr = regexp.MustCompile("\\x1b\\[[0-9;:]*m")
+// nextSGR finds the byte range [start, end) of the next SGR escape sequence
+// matching `\x1b\[[0-9;:]*m` at or after `from`, or (-1, -1) if none exists.
+func nextSGR(s string, from int) (int, int) {
+	for i := from; i < len(s); {
+		idx := strings.IndexByte(s[i:], 0x1b)
+		if idx < 0 {
+			return -1, -1
+		}
+		pos := i + idx
+		if pos+1 < len(s) && s[pos+1] == '[' {
+			j := pos + 2
+			for j < len(s) && ((s[j] >= '0' && s[j] <= '9') || s[j] == ';' || s[j] == ':') {
+				j++
+			}
+			if j < len(s) && s[j] == 'm' {
+				return pos, j + 1
+			}
+		}
+		i = pos + 1
+	}
+	return -1, -1
+}
 
 // Only renderer-generated SGR styling is allowed. Remove OSC hyperlinks,
 // cursor movement and all other terminal controls from rendered output.
 func safeStyled(text string) string {
 	var b strings.Builder
+	b.Grow(len(text))
 	last := 0
-	for _, loc := range sgr.FindAllStringIndex(text, -1) {
-		b.WriteString(terminalText(ansi.Strip(text[last:loc[0]])))
-		b.WriteString(text[loc[0]:loc[1]])
-		last = loc[1]
+	for {
+		start, end := nextSGR(text, last)
+		if start < 0 {
+			break
+		}
+		if start > last {
+			b.WriteString(terminalText(ansi.Strip(text[last:start])))
+		}
+		b.WriteString(text[start:end])
+		last = end
 	}
-	b.WriteString(terminalText(ansi.Strip(text[last:])))
+	if last < len(text) {
+		b.WriteString(terminalText(ansi.Strip(text[last:])))
+	}
 	return b.String()
 }
 
@@ -208,12 +237,18 @@ func markdownLines(text string, width int) []string {
 		line = strings.TrimRight(line, " ")
 		// Each row must render independently when the viewport clips adjacent rows.
 		carry := active
-		for _, seq := range sgr.FindAllString(line, -1) {
+		for pos := 0; ; {
+			start, end := nextSGR(line, pos)
+			if start < 0 {
+				break
+			}
+			seq := line[start:end]
 			if seq == reset || seq == "\x1b[m" {
 				active = ""
 			} else {
 				active += seq
 			}
+			pos = end
 		}
 		if strings.TrimSpace(ansi.Strip(line)) == "" {
 			lines[i] = ""
