@@ -3,6 +3,8 @@
 
 A local-first coding harness written in Go. Go 1.26 or newer.
 
+[Preview the GoCode launch film](https://github.com/ckyong826/product-motion-director#gocode-launch-film) · [Download the 30-second MP4](https://raw.githubusercontent.com/ckyong826/product-motion-director/main/media/gocode.mp4)
+
 ## Installing GoCode
 
 GoCode is a single program you download and run. You do not need Go, Node.js, Docker, a package manager or administrator rights to use the normal command line. Docker is only needed for isolated evaluation.
