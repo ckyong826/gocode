@@ -61,6 +61,7 @@ type Session struct {
 	pending     string
 	interrupted bool
 	broken      bool
+	provisional bool // Only a newly created, never-started session may be discarded.
 }
 
 func Create(dir, root string) (*Session, error) {
@@ -100,7 +101,7 @@ func openSession(dir, root, id string, create bool) (*Session, error) {
 		return nil, errors.New("session locked or unavailable; close other client or remove a confirmed stale lock")
 	}
 	l.Close()
-	s := &Session{id: id, root: root, lock: lock}
+	s := &Session{id: id, root: root, lock: lock, provisional: create}
 	ok := false
 	defer func() {
 		if !ok {
@@ -197,6 +198,9 @@ func (s *Session) Begin(prompt string) error {
 	if strings.TrimSpace(prompt) == "" {
 		return errors.New("empty session prompt")
 	}
+	// Once a turn is attempted, the session is no longer disposable, even
+	// if its first append fails or the turn is later aborted.
+	s.provisional = false
 	// A resumed unfinished turn must be closed explicitly before the next one.
 	if s.pending != "" {
 		if err := s.Abort(); err != nil {
@@ -328,10 +332,10 @@ func (s *Session) Close() error {
 	return err
 }
 
-// discardNew removes a newly created, unused session before releasing its
+// DiscardNew removes a newly created, unused session before releasing its
 // exclusive lock. Never use this on restored or committed sessions.
 func (s *Session) DiscardNew() error {
-	if s.lock == "" || s.file == nil || s.pending != "" || len(s.history) != 0 {
+	if !s.provisional || s.broken || s.lock == "" || s.file == nil || s.pending != "" || len(s.history) != 0 {
 		return errors.New("cannot discard active or unowned session")
 	}
 	err := s.file.Close()
@@ -503,7 +507,18 @@ func uniqueRecordValue(d *json.Decoder, depth int) error {
 	return err
 }
 
+// SaveName persists display metadata for the caller's owned session.
 func SaveName(dir, id, name string) error {
+	if !ValidID(id) {
+		return errors.New("invalid session ID")
+	}
+	if name == "" || len(name) > 256 || !utf8.ValidString(name) || strings.ContainsAny(name, "\r\n\t") {
+		return errors.New("invalid session name")
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || !privateMode(info) {
+		return errors.New("session directory must be a private directory (Unix permissions 0700)")
+	}
 	f, err := os.CreateTemp(dir, ".rename-*")
 	if err != nil {
 		return err

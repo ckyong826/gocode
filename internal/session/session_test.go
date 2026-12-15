@@ -249,3 +249,78 @@ func TestHistorySnapshotDoesNotAliasStorage(t *testing.T) {
 		t.Fatal("caller mutated durable history through an alias")
 	}
 }
+
+func TestDiscardNewRequiresProvisionalOwnership(t *testing.T) {
+	dir, root := filepath.Join(t.TempDir(), "sessions"), t.TempDir()
+	fresh, err := Create(dir, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := fresh.ID()
+	if err := fresh.DiscardNew(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, id+".jsonl")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("provisional log remains: %v", err)
+	}
+	for _, mode := range []string{"resumed", "aborted"} {
+		t.Run(mode, func(t *testing.T) {
+			s, err := Create(dir, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := s.ID()
+			defer s.Close()
+			if mode == "resumed" {
+				if err := s.Close(); err != nil {
+					t.Fatal(err)
+				}
+				s, err = Resume(dir, root, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close()
+			} else {
+				if err := s.Begin("accepted"); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Abort(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.DiscardNew(); err == nil {
+				t.Fatal("discarded non-provisional session")
+			}
+			if _, err := os.Stat(filepath.Join(dir, id+".jsonl")); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestSaveNameRejectsUnsafeMetadata(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "sessions")
+	s, err := Create(dir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := SaveName(dir, "../outside", "name"); err == nil {
+		t.Fatal("accepted unsafe session ID")
+	}
+	if _, err := os.Stat(filepath.Join(parent, "outside.name")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected path outside sessions: %v", err)
+	}
+	for _, name := range []string{"", "multi\nline", strings.Repeat("x", 257), string([]byte{0xff})} {
+		if err := SaveName(dir, s.ID(), name); err == nil {
+			t.Fatal("accepted invalid session name")
+		}
+	}
+	if err := SaveName(dir, s.ID(), "safe name"); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadSessionName(dir, s.ID(), func(s string) string { return s }); got != "safe name" {
+		t.Fatalf("session name = %q", got)
+	}
+}
