@@ -40,3 +40,17 @@ func TestMentionRefreshAfterWorkspaceChange(t *testing.T) {
 		t.Fatalf("updated suggestions: %+v", got)
 	}
 }
+
+func TestMentionCacheRejectsStaleAndErroredResults(t *testing.T) {
+	m := &terminalModel{ctx: context.Background(), cfg: config{cwd: t.TempDir()}}
+	m.mentions.seq = 2
+	m.Update(mentionResult{seq: 1, key: "stale", paths: []string{"x"}})
+	m.Update(mentionResult{seq: 2, key: "failed", err: context.Canceled})
+	if len(m.mentions.cache) != 0 {
+		t.Fatalf("stale or errored result cached: %v", m.mentions.cache)
+	}
+	m.Update(mentionResult{seq: 2, key: "ok", paths: []string{"a"}})
+	if _, ok := m.mentions.cache["ok"]; !ok {
+		t.Fatal("current successful result not cached")
+	}
+}

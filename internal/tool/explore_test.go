@@ -120,3 +120,34 @@ func TestSearchExcerptContainsActualMatch(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkSearch(b *testing.B) {
+	root := b.TempDir()
+	body := strings.Repeat("alpha beta gamma delta epsilon zeta eta theta\n", 400)
+	for i := 0; i < 100; i++ {
+		content := body
+		if i == 75 {
+			content += "targetNeedleHere\n"
+		}
+		if err := os.WriteFile(filepath.Join(root, "file-"+strconv.Itoa(i)+".txt"), []byte(content), 0600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	r, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	e, err := tool.NewExecutor(r, tool.ModeDefault, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	call := provider.ToolCall{ID: "bench", Name: "search", ArgumentsJSON: `{"path":".","query":"targetNeedleHere"}`}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		out, err := e.Execute(b.Context(), call)
+		if err != nil || out.IsError() {
+			b.Fatalf("search failed: %v %s", err, out.Content)
+		}
+	}
+}

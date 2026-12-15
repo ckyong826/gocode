@@ -69,17 +69,53 @@ type terminalModel struct {
 	wizard         *setupWizard
 }
 
+const maxEventBatch = 32
+
 type nextEvent struct {
 	run   *runHandle
 	event clientEvent
 	done  bool
 }
 
+type nextEventBatch struct {
+	run    *runHandle
+	events []clientEvent
+	done   bool
+}
+
 func receiveEvent(run *runHandle) tea.Cmd {
 	return func() tea.Msg {
-		event, ok := <-run.events
-		return nextEvent{run: run, event: event, done: !ok}
+		first, ok := <-run.events
+		if !ok {
+			return nextEvent{run: run, done: true}
+		}
+		if first.approval != nil {
+			return nextEvent{run: run, event: first}
+		}
+		batch, done := drainEvents(run.events, first)
+		if len(batch) == 1 && !done {
+			return nextEvent{run: run, event: first}
+		}
+		return nextEventBatch{run: run, events: batch, done: done}
 	}
+}
+
+// drainEvents collects immediately available events after first without
+// blocking. It stops at an approval request, a full batch, or channel close.
+func drainEvents(events <-chan clientEvent, first clientEvent) (batch []clientEvent, closed bool) {
+	batch = []clientEvent{first}
+	for len(batch) <= maxEventBatch && batch[len(batch)-1].approval == nil {
+		select {
+		case ev, ok := <-events:
+			if !ok {
+				return batch, true
+			}
+			batch = append(batch, ev)
+		default:
+			return batch, false
+		}
+	}
+	return batch, false
 }
 
 func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *session, out io.Writer) (runErr error) {
@@ -144,6 +180,78 @@ func (m *terminalModel) Init() tea.Cmd {
 func (m *terminalModel) flushText() {
 	m.appendEntry(entryAnswer, m.pendingText.String())
 	m.pendingText.Reset()
+}
+
+func (m *terminalModel) finishRunIO() tea.Cmd {
+	run, s, cfg, p := m.run, m.session, m.cfg, m.p
+	m.clearApproval()
+	m.activity = "Saving session"
+	return m.startIO(ioSave, func(_ context.Context) localIOResult {
+		result := run.Wait()
+		err := finishSessionRun(s, result)
+		size := result.Conversation.ContextBytes
+		if err != nil {
+			size = measureSessionContext(cfg, p, s)
+		}
+		return localIOResult{runResult: result, err: err, contextBytes: size}
+	})
+}
+
+func (m *terminalModel) applyClientEvent(ev clientEvent) {
+	if ev.approval != nil || ev.agent.Type != agent.TextDelta {
+		m.flushText()
+	}
+	if m.cancelling {
+		return
+	}
+	if ev.approval != nil {
+		if ev.approval.ctx.Err() != nil {
+			return
+		}
+		request := ev.approval
+		if id, ok := grantIdentity(request.Call); ok && m.sessionGrants[id] && request.Respond(true) {
+			m.activity = "Approved for this session"
+			m.transcript.updateTool(request.Call.ID, func(x *toolDisplay) { x.status = "session approved" })
+			return
+		}
+		m.approval, m.approvalPage, m.approvalChoice = request, 0, ""
+		m.activity = "Awaiting approval"
+		m.transcript.updateTool(m.approval.Call.ID, func(x *toolDisplay) { x.status = "awaiting approval" })
+		return
+	}
+	e := ev.agent
+	switch e.Type {
+	case agent.ModelStarted:
+		m.activity = "Waiting for model"
+		m.transcript.boundary = true
+	case agent.ModelCompleted:
+		m.activity = "Model response complete"
+		m.transcript.boundary = true
+	case agent.ReasoningDelta:
+		m.activity = "Thinking"
+		m.appendEntry(entryReasoning, e.Text)
+	case agent.TextDelta:
+		m.activity = "Responding"
+		m.pendingText.WriteString(e.Text)
+		if m.pendingText.Len() >= 32<<10 {
+			m.flushText()
+		}
+	case agent.ToolRequested:
+		m.activity = terminalText(toolAction(e.Call.Name) + " " + toolTarget(e.Call))
+		m.transcript.requestTool(e.Call)
+	case agent.ToolOutputDelta:
+		if activity := m.transcript.toolOutput(e.Output); activity != "" {
+			m.activity = activity
+		}
+	case agent.ToolCompleted:
+		m.clearApproval()
+		m.activity = "Tool " + string(e.Result.Status)
+		m.transcript.finishTool(e.Result.CallID, string(e.Result.Status), e.Result.Content)
+	case agent.ContextMeasured:
+		m.contextBytes = e.ContextBytes
+	case agent.ModelUsage:
+		m.usage = e.Usage
+	}
 }
 
 func (m *terminalModel) appendLog(text string) {
@@ -376,6 +484,12 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	if result, ok := msg.(mentionResult); ok {
+		if result.key != "" && result.seq == m.mentions.seq && result.err == nil {
+			if m.mentions.cache == nil || len(m.mentions.cache) >= maxMentionCacheEntries {
+				m.mentions.cache = make(map[string]mentionCacheEntry)
+			}
+			m.mentions.cache[result.key] = mentionCacheEntry{paths: result.paths, fetched: time.Now()}
+		}
 		if result.seq == m.mentions.seq {
 			m.mentions.paths = result.paths
 			m.mentions.cachedText, m.mentions.cachedItems = "", nil
@@ -386,6 +500,15 @@ func (m *terminalModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch event := msg.(type) {
 	case nextEvent:
 		workspaceChanged = event.run != nil && event.run == m.run && !event.done && event.event.agent.Type == agent.ToolCompleted
+	case nextEventBatch:
+		if event.run != nil && event.run == m.run {
+			for _, ev := range event.events {
+				if ev.agent.Type == agent.ToolCompleted {
+					workspaceChanged = true
+					break
+				}
+			}
+		}
 	case localIOFinished:
 		workspaceChanged = event.task != nil && event.task == m.io
 	}
@@ -454,73 +577,22 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.run != m.run {
 			return m, nil
 		}
-		if msg.done || msg.event.approval != nil || msg.event.agent.Type != agent.TextDelta {
+		if msg.done {
 			m.flushText()
+			return m, m.finishRunIO()
+		}
+		m.applyClientEvent(msg.event)
+		return m, receiveEvent(m.run)
+	case nextEventBatch:
+		if msg.run != m.run {
+			return m, nil
+		}
+		for _, ev := range msg.events {
+			m.applyClientEvent(ev)
 		}
 		if msg.done {
-			run, s, cfg, p := m.run, m.session, m.cfg, m.p
-			m.clearApproval()
-			m.activity = "Saving session"
-			return m, m.startIO(ioSave, func(_ context.Context) localIOResult {
-				result := run.Wait()
-				err := finishSessionRun(s, result)
-				size := result.Conversation.ContextBytes
-				if err != nil {
-					size = measureSessionContext(cfg, p, s)
-				}
-				return localIOResult{runResult: result, err: err, contextBytes: size}
-			})
-		}
-		if m.cancelling {
-			return m, receiveEvent(m.run)
-		}
-		if msg.event.approval != nil {
-			if msg.event.approval.ctx.Err() != nil {
-				return m, receiveEvent(m.run)
-			}
-			request := msg.event.approval
-			if id, ok := grantIdentity(request.Call); ok && m.sessionGrants[id] && request.Respond(true) {
-				m.activity = "Approved for this session"
-				m.transcript.updateTool(request.Call.ID, func(x *toolDisplay) { x.status = "session approved" })
-				return m, receiveEvent(m.run)
-			}
-			m.approval, m.approvalPage, m.approvalChoice = request, 0, ""
-			m.activity = "Awaiting approval"
-			m.transcript.updateTool(m.approval.Call.ID, func(x *toolDisplay) { x.status = "awaiting approval" })
-		} else {
-			e := msg.event.agent
-			switch e.Type {
-			case agent.ModelStarted:
-				m.activity = "Waiting for model"
-				m.transcript.boundary = true
-			case agent.ModelCompleted:
-				m.activity = "Model response complete"
-				m.transcript.boundary = true
-			case agent.ReasoningDelta:
-				m.activity = "Thinking"
-				m.appendEntry(entryReasoning, e.Text)
-			case agent.TextDelta:
-				m.activity = "Responding"
-				m.pendingText.WriteString(e.Text)
-				if m.pendingText.Len() >= 32<<10 {
-					m.flushText()
-				}
-			case agent.ToolRequested:
-				m.activity = terminalText(toolAction(e.Call.Name) + " " + toolTarget(e.Call))
-				m.transcript.requestTool(e.Call)
-			case agent.ToolOutputDelta:
-				if activity := m.transcript.toolOutput(e.Output); activity != "" {
-					m.activity = activity
-				}
-			case agent.ToolCompleted:
-				m.clearApproval()
-				m.activity = "Tool " + string(e.Result.Status)
-				m.transcript.finishTool(e.Result.CallID, string(e.Result.Status), e.Result.Content)
-			case agent.ContextMeasured:
-				m.contextBytes = e.ContextBytes
-			case agent.ModelUsage:
-				m.usage = e.Usage
-			}
+			m.flushText()
+			return m, m.finishRunIO()
 		}
 		return m, receiveEvent(m.run)
 	case tea.MouseMsg:

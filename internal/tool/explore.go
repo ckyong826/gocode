@@ -166,10 +166,16 @@ func (w workspace) prepareSearch(a Arguments) (Operation, error) {
 					truncated = true
 					continue
 				}
-				for i, line := range strings.Split(content, "\n") {
+				if !strings.Contains(content, query) {
+					continue
+				}
+				lineNum := 0
+				for line := range strings.Lines(content) {
+					lineNum++
 					if err := ctx.Err(); err != nil {
 						return err
 					}
+					line = strings.TrimSuffix(line, "\n")
 					index := strings.Index(line, query)
 					if index < 0 {
 						continue
@@ -179,7 +185,7 @@ func (w workspace) prepareSearch(a Arguments) (Operation, error) {
 						break
 					}
 					line = matchExcerpt(line, query, index)
-					result := fmt.Sprintf("%s:%d: %s\n", rel, i+1, line)
+					result := fmt.Sprintf("%s:%d: %s\n", rel, lineNum, line)
 					if out.Len()+len(result) > maxReadBytes-128 {
 						truncated = true
 						break
