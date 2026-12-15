@@ -336,6 +336,7 @@ func (m *terminalModel) submit() tea.Cmd {
 	m.historyIndex = len(m.inputHistory)
 	cfg := m.cfg
 	cfg.prompt, cfg.history = prompt, m.session.History()
+	cfg.sessionID = m.session.ID()
 	s, provider := m.session, m.p
 	m.started, m.frame, m.activity, m.scroll = time.Now(), 0, "Preparing session", 0
 	m.cancelling = false

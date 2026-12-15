@@ -83,7 +83,7 @@ func startRunWithLimits(ctx context.Context, cfg config, p provider.Provider, in
 		defer close(run.events)
 		defer cancel()
 		run.result.Conversation, run.result.Err = a.RunConversationWithEvents(runCtx, agent.ConversationInput{
-			History: cfg.history, Instructions: cfg.instructions, Prompt: cfg.prompt, MaxContextBytes: cfg.contextBytes, MaxContextTokens: cfg.contextTokens,
+			History: cfg.history, SessionID: cfg.sessionID, Instructions: cfg.instructions, Prompt: cfg.prompt, MaxContextBytes: cfg.contextBytes, MaxContextTokens: cfg.contextTokens,
 		}, func(eventCtx context.Context, e agent.AgentEvent) {
 			switch e.Type {
 			case agent.RunCompleted, agent.RunFailed, agent.RunCancelled, agent.RunLimitReached:

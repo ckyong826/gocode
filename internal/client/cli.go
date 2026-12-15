@@ -195,6 +195,7 @@ func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagno
 	}
 	fmt.Fprintln(diagnostics, "Session:", s.ID())
 	cfg.history = s.History()
+	cfg.sessionID = s.ID()
 	cfg.instructions, err = loadInstructions(cfg.home, cfg.cwd)
 	if err != nil {
 		return err

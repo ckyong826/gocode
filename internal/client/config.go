@@ -28,6 +28,7 @@ type config struct {
 	resume          string
 	latest          bool
 	printTranscript bool
+	sessionID       string
 	contextBytes    int
 	contextTokens   int
 	generation      int

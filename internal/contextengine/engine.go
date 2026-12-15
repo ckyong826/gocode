@@ -3,6 +3,7 @@ package contextengine
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -59,6 +60,7 @@ func (e *Limit) Error() string { return "context admission limit: " + e.Kind }
 
 type Input struct {
 	History          []provider.Message
+	SessionID        string
 	Instructions     string
 	Prompt           string
 	Tools            []provider.ToolDefinition
@@ -100,6 +102,8 @@ type Engine struct {
 	dispatchedRevision           uint64
 	allowRemoteCount             bool
 	countCalls                   int
+	runID                        string
+	events                       []protocol.EventIdentity
 }
 
 // New validates completed history before opening a real user turn. Internal
@@ -130,15 +134,31 @@ func New(input Input, p provider.Provider) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &Engine{request: Build(input, true), byteLimit: maxBytes, budget: b, caps: c, backend: p, turn: 1, revision: 1, allowRemoteCount: input.AllowRemoteCount}
+	e := &Engine{request: Build(input, true), byteLimit: maxBytes, budget: b, caps: c, backend: p, turn: 1, revision: 1, allowRemoteCount: input.AllowRemoteCount, runID: rand.Text()}
 	if input.Instructions != "" {
 		e.prefix = 1
 	}
-	for _, m := range input.History {
-		if m.Role == provider.RoleUser {
-			e.turn++
-		}
+	historyStream := input.SessionID
+	if historyStream == "" {
+		historyStream = e.runID + ":history"
 	}
+	for i, m := range input.History {
+		origin := protocol.OriginModel
+		switch m.Role {
+		case provider.RoleUser:
+			if i > 0 {
+				e.turn++
+			}
+			origin = protocol.OriginUser
+		case provider.RoleTool:
+			origin = protocol.OriginTool
+		}
+		e.events = append(e.events, protocol.EventIdentity{ID: protocol.EventID{Stream: historyStream, Sequence: uint64(i + 1)}, LogicalTurn: e.turn, Origin: origin, Committed: input.SessionID != ""})
+	}
+	if len(input.History) > 0 {
+		e.turn++
+	}
+	e.record(protocol.OriginUser)
 	e.turnStart = len(e.request.Messages) - 1
 	return e, nil
 }
@@ -190,6 +210,7 @@ func (e *Engine) AppendAssistant(m provider.Message, finish provider.FinishReaso
 		return &provider.Failure{Kind: provider.FailureInvalid, Message: "thinking tool-call history lacks provider reasoning"}
 	}
 	e.request.Messages = append(e.request.Messages, CloneMessages([]provider.Message{m})...)
+	e.record(protocol.OriginModel)
 	e.pending = pending
 	e.closed = finish == provider.FinishStop
 	e.revision++
@@ -201,9 +222,19 @@ func (e *Engine) AppendTool(r provider.ToolResult) error {
 		return errors.New("unmatched logical turn tool result")
 	}
 	e.request.Messages = append(e.request.Messages, provider.Message{Role: provider.RoleTool, Content: []provider.ContentBlock{{Kind: provider.ContentToolResult, Result: r}}})
+	e.record(protocol.OriginTool)
 	e.pending = e.pending[1:]
 	e.revision++
 	return nil
+}
+
+// EventIdentities returns detached metadata, never private provider state.
+func (e *Engine) EventIdentities() []protocol.EventIdentity {
+	return slices.Clone(e.events)
+}
+
+func (e *Engine) record(origin protocol.Origin) {
+	e.events = append(e.events, protocol.EventIdentity{ID: protocol.EventID{Stream: e.runID, Sequence: uint64(len(e.events) + 1)}, LogicalTurn: e.turn, Origin: origin})
 }
 
 // Completed returns the v1-compatible transcript only after a complete turn.

@@ -1,0 +1,45 @@
+name: Context foundation benchmarks
+
+on:
+  push:
+    branches: ['phase-2a/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: b4527327759f103f12f874c7be711f7664d97f21
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: candidate/.go-version
+          cache: false
+      - name: Compare identical offline fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp candidate/internal/agent/phase2a_benchmark_test.go baseline/internal/agent/
+          mkdir -p reports
+          for version in baseline candidate; do
+            (
+              cd "$version"
+              go mod download
+              GOPROXY=off go test ./internal/agent -run '^$' -bench '^BenchmarkPhase2A$' -benchmem -benchtime=5x -count=5
+            ) | tee "reports/$version.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase2a-context-benchmarks
+          path: reports/*.txt

@@ -12,6 +12,7 @@ const DefaultContextBytes = contextengine.DefaultBytes
 
 type ConversationInput struct {
 	History          []provider.Message
+	SessionID        string
 	Instructions     string
 	Prompt           string
 	MaxContextBytes  int
@@ -58,7 +59,7 @@ func (a *Agent) contextInput(input ConversationInput) contextengine.Input {
 	if a.executor != nil {
 		tools = a.executor.Definitions()
 	}
-	return contextengine.Input{History: input.History, Instructions: input.Instructions, Prompt: input.Prompt, Tools: tools, MaxBytes: input.MaxContextBytes, TokenCap: input.MaxContextTokens, AllowRemoteCount: input.AllowRemoteCount}
+	return contextengine.Input{History: input.History, SessionID: input.SessionID, Instructions: input.Instructions, Prompt: input.Prompt, Tools: tools, MaxBytes: input.MaxContextBytes, TokenCap: input.MaxContextTokens, AllowRemoteCount: input.AllowRemoteCount}
 }
 
 // Keep existing parity benchmarks on the production sizing implementation.
