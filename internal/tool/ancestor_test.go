@@ -126,3 +126,48 @@ func TestPendingGuidanceDeliveredOncePerVersion(t *testing.T) {
 		t.Fatalf("observed latest version rejected: %+v", o)
 	}
 }
+
+func TestPreviouslyAbsentIntermediateAncestorInvalidatesApproval(t *testing.T) {
+	repo := t.TempDir()
+	root := filepath.Join(repo, "backend", "payment")
+	for _, dir := range []string{filepath.Join(repo, ".git"), root} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	initial, err := tool.LoadInstructions("", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvals := 0
+	e, err := tool.NewExecutor(reg, tool.ModeDefault, func(context.Context, provider.ToolCall) (bool, error) {
+		approvals++
+		if approvals == 1 {
+			return true, os.WriteFile(filepath.Join(filepath.Dir(root), "AGENTS.md"), []byte("new intermediate rule"), 0600)
+		}
+		return true, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := e.NewScope()
+	scope.SetInitial(initial)
+	call := provider.ToolCall{ID: "1", Name: "write", ArgumentsJSON: `{"path":"out.txt","content":"ok"}`}
+	first, err := e.ExecuteScoped(context.Background(), call, nil, scope)
+	if err != nil || first.Failure != tool.FailureGuidance || !strings.Contains(first.Content, "new intermediate rule") || approvals != 1 {
+		t.Fatalf("new ancestor did not invalidate approval: %+v %v", first, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "out.txt")); !os.IsNotExist(err) {
+		t.Fatal("mutation before observation of new ancestor")
+	}
+	scope.MarkObserved()
+	call.ID = "2"
+	second, err := e.ExecuteScoped(context.Background(), call, nil, scope)
+	if err != nil || second.Status != tool.StatusSucceeded || approvals != 2 {
+		t.Fatalf("fresh approval failed: %+v %v", second, err)
+	}
+}

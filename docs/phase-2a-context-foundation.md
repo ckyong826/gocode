@@ -31,11 +31,18 @@ migration and delegation remain later phases. An incomplete run retains
 the last completed transcript; filesystem effects may remain.
 
 The compatible adapters prepare a frozen wire request. Unknown model
-metadata uses a conservative fallback; there is no guessed model catalog.
+metadata uses the same 32 Ki-token input fallback for all adapters, regardless
+of preparation support; the 256-token reserve leaves 32,512 effective tokens.
+There is no guessed model catalog.
 Flags: --context-tokens, --generation-tokens, --model-window,
 --model-input-tokens, --model-output-tokens. Model-specific limits are
 cleared when switching models/providers. The byte-based fallback is
-deliberately pessimistic and is not a model tokenizer. The optional exact
+deliberately pessimistic and is not a model tokenizer. With reported usage and
+an adapter-proven unchanged wire prefix/settings, admission uses the previous
+actual input count plus added wire bytes and 32 tokens per new wire message.
+The fixed 256-token reserve still applies. Missing usage, absent proof or a
+changed prefix/settings requires the full conservative estimate. Legacy
+adapters without a frozen-wire append proof do not use calibration. The optional exact
 count interface requires explicit caller opt-in; existing adapters do not
 advertise a remote counter. Cache/hidden reasoning usage is not fabricated.
 
@@ -44,3 +51,9 @@ An arbitrary shell command cannot be completely path-scoped; existing shell
 permission policy still applies. Native operations are not an OS sandbox,
 and portable filesystem checks cannot eliminate every concurrent filesystem
 race. Previously scoped evidence remains in the current v1 transcript.
+
+Review follow-up: repository-to-workspace ancestors are included in initial
+and refreshed guidance. One full scoped instruction result is emitted per
+pending scope/version; repeated calls receive correlated references and cannot
+execute until a subsequent completed model response. Interrupted SSE streams
+retain ErrProtocol compatibility and carry the incomplete-stream failure kind.
