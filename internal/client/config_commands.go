@@ -103,7 +103,10 @@ func configureStartup(ctx context.Context, cfg config, store credentialStore, ou
 	if err != nil {
 		return config{}, err
 	}
-	if _, err := openai.New(openai.Config{Dialect: next.dialect, Model: next.model, APIKey: next.key, Thinking: next.thinking}); err != nil {
+	if next.dialect != cfg.dialect || next.model != cfg.model {
+		next.clearModelProfile()
+	}
+	if _, err := openai.New(next.modelProviderConfig()); err != nil {
 		return config{}, err
 	}
 	if err := ctx.Err(); err != nil {

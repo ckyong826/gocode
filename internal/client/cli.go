@@ -88,7 +88,7 @@ func RunCLIWithStartupCheck(ctx context.Context, args []string, out, diagnostics
 		return 2
 	}
 	cfg.startupCheck = check
-	p, err := openai.New(openai.Config{Dialect: cfg.dialect, Model: cfg.model, APIKey: cfg.key, Thinking: cfg.thinking})
+	p, err := openai.New(cfg.modelProviderConfig())
 	if err == nil {
 		err = runClient(ctx, cfg, p, out, diagnostics)
 	}

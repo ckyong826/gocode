@@ -92,7 +92,7 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 		snapshot := engine.Snapshot()
 		if input != nil {
 			result.ContextBytes = snapshot.Bytes
-			emit(AgentEvent{Type: ContextMeasured, ContextBytes: snapshot.Bytes})
+			emit(AgentEvent{Type: ContextMeasured, ContextBytes: snapshot.Bytes, ContextTokens: snapshot.Tokens, ContextTokenLimit: snapshot.Budget.Hard})
 		}
 		if err != nil {
 			var limit *contextengine.Limit

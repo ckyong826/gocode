@@ -47,7 +47,10 @@ func commitInteractiveConfig(ctx context.Context, cfg config, previous *session,
 	if err != nil {
 		return localIOResult{err: err}
 	}
-	p, err := openai.New(openai.Config{Dialect: nextCfg.dialect, Model: nextCfg.model, APIKey: nextCfg.key, Thinking: nextCfg.thinking})
+	if nextCfg.dialect != cfg.dialect || nextCfg.model != cfg.model {
+		nextCfg.clearModelProfile()
+	}
+	p, err := openai.New(nextCfg.modelProviderConfig())
 	if err != nil {
 		return localIOResult{err: err}
 	}

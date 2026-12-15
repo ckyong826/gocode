@@ -59,6 +59,8 @@ type terminalModel struct {
 	approvalChoice string
 	sessionGrants  map[[32]byte]bool
 	contextBytes   int
+	contextTokens  int
+	contextLimit   int
 	usage          provider.Usage
 	quitting       bool
 	cancelling     bool
@@ -249,6 +251,7 @@ func (m *terminalModel) applyClientEvent(ev clientEvent) {
 		m.transcript.finishTool(e.Result.CallID, string(e.Result.Status), e.Result.Content)
 	case agent.ContextMeasured:
 		m.contextBytes = e.ContextBytes
+		m.contextTokens, m.contextLimit = e.ContextTokens, e.ContextTokenLimit
 	case agent.ModelUsage:
 		m.usage = e.Usage
 	}
@@ -279,6 +282,7 @@ func (m *terminalModel) restoreView() {
 	m.historyDraft, m.historyCursor = "", 0
 	m.resetMenu()
 	m.contextBytes = -1
+	m.contextTokens, m.contextLimit = 0, 0
 	m.usage = m.session.Usage()
 	m.appendLog("Workspace: " + m.cfg.cwd + "\nSession: " + m.session.ID() + "\n")
 	m.appendLog("Local session history includes prompts, reasoning and tool results. Do not enter secrets.\n")
@@ -423,12 +427,18 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			m.appendLog("\nModel: " + m.cfg.model + "\n")
 			return nil
 		}
-		p, err := openai.New(openai.Config{Dialect: m.cfg.dialect, Model: arg, APIKey: m.cfg.key, Thinking: m.cfg.thinking})
+		next := m.cfg
+		if next.model != arg {
+			next.clearModelProfile()
+		}
+		next.model = arg
+		p, err := openai.New(next.modelProviderConfig())
 		if err != nil {
 			m.appendLog("\n" + err.Error() + "\n")
 			return nil
 		}
-		m.cfg.model, m.p = arg, p
+		m.cfg, m.p = next, p
+		m.contextTokens, m.contextLimit = 0, 0
 		m.appendLog("\nModel: " + arg + "\n")
 	case slashThinking:
 		if arg == "" {
@@ -439,12 +449,15 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			m.appendLog("Usage: /thinking on|off")
 			return nil
 		}
-		p, err := openai.New(openai.Config{Dialect: m.cfg.dialect, Model: m.cfg.model, APIKey: m.cfg.key, Thinking: arg == "on"})
+		next := m.cfg.modelProviderConfig()
+		next.Thinking = arg == "on"
+		p, err := openai.New(next)
 		if err != nil {
 			m.appendLog(err.Error())
 			return nil
 		}
 		m.cfg.thinking, m.p = arg == "on", p
+		m.contextTokens, m.contextLimit = 0, 0
 		if m.cfg.thinking {
 			m.verbose = true
 			m.appendLog("Reasoning is saved locally and returned to DeepSeek. Use /new if older history is incompatible.")
@@ -1274,6 +1287,9 @@ func (m *terminalModel) clearApproval() {
 func (m *terminalModel) contextStatus() string {
 	if m.contextBytes < 0 {
 		return fmt.Sprintf("unknown / %d B", m.cfg.contextBytes)
+	}
+	if m.contextLimit > 0 && m.contextTokens > 0 {
+		return fmt.Sprintf("%d/%d B; last input estimate %d/%d tokens", m.contextBytes, m.cfg.contextBytes, m.contextTokens, m.contextLimit)
 	}
 	return fmt.Sprintf("%d/%d B", m.contextBytes, m.cfg.contextBytes)
 }
