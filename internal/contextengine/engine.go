@@ -104,6 +104,8 @@ type Engine struct {
 	countCalls                   int
 	runID                        string
 	events                       []protocol.EventIdentity
+	seenCalls                    map[string]bool
+	responsePending              bool
 }
 
 // New validates completed history before opening a real user turn. Internal
@@ -134,7 +136,7 @@ func New(input Input, p provider.Provider) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &Engine{request: Build(input, true), byteLimit: maxBytes, budget: b, caps: c, backend: p, turn: 1, revision: 1, allowRemoteCount: input.AllowRemoteCount, runID: rand.Text()}
+	e := &Engine{request: Build(input, true), byteLimit: maxBytes, budget: b, caps: c, backend: p, turn: 1, revision: 1, allowRemoteCount: input.AllowRemoteCount, runID: rand.Text(), seenCalls: make(map[string]bool)}
 	if input.Instructions != "" {
 		e.prefix = 1
 	}
@@ -143,6 +145,11 @@ func New(input Input, p provider.Provider) (*Engine, error) {
 		historyStream = e.runID + ":history"
 	}
 	for i, m := range input.History {
+		for _, b := range m.Content {
+			if b.Kind == provider.ContentToolCall {
+				e.seenCalls[b.Call.ID] = true
+			}
+		}
 		origin := protocol.OriginModel
 		switch m.Role {
 		case provider.RoleUser:
@@ -185,8 +192,11 @@ func CloneMessages(messages []provider.Message) []provider.Message {
 }
 
 func (e *Engine) AppendAssistant(m provider.Message, finish provider.FinishReason) error {
-	if e.closed || len(e.pending) != 0 || m.Role != provider.RoleAssistant {
+	if e.closed || len(e.pending) != 0 || !e.responsePending {
 		return errors.New("invalid logical turn response")
+	}
+	if err := protocol.ValidateAssistant(m, e.seenCalls); err != nil {
+		return err
 	}
 	var pending []string
 	reason := false
@@ -211,6 +221,10 @@ func (e *Engine) AppendAssistant(m provider.Message, finish provider.FinishReaso
 	}
 	e.request.Messages = append(e.request.Messages, CloneMessages([]provider.Message{m})...)
 	e.record(protocol.OriginModel)
+	for _, id := range pending {
+		e.seenCalls[id] = true
+	}
+	e.responsePending = false
 	e.pending = pending
 	e.closed = finish == provider.FinishStop
 	e.revision++
@@ -335,7 +349,11 @@ func (p *revisionPrepared) Send(ctx context.Context) (provider.Stream, error) {
 	}
 	p.sent = true
 	p.owner.dispatchedRevision = p.revision
-	return p.inner.Send(ctx)
+	stream, err := p.inner.Send(ctx)
+	if err == nil && stream != nil {
+		p.owner.responsePending = true
+	}
+	return stream, err
 }
 
 type legacyPrepared struct {

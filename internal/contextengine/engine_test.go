@@ -28,7 +28,7 @@ func TestBudget(t *testing.T) {
 
 func TestLogicalTurnAndAdmission(t *testing.T) {
 	ctx := context.Background()
-	p := scripted.NewSequence()
+	p := &scripted.Provider{}
 	e, err := contextengine.New(contextengine.Input{Prompt: "inspect"}, p)
 	if err != nil {
 		t.Fatal(err)
@@ -37,11 +37,26 @@ func TestLogicalTurnAndAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	duplicate, err := e.Prepare(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	call := provider.ToolCall{ID: "c", Name: "read", ArgumentsJSON: "{}"}
+	message := provider.Message{Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentToolCall, Call: call}}}
+	if err := e.AppendAssistant(message, provider.FinishToolCalls); err == nil {
+		t.Fatal("accepted a response before dispatch")
+	}
+	stream, err := first.Send(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err := e.AppendAssistant(provider.Message{Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentToolCall, Call: call}}}, provider.FinishToolCalls); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := first.Send(ctx); err == nil {
+	if _, err := duplicate.Send(ctx); err == nil {
 		t.Fatal("stale request dispatched")
 	}
 	if _, err := e.Prepare(ctx); err == nil {
@@ -59,9 +74,7 @@ func TestLogicalTurnAndAdmission(t *testing.T) {
 	if _, err := e.Prepare(ctx); err != nil || e.Snapshot().LogicalTurn != 1 {
 		t.Fatalf("valid continuation rejected: %v", err)
 	}
-	if p.Verify() != nil {
-		t.Fatal("preflight dispatched a provider")
-	}
+
 }
 
 func TestHardLimitInclusive(t *testing.T) {

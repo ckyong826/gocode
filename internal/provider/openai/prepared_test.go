@@ -81,3 +81,36 @@ func TestStructuredHTTPFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestPreparedRejectsMalformedToolGroups(t *testing.T) {
+	for _, thinking := range []bool{false, true} {
+		p, err := openai.New(openai.Config{Dialect: openai.DialectDeepSeek, Model: "test", APIKey: "test", Thinking: thinking})
+		if err != nil {
+			t.Fatal(err)
+		}
+		user := provider.UserMessage("inspect")
+		call := provider.Message{Role: provider.RoleAssistant, Content: []provider.ContentBlock{
+			{Kind: provider.ContentReasoning, Text: "reasoning"},
+			{Kind: provider.ContentToolCall, Call: provider.ToolCall{ID: "a", Name: "read", ArgumentsJSON: "{}"}},
+			{Kind: provider.ContentToolCall, Call: provider.ToolCall{ID: "b", Name: "read", ArgumentsJSON: "{}"}},
+		}}
+		result := func(id string) provider.Message {
+			return provider.Message{Role: provider.RoleTool, Content: []provider.ContentBlock{{Kind: provider.ContentToolResult, Result: provider.ToolResult{CallID: id}}}}
+		}
+		fakeStop := provider.Message{Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: "done"}}}
+		for _, history := range [][]provider.Message{
+			{user, call},
+			{user, call, result("b"), result("a")},
+			{user, call, result("a"), fakeStop, user},
+			{user, call, result("a"), result("b"), user},
+			{user, call, result("a"), result("b"), call, result("a"), result("b")},
+		} {
+			if _, err := p.Prepare(provider.CompletionRequest{Messages: history}); provider.Classify(err) != provider.FailureInvalid {
+				t.Fatalf("thinking=%v invalid tool group accepted: %v", thinking, err)
+			}
+		}
+		if _, err := p.Prepare(provider.CompletionRequest{Messages: []provider.Message{user, call, result("a"), result("b")}}); err != nil {
+			t.Fatalf("valid continuation rejected: %v", err)
+		}
+	}
+}
