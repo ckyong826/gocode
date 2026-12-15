@@ -19,7 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ckyong826/gocode/internal/agent"
+	"github.com/ckyong826/gocode/internal/protocol"
 	"github.com/ckyong826/gocode/internal/provider"
 )
 
@@ -189,7 +189,7 @@ func (s *session) complete(messages []provider.Message, usage provider.Usage) er
 	if !usage.Valid() || s.pending == "" || len(messages) <= len(s.history) ||
 		!equalHistory(messages[:len(s.history)], s.history) ||
 		!singleTurn(messages[len(s.history):], s.pending) ||
-		agent.ValidateHistory(messages) != nil {
+		protocol.ValidateHistory(messages) != nil {
 		return errors.New("invalid completed session history")
 	}
 	delta := messages[len(s.history):]
@@ -262,7 +262,7 @@ func (s *session) restore() error {
 		case "complete":
 			history := append(s.history, r.Messages...)
 			if s.pending == "" || len(r.Messages) == 0 ||
-				!singleTurn(r.Messages, s.pending) || agent.ValidateHistory(history) != nil {
+				!singleTurn(r.Messages, s.pending) || protocol.ValidateHistory(history) != nil {
 				return errors.New("corrupt session conversation")
 			}
 			s.history, s.usage, s.pending = history, r.Usage, ""

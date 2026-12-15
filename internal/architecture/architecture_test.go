@@ -25,7 +25,7 @@ func testOnlyImport(path string) bool {
 // Core packages must remain independent of CLI composition and UI libraries.
 func coreImportsUI(pkg, imported string) bool {
 	core := false
-	for _, name := range []string{"agent", "provider", "tool", "trace"} {
+	for _, name := range []string{"agent", "protocol", "provider", "tool", "trace"} {
 		root := module + "/internal/" + name
 		core = core || pkg == root || strings.HasPrefix(pkg, root+"/")
 	}
@@ -135,6 +135,7 @@ func TestTestOnlyImportClassification(t *testing.T) {
 func TestCoreBoundaryClassification(t *testing.T) {
 	if !coreImportsUI(module+"/internal/agent", module+"/internal/client") ||
 		!coreImportsUI(module+"/internal/provider/openai", "github.com/charmbracelet/bubbletea") ||
+		!coreImportsUI(module+"/internal/protocol", module+"/internal/client") ||
 		coreImportsUI(module+"/internal/client", module+"/internal/agent") ||
 		coreImportsUI(module+"/internal/agent", module+"/internal/provider") {
 		t.Fatal("incorrect client/core dependency classification")
