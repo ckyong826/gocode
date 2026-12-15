@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ckyong826/gocode/internal/contextengine"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/tool"
 	"github.com/ckyong826/gocode/internal/trace"
@@ -54,23 +55,13 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 			sink(ctx, e)
 		}
 	}
-	req := provider.CompletionRequest{}
 	seen := make(map[string]bool)
-	prefix, budget := 0, DefaultContextBytes
+	conversation := ConversationInput{Prompt: prompt}
 	if input != nil {
-		if err := ValidateHistory(input.History); err != nil {
-			return err
-		}
-		if strings.TrimSpace(prompt) == "" || input.MaxContextBytes < 0 || input.MaxContextBytes > DefaultContextBytes {
+		if strings.TrimSpace(prompt) == "" {
 			return errors.New("invalid conversation input")
 		}
-		if input.MaxContextBytes > 0 {
-			budget = input.MaxContextBytes
-		}
-		if input.Instructions != "" {
-			prefix = 1
-		}
-		req = a.conversationRequest(*input, true)
+		conversation = *input
 		for _, m := range input.History {
 			for _, b := range m.Content {
 				if b.Kind == provider.ContentToolCall {
@@ -78,28 +69,42 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 				}
 			}
 		}
-	} else {
-		req = a.conversationRequest(ConversationInput{Prompt: prompt}, true)
+	}
+	if a.provider == nil {
+		return ErrNoProvider
+	}
+	engine, err := contextengine.New(a.contextInput(conversation), a.provider)
+	if err != nil {
+		return err
 	}
 	used := 0
-	var sizer requestSizer
 	for turn := 0; turn < a.limits.MaxModelTurns; turn++ {
 		modelTurn := uint64(turn + 1)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// All entry points share the normalized byte guard. Conversation-only
-		// diagnostics retain their existing event contract.
-		size, err := sizer.Size(req)
-		if err != nil {
-			return err
-		}
+		prepared, err := engine.Prepare(ctx)
+		snapshot := engine.Snapshot()
 		if input != nil {
-			result.ContextBytes = size
-			emit(AgentEvent{Type: ContextMeasured, ContextBytes: size})
+			result.ContextBytes = snapshot.Bytes
+			emit(AgentEvent{Type: ContextMeasured, ContextBytes: snapshot.Bytes})
 		}
-		if size > budget {
-			return &LimitError{Reason: LimitContextBytes, Used: size, Limit: budget}
+		if err != nil {
+			var limit *contextengine.Limit
+			if errors.As(err, &limit) {
+				reason := LimitContextBytes
+				switch limit.Kind {
+				case "tokens":
+					reason = LimitContextTokens
+				case "wire":
+					reason = LimitProviderBytes
+				}
+				return &LimitError{Reason: reason, Used: limit.Used, Limit: limit.Bound}
+			}
+			if errors.Is(err, provider.ErrRequestLimit) {
+				return errors.Join(&LimitError{Reason: LimitProviderBytes}, err)
+			}
+			return err
 		}
 		if err := recordTrace(recorder, trace.Event{Type: trace.ModelStarted, Turn: modelTurn}); err != nil {
 			return err
@@ -107,7 +112,7 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 		if input != nil {
 			emit(AgentEvent{Type: ModelStarted})
 		}
-		response, err := a.runModel(ctx, req, emit, recorder, modelTurn)
+		response, err := a.runModel(ctx, prepared, emit, recorder, modelTurn)
 		if err != nil {
 			return err
 		}
@@ -122,11 +127,17 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 			emit(AgentEvent{Type: ModelCompleted})
 			emit(AgentEvent{Type: ModelUsage, Usage: response.Usage})
 		}
+		engine.Observe(response.Usage)
 		if response.FinishReason == provider.FinishStop {
+			if err := engine.AppendAssistant(response.Message, response.FinishReason); err != nil {
+				return err
+			}
 			if input != nil {
-				req.Messages = append(req.Messages, response.Message)
-				result.Messages = cloneMessages(req.Messages[prefix:])
-				size, err := sizer.Size(req)
+				result.Messages, err = engine.Completed()
+				if err != nil {
+					return err
+				}
+				size, err := engine.Bytes()
 				if err != nil {
 					return err
 				}
@@ -153,7 +164,9 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 		if len(calls) > a.limits.MaxToolCalls-used {
 			return &LimitError{Reason: LimitToolCalls, Used: used + len(calls), Limit: a.limits.MaxToolCalls}
 		}
-		req.Messages = append(req.Messages, response.Message)
+		if err := engine.AppendAssistant(response.Message, response.FinishReason); err != nil {
+			return err
+		}
 		for _, call := range calls {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -181,10 +194,9 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 			if err != nil || traceErr != nil {
 				return errors.Join(err, traceErr)
 			}
-			req.Messages = append(req.Messages, provider.Message{
-				Role:    provider.RoleTool,
-				Content: []provider.ContentBlock{{Kind: provider.ContentToolResult, Result: result.ModelResult()}},
-			})
+			if err := engine.AppendTool(result.ModelResult()); err != nil {
+				return err
+			}
 		}
 	}
 	return &LimitError{Reason: LimitModelTurns, Used: a.limits.MaxModelTurns, Limit: a.limits.MaxModelTurns}

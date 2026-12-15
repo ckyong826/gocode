@@ -38,6 +38,9 @@ type Config struct {
 	Model               string
 	APIKey              string
 	MaxCompletionTokens int  // Zero selects 8192.
+	ContextWindow int // Zero means unknown.
+	MaxInputTokens int // Zero means unknown.
+	MaxOutputTokens int // Zero means unknown.
 	Thinking            bool // Opt-in DeepSeek reasoning stream.
 }
 
@@ -49,6 +52,7 @@ type Provider struct {
 	maxCompletionTokens int
 	thinking            bool
 	client              *http.Client
+	caps                provider.Capabilities
 }
 
 var _ provider.Provider = (*Provider)(nil)
@@ -87,8 +91,15 @@ func New(cfg Config) (*Provider, error) {
 	if cfg.MaxCompletionTokens < 1 || cfg.MaxCompletionTokens > 32768 {
 		return nil, errors.New("invalid completion token limit")
 	}
+	if cfg.ContextWindow < 0 || cfg.MaxInputTokens < 0 || cfg.MaxOutputTokens < 0 ||
+		(cfg.ContextWindow > 0 && cfg.MaxCompletionTokens >= cfg.ContextWindow) {
+		return nil, errors.New("invalid model capability limits")
+	}
+	if cfg.MaxOutputTokens > 0 {
+		cfg.MaxCompletionTokens = min(cfg.MaxCompletionTokens, cfg.MaxOutputTokens)
+	}
 	return &Provider{
-		dialect: cfg.Dialect, endpoint: u.String(), model: cfg.Model, apiKey: cfg.APIKey,
+		caps: provider.Capabilities{Model: cfg.Model, Dialect: string(cfg.Dialect), Window: cfg.ContextWindow, Input: cfg.MaxInputTokens, Output: cfg.MaxOutputTokens, Generation: cfg.MaxCompletionTokens, RequiresToolReasoning: cfg.Thinking},		dialect: cfg.Dialect, endpoint: u.String(), model: cfg.Model, apiKey: cfg.APIKey,
 		maxCompletionTokens: cfg.MaxCompletionTokens, thinking: cfg.Thinking,
 		client: &http.Client{
 			Timeout: 5 * time.Minute,
@@ -99,12 +110,47 @@ func New(cfg Config) (*Provider, error) {
 	}, nil
 }
 
+func (p *Provider) Capabilities() provider.Capabilities { return p.caps }
+
+type preparedRequest struct {
+	owner *Provider
+	data []byte
+	sent bool
+}
+
+func (r *preparedRequest) WireBytes() int { return len(r.data) }
+func (r *preparedRequest) Send(ctx context.Context) (provider.Stream, error) {
+	if r.sent {
+		return nil, errors.New("prepared request already dispatched")
+	}
+	r.sent = true
+	return r.owner.send(ctx, r.data)
+}
+
+func (p *Provider) Prepare(req provider.CompletionRequest) (provider.Prepared, error) {
+	data, err := encodeRequest(p.dialect, p.model, p.maxCompletionTokens, req, p.thinking)
+	if err != nil {
+		if errors.Is(err, provider.ErrRequestLimit) {
+			return nil, err
+		}
+		return nil, &provider.Failure{Kind: provider.FailureInvalid, Message: err.Error()}
+	}
+	return &preparedRequest{owner: p, data: data}, nil
+}
+
 func (p *Provider) Stream(ctx context.Context, req provider.CompletionRequest) (provider.Stream, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	data, err := encodeRequest(p.dialect, p.model, p.maxCompletionTokens, req, p.thinking)
+	r, err := p.Prepare(req)
 	if err != nil {
+		return nil, err
+	}
+	return r.Send(ctx)
+}
+
+func (p *Provider) send(ctx context.Context, data []byte) (provider.Stream, error) {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(data))
@@ -120,26 +166,37 @@ func (p *Provider) Stream(ctx context.Context, req provider.CompletionRequest) (
 			return nil, ctx.Err()
 		}
 		// Do not expose request URLs, credentials or response bodies.
-		return nil, errors.New("model HTTP request failed")
+		return nil, &provider.Failure{Kind: provider.FailureTransient, Message: "model HTTP request failed"}
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusTooManyRequests {
 			value := strings.TrimSpace(resp.Header.Get("Retry-After"))
 			if seconds, err := strconv.ParseUint(value, 10, 64); err == nil {
-				return nil, fmt.Errorf("model rate limit (HTTP 429); retry after %d seconds", seconds)
+				return nil, &provider.Failure{Kind: provider.FailureRate, Message: fmt.Sprintf("model rate limit (HTTP 429); retry after %d seconds", seconds)}
 			}
 			if when, err := http.ParseTime(value); err == nil {
-				return nil, fmt.Errorf("model rate limit (HTTP 429); retry at %s", when.UTC().Format(time.RFC3339))
+				return nil, &provider.Failure{Kind: provider.FailureRate, Message: fmt.Sprintf("model rate limit (HTTP 429); retry at %s", when.UTC().Format(time.RFC3339))}
 			}
-			return nil, errors.New("model rate limit (HTTP 429)")
+			return nil, &provider.Failure{Kind: provider.FailureRate, Message: "model rate limit (HTTP 429)"}
 		}
-		return nil, fmt.Errorf("model HTTP status %d", resp.StatusCode)
+		kind := provider.FailureUnknown
+		switch {
+		case resp.StatusCode == http.StatusUnauthorized:
+			kind = provider.FailureAuth
+		case resp.StatusCode == http.StatusForbidden:
+			kind = provider.FailurePermission
+		case resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity:
+			kind = provider.FailureInvalid
+		case resp.StatusCode >= 500:
+			kind = provider.FailureTransient
+		}
+		return nil, &provider.Failure{Kind: kind, Message: fmt.Sprintf("model HTTP status %d", resp.StatusCode)}
 	}
 	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil || mediaType != "text/event-stream" {
 		resp.Body.Close()
-		return nil, errors.New("model response is not an event stream")
+		return nil, &provider.Failure{Kind: provider.FailureIncomplete, Message: "model response is not an event stream"}
 	}
 	return newStream(ctx, resp.Body, p.thinking), nil
 }

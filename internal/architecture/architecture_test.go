@@ -25,7 +25,7 @@ func testOnlyImport(path string) bool {
 // Core packages must remain independent of CLI composition and UI libraries.
 func coreImportsUI(pkg, imported string) bool {
 	core := false
-	for _, name := range []string{"agent", "protocol", "provider", "session", "tool", "trace"} {
+	for _, name := range []string{"agent", "contextengine", "protocol", "provider", "session", "tool", "trace"} {
 		root := module + "/internal/" + name
 		core = core || pkg == root || strings.HasPrefix(pkg, root+"/")
 	}
