@@ -930,3 +930,25 @@ func TestApprovalResizeRequiresFreshReview(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionGrantRejectsChangedGuidanceOrTarget(t *testing.T) {
+	call := provider.ToolCall{ID: "one", Name: "edit", ArgumentsJSON: `{"path":"a","old_text":"old","new_text":"x"}`}
+	old := &approvalRequest{Call: call, guidance: "guidance-v1:target-v1"}
+	id, ok := old.grantIdentity()
+	if !ok {
+		t.Fatal("edit not eligible for reviewed action")
+	}
+	m := &terminalModel{run: &runHandle{}, sessionGrants: map[[32]byte]bool{id: true}}
+	for _, version := range []string{"guidance-v2:target-v1", "guidance-v1:target-v2"} {
+		next := &approvalRequest{Call: call, guidance: version, ctx: context.Background(), reply: make(chan bool, 1)}
+		m.applyClientEvent(clientEvent{approval: next})
+		if m.approval != next {
+			t.Fatal("changed version reused cached approval")
+		}
+		select {
+		case <-next.reply:
+			t.Fatal("changed version was auto-approved")
+		default:
+		}
+	}
+}

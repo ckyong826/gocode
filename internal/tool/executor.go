@@ -166,7 +166,7 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 	if message, changed := scope.deferIfUnseen(guidance); changed {
 		return failure(StatusFailed, FailureGuidance, message)
 	}
-	var precondition string
+	var precondition mutationSnapshot
 	if permission == ask {
 		precondition, err = e.mutationPrecondition(ctx, call.Name, args)
 		if err != nil {
@@ -181,7 +181,7 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 		if e.approve == nil {
 			return failure(StatusDenied, FailurePermission, "permission denied: approval required")
 		}
-		approvalCtx := context.WithValue(ctx, approvalScopeKey{}, guidance.version+":"+precondition)
+		approvalCtx := context.WithValue(ctx, approvalScopeKey{}, guidance.version+":"+precondition.fingerprint)
 		approved, err := e.approve(approvalCtx, call)
 		if err := ctx.Err(); err != nil {
 			return cancelled(err)
@@ -216,12 +216,35 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 	}
 	if permission == ask {
 		current, err := e.mutationPrecondition(ctx, call.Name, args)
-		if err != nil || current != precondition {
+		if err != nil || !current.matches(precondition) {
 			if ctx.Err() != nil {
 				return cancelled(ctx.Err())
 			}
 			return failure(StatusFailed, FailureGuidance, "mutation target changed during approval; obtain fresh authorization")
 		}
+	}
+	// Keep the checked authority attached to native mutation until its
+	// final replacement boundary. This is not a filesystem transaction.
+	if e.registry.workspace != nil && (call.Name == "write" || call.Name == "edit") {
+		ctx = context.WithValue(ctx, mutationCommitKey{}, func(commitCtx context.Context) error {
+			fresh, err := scope.inspect(commitCtx, call.Name, entry.capability, args)
+			if err != nil {
+				return &staleGuidanceError{message: "applicable guidance unavailable before mutation"}
+			}
+			if message, changed := scope.deferIfUnseen(fresh); changed {
+				return &staleGuidanceError{message: message}
+			}
+			if fresh.key != guidance.key || fresh.version != guidance.version {
+				return &staleGuidanceError{message: "applicable guidance changed before mutation; obtain fresh authorization"}
+			}
+			if permission == ask {
+				current, err := e.mutationPrecondition(commitCtx, call.Name, args)
+				if err != nil || !current.matches(precondition) {
+					return &staleGuidanceError{message: "mutation target changed before replacement; obtain fresh authorization"}
+				}
+			}
+			return commitCtx.Err()
+		})
 	}
 	if sink != nil {
 		ctx = context.WithValue(ctx, outputSinkKey{}, func(outputCtx context.Context, stream, text string) {
@@ -235,6 +258,10 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 		return outcome, err
 	}
 	if err != nil {
+		var stale *staleGuidanceError
+		if errors.As(err, &stale) {
+			return failure(StatusFailed, FailureGuidance, stale.Error())
+		}
 		return failure(StatusFailed, FailureOperation, err.Error())
 	}
 	if !outcome.validOperationResult(entry.capability) {
