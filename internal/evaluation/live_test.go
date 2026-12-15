@@ -3,6 +3,7 @@ package evaluation
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/ckyong826/gocode/internal/agent"
@@ -76,5 +77,22 @@ func TestSpendGatePreservesWireAdmissionBeforeReservation(t *testing.T) {
 	}
 	if p.prepares != 1 || p.sends != 0 || gate.Requests != 0 || gate.ReservedMicros != 0 {
 		t.Fatalf("preflight dispatched or charged: %+v %+v", p, gate)
+	}
+}
+
+func TestSpendGateUnknownBudgetMatchesLegacyProvider(t *testing.T) {
+	for _, p := range []provider.Provider{
+		&scripted.Provider{},
+		&SpendGate{Provider: &scripted.Provider{}, CapMicros: 10, PerRequestMicros: 1},
+	} {
+		e, err := contextengine.New(contextengine.Input{Prompt: strings.Repeat("x", 40000)}, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.Prepare(context.Background())
+		var limit *contextengine.Limit
+		if !errors.As(err, &limit) || limit.Kind != "tokens" || limit.Bound != 32512 {
+			t.Fatalf("%T: inconsistent fallback: %v", p, err)
+		}
 	}
 }

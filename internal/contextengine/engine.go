@@ -359,6 +359,8 @@ func (p *revisionPrepared) Send(ctx context.Context) (provider.Stream, error) {
 		p.owner.responsePending = true
 		p.owner.lastDispatched = p.inner
 		p.owner.usageObserved = false
+		p.owner.calibrationBase = nil
+		p.owner.calibrated = 0
 	}
 	return stream, err
 }

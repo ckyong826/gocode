@@ -10,7 +10,7 @@ import (
 	"github.com/ckyong826/gocode/internal/provider"
 )
 
-var ErrIncompleteResponse = errors.Join(errors.New("incomplete model response"), &provider.Failure{Kind: provider.FailureIncomplete, Message: "model response did not complete"})
+var ErrIncompleteResponse = &provider.Failure{Kind: provider.FailureIncomplete, Message: "incomplete model response"}
 
 type modelResponse struct {
 	Message      provider.Message
