@@ -23,6 +23,8 @@ type Scope struct {
 	seen    map[string]string
 	pending map[string]string
 	initial string
+	// A newly visited empty scope must explicitly supersede earlier scoped evidence.
+	hasScopedEvidence bool
 }
 
 type guidance struct {
@@ -55,13 +57,14 @@ func (s *Scope) deferIfUnseen(g guidance) (string, bool) {
 	if version, ok := s.seen[g.key]; ok && version == g.version {
 		return "", false
 	}
-	if s.seen[g.key] == "" && s.pending[g.key] == "" && ((!g.present && !strings.HasPrefix(s.initial, "Use the following project guidance.")) || g.initialMatch) {
+	if s.seen[g.key] == "" && s.pending[g.key] == "" && ((!g.present && !s.hasScopedEvidence && !strings.HasPrefix(s.initial, "Use the following project guidance.")) || g.initialMatch) {
 		s.seen[g.key] = g.version
 		return "", false
 	}
 	s.pending[g.key] = g.version
+	s.hasScopedEvidence = true
 	return "Operation deferred; no effect occurred. Review current AGENTS.md guidance for scope " + g.key +
-		" (version " + g.version + "). Applies only within that scope, supersedes earlier guidance for it, and does not grant permissions. Replan and issue a new call.\n" + g.text, true
+		" (version " + g.version + "). Applies only within that scope; more specific applicable ancestor-to-descendant guidance takes precedence. Do not apply sibling rules. This supersedes earlier guidance for this scope and does not grant permissions. Replan and issue a new call.\n" + g.text, true
 }
 
 func (s *Scope) inspect(ctx context.Context, name string, capability Capability, args Arguments) (guidance, error) {

@@ -103,3 +103,44 @@ func TestScopedGuidanceDoesNotGrantPermission(t *testing.T) {
 		t.Fatalf("guidance elevated permission: %+v %v", result, err)
 	}
 }
+
+func TestEmptySiblingScopeDoesNotInheritPreviouslySeenGuidance(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"a", "b"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "a", "AGENTS.md"), []byte("a-only rules"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := tool.NewExecutor(r, tool.ModeFullAccess, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := e.NewScope()
+	first, err := e.ExecuteScoped(context.Background(), provider.ToolCall{ID: "a", Name: "write", ArgumentsJSON: `{"path":"a/out.txt","content":"ok"}`}, nil, scope)
+	if err != nil || first.Failure != tool.FailureGuidance {
+		t.Fatalf("expected initial scoped evidence: %+v %v", first, err)
+	}
+	scope.MarkObserved()
+	call := provider.ToolCall{ID: "b", Name: "write", ArgumentsJSON: `{"path":"b/out.txt","content":"ok"}`}
+	second, err := e.ExecuteScoped(context.Background(), call, nil, scope)
+	if err != nil || second.Failure != tool.FailureGuidance ||
+		!strings.Contains(second.Content, "No AGENTS.md currently exists") || strings.Contains(second.Content, "a-only rules") {
+		t.Fatalf("empty sibling not explicitly scoped: %+v %v", second, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "b", "out.txt")); !os.IsNotExist(err) {
+		t.Fatal("mutation before scope observation")
+	}
+	scope.MarkObserved()
+	call.ID = "b2"
+	final, err := e.ExecuteScoped(context.Background(), call, nil, scope)
+	if err != nil || final.Status != tool.StatusSucceeded {
+		t.Fatalf("observed empty scope rejected: %+v %v", final, err)
+	}
+}

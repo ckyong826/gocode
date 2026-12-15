@@ -52,7 +52,10 @@ func (g *SpendGate) Stream(ctx context.Context, req provider.CompletionRequest) 
 // The spending reservation happens only at dispatch, not diagnostic preflight.
 func (g *SpendGate) Capabilities() provider.Capabilities {
 	if p, ok := g.Provider.(provider.PreparingProvider); ok {
-		return p.Capabilities()
+		caps := p.Capabilities()
+		// This wrapper does not expose a separately reserved remote counter.
+		caps.CanCount = false
+		return caps
 	}
 	return provider.Capabilities{}
 }
