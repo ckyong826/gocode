@@ -190,16 +190,16 @@ func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagno
 	if cfg.prompt == "" {
 		return runInteractive(ctx, cfg, p, s, out)
 	}
-	if s.interrupted {
+	if s.Interrupted() {
 		fmt.Fprintln(diagnostics, "Previous run interrupted; inspect workspace changes. No tools were replayed.")
 	}
-	fmt.Fprintln(diagnostics, "Session:", s.id)
-	cfg.history = s.history
+	fmt.Fprintln(diagnostics, "Session:", s.ID())
+	cfg.history = s.History()
 	cfg.instructions, err = loadInstructions(cfg.home, cfg.cwd)
 	if err != nil {
 		return err
 	}
-	if err := s.begin(cfg.prompt); err != nil {
+	if err := s.Begin(cfg.prompt); err != nil {
 		return err
 	}
 	result := runPromptResult(ctx, cfg, p, out, diagnostics)
@@ -211,10 +211,10 @@ func finishSessionRun(s *session, result runResult) error {
 		if result.Err == nil {
 			result.Err = errors.New("run did not complete")
 		}
-		return errors.Join(result.Err, s.abort())
+		return errors.Join(result.Err, s.Abort())
 	}
-	if err := s.complete(result.Conversation.Messages, result.Conversation.Usage); err != nil {
-		return errors.Join(fmt.Errorf("agent completed, but session history was not saved; inspect workspace and resume only the last durable turn: %w", err), s.abort())
+	if err := s.Complete(result.Conversation.Messages, result.Conversation.Usage); err != nil {
+		return errors.Join(fmt.Errorf("agent completed, but session history was not saved; inspect workspace and resume only the last durable turn: %w", err), s.Abort())
 	}
 	return nil
 }

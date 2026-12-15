@@ -147,8 +147,8 @@ func TestE205_SessionPickerUsesWorkspaceAndResumeContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	targetID := target.id
-	if err := target.begin("检查\nparser"); err != nil {
+	targetID := target.ID()
+	if err := target.Begin("检查\nparser"); err != nil {
 		t.Fatal(err)
 	}
 	if err := target.Close(); err != nil {
@@ -175,7 +175,7 @@ func TestE205_SessionPickerUsesWorkspaceAndResumeContract(t *testing.T) {
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	awaitLocalIO(t, m, cmd)
 	defer m.session.Close()
-	if m.session.id != targetID || m.picker != nil {
+	if m.session.ID() != targetID || m.picker != nil {
 		t.Fatal("picker did not resume selected session")
 	}
 }

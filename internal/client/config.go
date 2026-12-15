@@ -171,7 +171,7 @@ func readConfigOptions(args []string, getenv func(string) string, diagnostics io
 	if *latest && *resume != "" {
 		return config{}, errors.New("--continue and --resume are mutually exclusive")
 	}
-	if *resume != "" && !sessionID.MatchString(*resume) {
+	if *resume != "" && !validSessionID(*resume) {
 		return config{}, errors.New("invalid session ID")
 	}
 	if *contextBytes < 1 || *contextBytes > agent.DefaultContextBytes {

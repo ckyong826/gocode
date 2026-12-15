@@ -165,7 +165,7 @@ func TestF009_ProviderSwitchStartsNewSession(t *testing.T) {
 		t.Fatal("provider switch failed")
 	}
 	defer result.session.Close()
-	if result.session.id == s.id || len(result.session.history) != 0 || result.cfg.key != "other-key" || result.cfg.thinking {
+	if result.session.ID() == s.ID() || len(result.session.History()) != 0 || result.cfg.key != "other-key" || result.cfg.thinking {
 		t.Fatal("provider switch retained incompatible state")
 	}
 	if store.keys[openai.DialectOpenAI] != "other-key" {

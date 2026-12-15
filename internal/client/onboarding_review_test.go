@@ -73,10 +73,10 @@ func TestF015_FailedProviderSwitchDiscardsNewSession(t *testing.T) {
 		t.Fatal("failed switch published new state")
 	}
 	sessions, err := listSessions(context.Background(), dir, root)
-	if err != nil || len(sessions) != 1 || sessions[0].id != s.id {
+	if err != nil || len(sessions) != 1 || sessions[0].id != s.ID() {
 		t.Fatal("failed switch left a provisional session")
 	}
-	if s.file == nil {
+	if !s.IsOpen() {
 		t.Fatal("previous session was closed")
 	}
 }

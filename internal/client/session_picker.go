@@ -55,7 +55,7 @@ func (m *terminalModel) pickerView() string {
 		if label == "" {
 			label = s.id
 		}
-		if m.session != nil && s.id == m.session.id {
+		if m.session != nil && s.id == m.session.ID() {
 			label = "(current) " + label
 		}
 		label = s.modified.Local().Format("Jan 02 15:04") + "  " + label

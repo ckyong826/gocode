@@ -150,7 +150,7 @@ func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *ses
 		if m.run != nil {
 			m.run.Cancel()
 			m.run.Wait()
-			runErr = errors.Join(runErr, m.session.abort())
+			runErr = errors.Join(runErr, m.session.Abort())
 		}
 	}()
 	_, err = tea.NewProgram(m, tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(os.Stdin), tea.WithOutput(out), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
@@ -279,13 +279,13 @@ func (m *terminalModel) restoreView() {
 	m.historyDraft, m.historyCursor = "", 0
 	m.resetMenu()
 	m.contextBytes = -1
-	m.usage = m.session.usage
-	m.appendLog("Workspace: " + m.cfg.cwd + "\nSession: " + m.session.id + "\n")
+	m.usage = m.session.Usage()
+	m.appendLog("Workspace: " + m.cfg.cwd + "\nSession: " + m.session.ID() + "\n")
 	m.appendLog("Local session history includes prompts, reasoning and tool results. Do not enter secrets.\n")
 	if string(m.cfg.mode) == "full-access" {
 		m.appendLog("Warning: full-access permits unsandboxed shell commands and file changes.\n")
 	}
-	for _, msg := range m.session.history {
+	for _, msg := range m.session.History() {
 		switch msg.Role {
 		case provider.RoleUser:
 			text := msg.Content[0].Text
@@ -311,7 +311,7 @@ func (m *terminalModel) restoreView() {
 		}
 	}
 	m.historyIndex = len(m.inputHistory)
-	if m.session.interrupted {
+	if m.session.Interrupted() {
 		m.appendLog("\nPrevious run interrupted; inspect workspace changes. No tools replayed.\n")
 	}
 }
@@ -331,7 +331,7 @@ func (m *terminalModel) submit() tea.Cmd {
 	m.inputHistory = append(m.inputHistory, prompt)
 	m.historyIndex = len(m.inputHistory)
 	cfg := m.cfg
-	cfg.prompt, cfg.history = prompt, m.session.history
+	cfg.prompt, cfg.history = prompt, m.session.History()
 	s, provider := m.session, m.p
 	m.started, m.frame, m.activity, m.scroll = time.Now(), 0, "Preparing session", 0
 	m.cancelling = false
@@ -344,12 +344,12 @@ func (m *terminalModel) submit() tea.Cmd {
 			return localIOResult{err: err}
 		}
 		cfg.instructions = instructions
-		if err := s.begin(prompt); err != nil {
+		if err := s.Begin(prompt); err != nil {
 			return localIOResult{err: err}
 		}
 		run, err := startRun(ctx, cfg, provider, true)
 		if err != nil {
-			return localIOResult{err: errors.Join(err, s.abort())}
+			return localIOResult{err: errors.Join(err, s.Abort())}
 		}
 		return localIOResult{run: run, prompt: prompt}
 	})
@@ -380,7 +380,7 @@ func (m *terminalModel) command(text string) tea.Cmd {
 				return localIOResult{sessions: sessions, err: err}
 			})
 		}
-		if command == "/resume" && arg == m.session.id {
+		if command == "/resume" && arg == m.session.ID() {
 			return nil
 		}
 		dir, cfg, previous, p := filepath.Join(m.cfg.home, "sessions"), m.cfg, m.session, m.p
@@ -455,7 +455,7 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			m.appendLog("Usage: /rename NAME (one line, up to 256 bytes)")
 			return nil
 		}
-		dir, id := filepath.Join(m.cfg.home, "sessions"), m.session.id
+		dir, id := filepath.Join(m.cfg.home, "sessions"), m.session.ID()
 		return m.startIO(ioRename, func(ctx context.Context) localIOResult {
 			if err := ctx.Err(); err != nil {
 				return localIOResult{err: err}
@@ -463,7 +463,7 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			return localIOResult{err: saveSessionName(dir, id, arg)}
 		})
 	case slashStatus:
-		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nLocal request budget: %s\nLast reported usage: %s\nThinking: %s\nMode: %s\n", m.session.id, m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextStatus(), m.tokenStatus(), m.thinkingStatus(), m.cfg.mode))
+		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nLocal request budget: %s\nLast reported usage: %s\nThinking: %s\nMode: %s\n", m.session.ID(), m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextStatus(), m.tokenStatus(), m.thinkingStatus(), m.cfg.mode))
 	case slashDetails:
 		m.reflow(m.width, m.height, !m.verbose)
 	case slashExit:
@@ -1253,7 +1253,7 @@ func measureSessionContext(cfg config, p provider.Provider, s *session) int {
 	if err != nil {
 		return -1
 	}
-	size, err := a.MeasureConversation(agent.ConversationInput{History: s.history, Instructions: instructions})
+	size, err := a.MeasureConversation(agent.ConversationInput{History: s.History(), Instructions: instructions})
 	if err != nil {
 		return -1
 	}

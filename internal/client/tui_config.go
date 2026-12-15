@@ -65,7 +65,7 @@ func commitInteractiveConfig(ctx context.Context, cfg config, previous *session,
 	}
 	closeNew := func(err error) localIOResult {
 		if next != nil {
-			err = errors.Join(err, next.discardNew())
+			err = errors.Join(err, next.DiscardNew())
 		}
 		return localIOResult{err: err}
 	}
