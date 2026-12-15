@@ -84,17 +84,17 @@ type UsageTotals struct {
 // Engine is a single-owner run-local projection. Legacy session persistence
 // remains authoritative for completed history; no in-turn replay is enabled.
 type Engine struct {
-	request provider.CompletionRequest
-	prefix, turnStart, byteLimit int
-	turn, revision uint64
-	pending []string
-	closed bool
-	sizer Sizer
-	budget Budget
-	caps provider.Capabilities
-	backend provider.Provider
-	snapshot Snapshot
-	calibrated int64
+	request          provider.CompletionRequest
+	prefix,          turnStart, byteLimit int
+	turn,            revision uint64
+	pending          []string
+	closed           bool
+	sizer            Sizer
+	budget           Budget
+	caps             provider.Capabilities
+	backend          provider.Provider
+	snapshot         Snapshot
+	calibrated       int64
 	calibrationBytes int
 }
 
@@ -135,7 +135,7 @@ func New(input Input, p provider.Provider) (*Engine, error) {
 			e.turn++
 		}
 	}
-	e.turnStart = len(e.request.Messages)-1
+	e.turnStart = len(e.request.Messages) - 1
 	return e, nil
 }
 
@@ -257,7 +257,7 @@ func (e *Engine) Prepare(ctx context.Context) (provider.Prepared, error) {
 	// reserves framing not represented by the serialized request.
 	estimate := wire
 	if e.calibrated > 0 && wire >= e.calibrationBytes {
-		delta := int64(wire-e.calibrationBytes)
+		delta := int64(wire - e.calibrationBytes)
 		if e.calibrated > int64(e.budget.Hard) || delta > int64(e.budget.Hard)-e.calibrated {
 			estimate = max(estimate, e.budget.Hard+1)
 		} else {
@@ -273,10 +273,10 @@ func (e *Engine) Prepare(ctx context.Context) (provider.Prepared, error) {
 }
 
 type revisionPrepared struct {
-	owner *Engine
+	owner    *Engine
 	revision uint64
-	inner provider.Prepared
-	sent bool
+	inner    provider.Prepared
+	sent     bool
 }
 
 func (p *revisionPrepared) WireBytes() int { return p.inner.WireBytes() }
@@ -291,7 +291,7 @@ func (p *revisionPrepared) Send(ctx context.Context) (provider.Stream, error) {
 type legacyPrepared struct {
 	backend provider.Provider
 	request provider.CompletionRequest
-	bytes int
+	bytes   int
 }
 
 func (p *legacyPrepared) WireBytes() int { return p.bytes }
@@ -366,4 +366,3 @@ func (s *Sizer) Size(req provider.CompletionRequest) (int, error) {
 	s.total = total
 	return total, nil
 }
-

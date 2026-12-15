@@ -11,10 +11,10 @@ import (
 const DefaultContextBytes = contextengine.DefaultBytes
 
 type ConversationInput struct {
-	History         []provider.Message
-	Instructions    string
-	Prompt          string
-	MaxContextBytes int
+	History          []provider.Message
+	Instructions     string
+	Prompt           string
+	MaxContextBytes  int
 	MaxContextTokens int // Zero uses the conservative model profile.
 }
 
@@ -62,6 +62,7 @@ func (a *Agent) contextInput(input ConversationInput) contextengine.Input {
 
 // Keep existing parity benchmarks on the production sizing implementation.
 type requestSizer = contextengine.Sizer
+
 func measureRequest(req provider.CompletionRequest) (int, error) { return contextengine.Measure(req) }
 
 // MeasureConversation is diagnostic only; it never authorizes a dispatch.

@@ -37,11 +37,11 @@ type Config struct {
 	Endpoint            string  // Full Chat Completions URL; empty selects dialect default.
 	Model               string
 	APIKey              string
-	MaxCompletionTokens int  // Zero selects 8192.
-	ContextWindow int // Zero means unknown.
-	MaxInputTokens int // Zero means unknown.
-	MaxOutputTokens int // Zero means unknown.
-	Thinking            bool // Opt-in DeepSeek reasoning stream.
+	MaxCompletionTokens int    // Zero selects 8192.
+	ContextWindow       int    // Zero means unknown.
+	MaxInputTokens      int    // Zero means unknown.
+	MaxOutputTokens     int    // Zero means unknown.
+	Thinking            bool   // Opt-in DeepSeek reasoning stream.
 }
 
 type Provider struct {
@@ -91,15 +91,18 @@ func New(cfg Config) (*Provider, error) {
 	if cfg.MaxCompletionTokens < 1 || cfg.MaxCompletionTokens > 32768 {
 		return nil, errors.New("invalid completion token limit")
 	}
-	if cfg.ContextWindow < 0 || cfg.MaxInputTokens < 0 || cfg.MaxOutputTokens < 0 ||
-		(cfg.ContextWindow > 0 && cfg.MaxCompletionTokens >= cfg.ContextWindow) {
+	if cfg.ContextWindow < 0 || cfg.MaxInputTokens < 0 || cfg.MaxOutputTokens < 0 {
 		return nil, errors.New("invalid model capability limits")
 	}
 	if cfg.MaxOutputTokens > 0 {
 		cfg.MaxCompletionTokens = min(cfg.MaxCompletionTokens, cfg.MaxOutputTokens)
 	}
+	if cfg.ContextWindow > 0 && cfg.MaxCompletionTokens >= cfg.ContextWindow {
+		return nil, errors.New("generation exhausts context window")
+	}
 	return &Provider{
-		caps: provider.Capabilities{Model: cfg.Model, Dialect: string(cfg.Dialect), Window: cfg.ContextWindow, Input: cfg.MaxInputTokens, Output: cfg.MaxOutputTokens, Generation: cfg.MaxCompletionTokens, RequiresToolReasoning: cfg.Thinking},		dialect: cfg.Dialect, endpoint: u.String(), model: cfg.Model, apiKey: cfg.APIKey,
+		caps: provider.Capabilities{Model: cfg.Model, Dialect: string(cfg.Dialect), Window: cfg.ContextWindow, Input: cfg.MaxInputTokens, Output: cfg.MaxOutputTokens, Generation: cfg.MaxCompletionTokens, RequiresToolReasoning: cfg.Thinking},
+		dialect: cfg.Dialect, endpoint: u.String(), model: cfg.Model, apiKey: cfg.APIKey,
 		maxCompletionTokens: cfg.MaxCompletionTokens, thinking: cfg.Thinking,
 		client: &http.Client{
 			Timeout: 5 * time.Minute,
@@ -114,8 +117,8 @@ func (p *Provider) Capabilities() provider.Capabilities { return p.caps }
 
 type preparedRequest struct {
 	owner *Provider
-	data []byte
-	sent bool
+	data  []byte
+	sent  bool
 }
 
 func (r *preparedRequest) WireBytes() int { return len(r.data) }

@@ -9,10 +9,10 @@ import (
 // Zero window/input/output limits mean unknown. Generation is the allowance
 // actually encoded by the adapter, not a guessed model maximum.
 type Capabilities struct {
-	Model, Dialect             string
-	Window, Input, Output      int
-	Generation                 int
-	RequiresToolReasoning      bool
+	Model,                Dialect             string
+	Window,               Input, Output      int
+	Generation            int
+	RequiresToolReasoning bool
 }
 
 // Prepared owns a frozen request. Send is single-use; WireBytes reports the
