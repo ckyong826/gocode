@@ -39,11 +39,11 @@ type Config struct {
 	Endpoint            string  // Full Chat Completions URL; empty selects dialect default.
 	Model               string
 	APIKey              string
-	MaxCompletionTokens int    // Zero selects 8192.
+	MaxCompletionTokens int  // Zero selects 8192.
 	ContextWindow       int    // Zero means unknown.
 	MaxInputTokens      int    // Zero means unknown.
 	MaxOutputTokens     int    // Zero means unknown.
-	Thinking            bool   // Opt-in DeepSeek reasoning stream.
+	Thinking            bool // Opt-in DeepSeek reasoning stream.
 }
 
 type Provider struct {

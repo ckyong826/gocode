@@ -19,9 +19,9 @@ const maxScopedInstructionDepth = 64
 // Scope belongs to one run and one executor. Guidance is evidence, not
 // permission. Pending versions become observed only after a model response.
 type Scope struct {
-	owner    *Executor
-	seen     map[string]string
-	pending  map[string]string
+	owner   *Executor
+	seen    map[string]string
+	pending map[string]string
 }
 
 type guidance struct {

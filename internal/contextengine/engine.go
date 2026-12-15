@@ -77,7 +77,7 @@ type Snapshot struct {
 }
 
 type UsageTotals struct {
-	Input, Output int64
+	Input, Output  int64
 	Known, Missing int
 }
 
