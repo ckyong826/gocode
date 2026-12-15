@@ -212,7 +212,7 @@ func (e *Engine) Completed() ([]provider.Message, error) {
 }
 
 func (e *Engine) Bytes() (int, error) { return e.sizer.Size(e.request) }
-func (e *Engine) Snapshot() Snapshot { return e.snapshot }
+func (e *Engine) Snapshot() Snapshot  { return e.snapshot }
 
 // Prepare is the only runtime admission path. Providers with a preparer
 // return an exact frozen wire candidate. Legacy scripted/custom adapters get
@@ -312,11 +312,11 @@ func (e *Engine) Observe(u provider.Usage) {
 	// Saturate cumulative counters instead of allowing malformed large usage
 	// to wrap accounting.
 	add := func(a, b int64) int64 {
-		const maxInt64 = int64(1<<63-1)
+		const maxInt64 = int64(1<<63 - 1)
 		if b > maxInt64-a {
 			return maxInt64
 		}
-		return a+b
+		return a + b
 	}
 	e.snapshot.Usage.Input = add(e.snapshot.Usage.Input, u.InputTokens)
 	e.snapshot.Usage.Output = add(e.snapshot.Usage.Output, u.OutputTokens)

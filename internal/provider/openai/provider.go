@@ -40,9 +40,9 @@ type Config struct {
 	Model               string
 	APIKey              string
 	MaxCompletionTokens int  // Zero selects 8192.
-	ContextWindow       int    // Zero means unknown.
-	MaxInputTokens      int    // Zero means unknown.
-	MaxOutputTokens     int    // Zero means unknown.
+	ContextWindow       int  // Zero means unknown.
+	MaxInputTokens      int  // Zero means unknown.
+	MaxOutputTokens     int  // Zero means unknown.
 	Thinking            bool // Opt-in DeepSeek reasoning stream.
 }
 
@@ -103,7 +103,7 @@ func New(cfg Config) (*Provider, error) {
 		return nil, errors.New("generation exhausts context window")
 	}
 	return &Provider{
-		caps: provider.Capabilities{Model: cfg.Model, Dialect: string(cfg.Dialect), Window: cfg.ContextWindow, Input: cfg.MaxInputTokens, Output: cfg.MaxOutputTokens, Generation: cfg.MaxCompletionTokens, RequiresToolReasoning: cfg.Thinking},
+		caps:    provider.Capabilities{Model: cfg.Model, Dialect: string(cfg.Dialect), Window: cfg.ContextWindow, Input: cfg.MaxInputTokens, Output: cfg.MaxOutputTokens, Generation: cfg.MaxCompletionTokens, RequiresToolReasoning: cfg.Thinking},
 		dialect: cfg.Dialect, endpoint: u.String(), model: cfg.Model, apiKey: cfg.APIKey,
 		maxCompletionTokens: cfg.MaxCompletionTokens, thinking: cfg.Thinking,
 		client: &http.Client{

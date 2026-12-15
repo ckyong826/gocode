@@ -122,13 +122,13 @@ func (s *Scope) inspect(ctx context.Context, name string, capability Capability,
 	var out strings.Builder
 	// Global/repository/workspace guidance is refreshed using the same
 	// loader as the system prefix. Nested files are additionally checked below.
-	base, err := LoadInstructions(s.owner.registry.instructionHome, w.root)
+	base, err := loadBaseGuidance(s.owner.registry.instructionHome, w.root)
 	if err != nil {
 		return guidance{}, err
 	}
-	fmt.Fprintf(hash, "base:%x\n", sha256.Sum256([]byte(base)))
-	out.WriteString(base)
-	g.present = base != ""
+	fmt.Fprintf(hash, "base:%s\n", base.version)
+	out.WriteString(base.text)
+	g.present = base.present
 	nestedPresent := false
 	for _, dir := range dirs {
 		if err := ctx.Err(); err != nil {
@@ -186,7 +186,7 @@ func (s *Scope) inspect(ctx context.Context, name string, capability Capability,
 		return guidance{}, errors.New("combined scoped instructions exceed limit")
 	}
 	g.version = hex.EncodeToString(hash.Sum(nil))
-	g.initialMatch = base != "" && base == s.initial && !nestedPresent
+	g.initialMatch = base.text != "" && base.text == s.initial && !nestedPresent
 	g.text = out.String()
 	if !g.present {
 		g.text = "No AGENTS.md currently exists in this scope."

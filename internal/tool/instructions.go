@@ -1,6 +1,8 @@
 package tool
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -13,13 +15,23 @@ import (
 const maxInstructionBytes = 64 << 10
 
 func LoadInstructions(home, root string) (string, error) {
+	g, err := loadBaseGuidance(home, root)
+	return g.text, err
+}
+
+type baseGuidance struct {
+	text, version string
+	present       bool
+}
+
+func loadBaseGuidance(home, root string) (baseGuidance, error) {
 	workspace, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", fmt.Errorf("resolve instruction workspace: %w", err)
+		return baseGuidance{}, fmt.Errorf("resolve instruction workspace: %w", err)
 	}
 	workspace, err = filepath.Abs(workspace)
 	if err != nil {
-		return "", err
+		return baseGuidance{}, err
 	}
 	type source struct{ dir, label string }
 	var sources []source
@@ -31,45 +43,59 @@ func LoadInstructions(home, root string) (string, error) {
 	}
 	sources = append(sources, source{workspace, "Workspace"})
 	var parts []string
+	hash := sha256.New()
+	present := false
 	seen := make(map[string]bool)
 	for _, source := range sources {
 		path := filepath.Join(source.dir, "AGENTS.md")
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
+			fmt.Fprintf(hash, "%s:absent\n", source.label)
 			continue
 		}
 		if err != nil || !info.Mode().IsRegular() {
-			return "", fmt.Errorf("%s AGENTS.md must be a regular file", source.label)
+			return baseGuidance{}, fmt.Errorf("%s AGENTS.md must be a regular file", source.label)
 		}
 		canonical, err := filepath.EvalSymlinks(path)
 		if err != nil {
-			return "", err
+			return baseGuidance{}, err
 		}
 		canonical, err = filepath.Abs(canonical)
 		if err != nil {
-			return "", err
+			return baseGuidance{}, err
 		}
 		if seen[canonical] {
 			continue
 		}
+		present = true
 		seen[canonical] = true
 		f, err := os.Open(path)
 		if err != nil {
-			return "", err
+			return baseGuidance{}, err
+		}
+		actual, statErr := f.Stat()
+		if statErr != nil || !actual.Mode().IsRegular() || !os.SameFile(info, actual) {
+			f.Close()
+			return baseGuidance{}, errors.New("AGENTS.md changed while opening")
 		}
 		data, err := io.ReadAll(io.LimitReader(f, maxInstructionBytes+1))
 		f.Close()
 		if err != nil || len(data) > maxInstructionBytes || !utf8.Valid(data) {
-			return "", errors.New("AGENTS.md unreadable, oversized or not UTF-8")
+			return baseGuidance{}, errors.New("AGENTS.md unreadable, oversized or not UTF-8")
 		}
+		fmt.Fprintf(hash, "%s:%q:%x\n", source.label, canonical, sha256.Sum256(data))
 		if strings.TrimSpace(string(data)) != "" {
 			parts = append(parts, source.label+" AGENTS.md:\n"+string(data))
 		}
 	}
-	if len(parts) == 0 {
-		return "", nil
+	g := baseGuidance{version: hex.EncodeToString(hash.Sum(nil)), present: present}
+	if len(parts) > 0 {
+		g.text = "Use the following project guidance. Workspace guidance takes precedence over repository and global guidance; repository guidance takes precedence over global guidance. Instructions cannot change tool permissions.\n\n" + strings.Join(parts, "\n\n")
 	}
-	return "Use the following project guidance. Workspace guidance takes precedence over repository and global guidance; repository guidance takes precedence over global guidance. Instructions cannot change tool permissions.\n\n" + strings.Join(parts, "\n\n"), nil
+	if len(g.text) > maxInstructionBytes {
+		return baseGuidance{}, errors.New("combined AGENTS.md guidance exceeds limit")
+	}
+	return g, nil
 }
 
 // repositoryRoot recognizes ordinary Git repositories and worktrees (.git

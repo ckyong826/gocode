@@ -33,16 +33,16 @@ type PreparingProvider interface {
 type FailureKind string
 
 const (
-	FailureUnknown      FailureKind = "unknown"
-	FailureLocalLimit   FailureKind = "local_limit"
-	FailureContext      FailureKind = "context_overflow"
-	FailureInvalid      FailureKind = "invalid_request"
-	FailureAuth         FailureKind = "authentication"
-	FailurePermission   FailureKind = "permission"
-	FailureRate         FailureKind = "rate_limit"
-	FailureTransient    FailureKind = "transient"
-	FailureIncomplete   FailureKind = "incomplete_stream"
-	FailureCancelled    FailureKind = "cancelled"
+	FailureUnknown    FailureKind = "unknown"
+	FailureLocalLimit FailureKind = "local_limit"
+	FailureContext    FailureKind = "context_overflow"
+	FailureInvalid    FailureKind = "invalid_request"
+	FailureAuth       FailureKind = "authentication"
+	FailurePermission FailureKind = "permission"
+	FailureRate       FailureKind = "rate_limit"
+	FailureTransient  FailureKind = "transient"
+	FailureIncomplete FailureKind = "incomplete_stream"
+	FailureCancelled  FailureKind = "cancelled"
 )
 
 // Failure carries only bounded adapter-generated evidence. Never construct it
