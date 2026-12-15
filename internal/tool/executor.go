@@ -166,12 +166,22 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 	if message, changed := scope.deferIfUnseen(guidance); changed {
 		return failure(StatusFailed, FailureGuidance, message)
 	}
+	var precondition string
+	if permission == ask {
+		precondition, err = e.mutationPrecondition(ctx, call.Name, args)
+		if err != nil {
+			if ctx.Err() != nil {
+				return cancelled(ctx.Err())
+			}
+			return failure(StatusFailed, FailureOperation, "cannot verify mutation precondition")
+		}
+	}
 	switch permission {
 	case ask:
 		if e.approve == nil {
 			return failure(StatusDenied, FailurePermission, "permission denied: approval required")
 		}
-		approvalCtx := context.WithValue(ctx, approvalScopeKey{}, guidance.version)
+		approvalCtx := context.WithValue(ctx, approvalScopeKey{}, guidance.version+":"+precondition)
 		approved, err := e.approve(approvalCtx, call)
 		if err := ctx.Err(); err != nil {
 			return cancelled(err)
@@ -203,6 +213,15 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 	}
 	if latest.version != guidance.version || latest.key != guidance.key {
 		return failure(StatusFailed, FailureGuidance, "applicable guidance changed during approval; obtain fresh authorization")
+	}
+	if permission == ask {
+		current, err := e.mutationPrecondition(ctx, call.Name, args)
+		if err != nil || current != precondition {
+			if ctx.Err() != nil {
+				return cancelled(ctx.Err())
+			}
+			return failure(StatusFailed, FailureGuidance, "mutation target changed during approval; obtain fresh authorization")
+		}
 	}
 	if sink != nil {
 		ctx = context.WithValue(ctx, outputSinkKey{}, func(outputCtx context.Context, stream, text string) {

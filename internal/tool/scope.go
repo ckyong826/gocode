@@ -55,7 +55,7 @@ func (s *Scope) deferIfUnseen(g guidance) (string, bool) {
 	if version, ok := s.seen[g.key]; ok && version == g.version {
 		return "", false
 	}
-	if s.seen[g.key] == "" && s.pending[g.key] == "" && (!g.present || g.initialMatch) {
+	if s.seen[g.key] == "" && s.pending[g.key] == "" && ((!g.present && !strings.HasPrefix(s.initial, "Use the following project guidance.")) || g.initialMatch) {
 		s.seen[g.key] = g.version
 		return "", false
 	}
