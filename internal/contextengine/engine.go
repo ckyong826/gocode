@@ -98,7 +98,9 @@ type Engine struct {
 	backend                      provider.Provider
 	snapshot                     Snapshot
 	calibrated                   int64
-	calibrationBytes             int
+	calibrationBase              provider.Prepared
+	lastDispatched               provider.Prepared
+	usageObserved                bool
 	dispatchedRevision           uint64
 	allowRemoteCount             bool
 	countCalls                   int
@@ -123,11 +125,11 @@ func New(input Input, p provider.Provider) (*Engine, error) {
 	}
 	c := provider.Capabilities{}
 	cap := DefaultInputTokens
-	if pp, ok := p.(provider.PreparingProvider); ok {
+	if pp, ok := p.(provider.CapabilityProvider); ok {
 		c = pp.Capabilities()
-		if c.Window == 0 && c.Input == 0 {
-			cap = UnknownModelInputTokens
-		}
+	}
+	if c.Window == 0 && c.Input == 0 {
+		cap = UnknownModelInputTokens
 	}
 	if input.TokenCap > 0 {
 		cap = input.TokenCap
@@ -306,12 +308,16 @@ func (e *Engine) Prepare(ctx context.Context) (provider.Prepared, error) {
 	// BPE text, and is not an exact provider token count. The 256-token margin
 	// reserves framing not represented by the serialized request.
 	estimate := wire
-	if e.calibrated > 0 && wire >= e.calibrationBytes {
-		delta := int64(wire - e.calibrationBytes)
-		if e.calibrated > int64(e.budget.Hard) || delta > int64(e.budget.Hard)-e.calibrated {
-			estimate = max(estimate, e.budget.Hard+1)
-		} else {
-			estimate = max(estimate, int(e.calibrated+delta))
+	if e.calibrated > 0 && e.calibrationBase != nil {
+		if candidate, ok := prepared.(provider.AppendOnlyPrepared); ok {
+			if added, proven := candidate.AddedInputBytes(e.calibrationBase); proven && added >= 0 {
+				delta := int64(added)
+				if e.calibrated > int64(e.budget.Hard) || delta > int64(e.budget.Hard)-e.calibrated {
+					estimate = max(estimate, e.budget.Hard+1)
+				} else {
+					estimate = int(e.calibrated + delta)
+				}
+			}
 		}
 	}
 	// An exact count can refine a near-limit estimate. Failure retains the
@@ -331,7 +337,6 @@ func (e *Engine) Prepare(ctx context.Context) (provider.Prepared, error) {
 	if estimate > e.budget.Hard {
 		return nil, &Limit{Kind: "tokens", Used: estimate, Bound: e.budget.Hard}
 	}
-	e.calibrationBytes = wire
 	return &revisionPrepared{owner: e, revision: e.revision, inner: prepared}, nil
 }
 
@@ -352,6 +357,8 @@ func (p *revisionPrepared) Send(ctx context.Context) (provider.Stream, error) {
 	stream, err := p.inner.Send(ctx)
 	if err == nil && stream != nil {
 		p.owner.responsePending = true
+		p.owner.lastDispatched = p.inner
+		p.owner.usageObserved = false
 	}
 	return stream, err
 }
@@ -368,6 +375,13 @@ func (p *legacyPrepared) Send(ctx context.Context) (provider.Stream, error) {
 }
 
 func (e *Engine) Observe(u provider.Usage) {
+	// Only usage from a successfully dispatched current response may seed
+	// calibration. Preflight and duplicate observations cannot change it.
+	if !e.responsePending || e.usageObserved || e.lastDispatched == nil {
+		return
+	}
+	e.usageObserved = true
+	e.calibrationBase = nil
 	if !u.Known || !u.Valid() {
 		e.snapshot.Usage.Missing++
 		e.calibrated = 0
@@ -386,6 +400,9 @@ func (e *Engine) Observe(u provider.Usage) {
 	e.snapshot.Usage.Input = add(e.snapshot.Usage.Input, u.InputTokens)
 	e.snapshot.Usage.Output = add(e.snapshot.Usage.Output, u.OutputTokens)
 	e.calibrated = u.InputTokens
+	if u.InputTokens > 0 {
+		e.calibrationBase = e.lastDispatched
+	}
 }
 
 func Measure(req provider.CompletionRequest) (int, error) {

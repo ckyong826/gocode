@@ -31,9 +31,22 @@ type CountingPrepared interface {
 	Count(context.Context) (int, error)
 }
 
+// CapabilityProvider is independent of request preparation.
+type CapabilityProvider interface {
+	Capabilities() Capabilities
+}
+
+// AppendOnlyPrepared proves that a frozen request adds messages to an
+// identical previous wire input. The returned bound includes conservative
+// framing overhead. False requires full local estimation.
+type AppendOnlyPrepared interface {
+	Prepared
+	AddedInputBytes(previous Prepared) (int, bool)
+}
+
 type PreparingProvider interface {
 	Provider
-	Capabilities() Capabilities
+	CapabilityProvider
 	Prepare(CompletionRequest) (Prepared, error)
 }
 

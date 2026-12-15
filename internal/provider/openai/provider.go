@@ -124,6 +124,39 @@ type preparedRequest struct {
 }
 
 func (r *preparedRequest) WireBytes() int { return len(r.data) }
+
+// AddedInputBytes verifies the actual frozen wire request, not just a
+// normalized history length. All non-message fields and every prior message
+// must match, including tools, model settings and private reasoning.
+func (r *preparedRequest) AddedInputBytes(previous provider.Prepared) (int, bool) {
+	old, ok := previous.(*preparedRequest)
+	if !ok || old.owner != r.owner || len(r.data) < len(old.data) {
+		return 0, false
+	}
+	var before, after map[string]json.RawMessage
+	if json.Unmarshal(old.data, &before) != nil || json.Unmarshal(r.data, &after) != nil || len(before) != len(after) {
+		return 0, false
+	}
+	for key, value := range before {
+		if key != "messages" && !bytes.Equal(value, after[key]) {
+			return 0, false
+		}
+	}
+	var prefix, messages []json.RawMessage
+	if json.Unmarshal(before["messages"], &prefix) != nil || json.Unmarshal(after["messages"], &messages) != nil ||
+		len(prefix) == 0 || len(messages) < len(prefix) {
+		return 0, false
+	}
+	for i, message := range prefix {
+		if !bytes.Equal(message, messages[i]) {
+			return 0, false
+		}
+	}
+	// Charge every incremental wire byte plus 32 tokens per new message
+	// for hidden framing and token-boundary uncertainty. The engine also
+	// retains its fixed 256-token budget reserve.
+	return len(r.data) - len(old.data) + 32*(len(messages)-len(prefix)), true
+}
 func (r *preparedRequest) Send(ctx context.Context) (provider.Stream, error) {
 	if r.sent {
 		return nil, errors.New("prepared request already dispatched")

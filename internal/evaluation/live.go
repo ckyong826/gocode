@@ -51,7 +51,7 @@ func (g *SpendGate) Stream(ctx context.Context, req provider.CompletionRequest) 
 // Preserve the underlying adapter's exact preparation and model capabilities.
 // The spending reservation happens only at dispatch, not diagnostic preflight.
 func (g *SpendGate) Capabilities() provider.Capabilities {
-	if p, ok := g.Provider.(provider.PreparingProvider); ok {
+	if p, ok := g.Provider.(provider.CapabilityProvider); ok {
 		caps := p.Capabilities()
 		// This wrapper does not expose a separately reserved remote counter.
 		caps.CanCount = false
@@ -63,11 +63,22 @@ func (g *SpendGate) Capabilities() provider.Capabilities {
 type spendPrepared struct {
 	gate  *SpendGate
 	bytes int
+	inner provider.Prepared
 	send  func(context.Context) (provider.Stream, error)
 	sent  bool
 }
 
 func (p *spendPrepared) WireBytes() int { return p.bytes }
+func (p *spendPrepared) AddedInputBytes(previous provider.Prepared) (int, bool) {
+	old, ok := previous.(*spendPrepared)
+	if !ok || old.gate != p.gate {
+		return 0, false
+	}
+	if current, ok := p.inner.(provider.AppendOnlyPrepared); ok && old.inner != nil {
+		return current.AddedInputBytes(old.inner)
+	}
+	return 0, false
+}
 func (p *spendPrepared) Send(ctx context.Context) (provider.Stream, error) {
 	if p.sent {
 		return nil, errors.New("prepared evaluation request already dispatched")
@@ -91,7 +102,7 @@ func (g *SpendGate) Prepare(req provider.CompletionRequest) (provider.Prepared, 
 		if prepared == nil {
 			return nil, errors.New("evaluation adapter returned no prepared request")
 		}
-		return &spendPrepared{gate: g, bytes: prepared.WireBytes(), send: prepared.Send}, nil
+		return &spendPrepared{gate: g, bytes: prepared.WireBytes(), inner: prepared, send: prepared.Send}, nil
 	}
 	// Legacy scripted adapters have no wire format; freeze a normalized copy.
 	data, err := json.Marshal(req)
