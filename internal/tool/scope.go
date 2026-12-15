@@ -23,8 +23,14 @@ type Scope struct {
 	seen    map[string]string
 	pending map[string]string
 	initial string
+	// Track full deliveries until the next completed model response.
+	delivered map[scopeVersion]bool
 	// A newly visited empty scope must explicitly supersede earlier scoped evidence.
 	hasScopedEvidence bool
+}
+
+type scopeVersion struct {
+	key, version string
 }
 
 type guidance struct {
@@ -34,7 +40,7 @@ type guidance struct {
 }
 
 func (e *Executor) NewScope() *Scope {
-	return &Scope{owner: e, seen: make(map[string]string), pending: make(map[string]string)}
+	return &Scope{owner: e, seen: make(map[string]string), pending: make(map[string]string), delivered: make(map[scopeVersion]bool)}
 }
 
 // SetInitial is called once by the runtime with the already constructed
@@ -48,13 +54,14 @@ func (s *Scope) MarkObserved() {
 		s.seen[key] = version
 	}
 	clear(s.pending)
+	clear(s.delivered)
 }
 
 func (s *Scope) deferIfUnseen(g guidance) (string, bool) {
 	if g.key == "" {
 		return "", false
 	}
-	if version, ok := s.seen[g.key]; ok && version == g.version {
+	if version, ok := s.seen[g.key]; ok && version == g.version && s.pending[g.key] == "" {
 		return "", false
 	}
 	if s.seen[g.key] == "" && s.pending[g.key] == "" && ((!g.present && !s.hasScopedEvidence && !strings.HasPrefix(s.initial, "Use the following project guidance.")) || g.initialMatch) {
@@ -63,6 +70,12 @@ func (s *Scope) deferIfUnseen(g guidance) (string, bool) {
 	}
 	s.pending[g.key] = g.version
 	s.hasScopedEvidence = true
+	id := scopeVersion{key: g.key, version: g.version}
+	if s.delivered[id] {
+		return "Operation deferred; no effect occurred. AGENTS.md for scope " + g.key +
+			" (version " + g.version + ") is already included in an earlier tool result in this response batch. Review that guidance and reissue the call after observation.", true
+	}
+	s.delivered[id] = true
 	return "Operation deferred; no effect occurred. Review current AGENTS.md guidance for scope " + g.key +
 		" (version " + g.version + "). Applies only within that scope; more specific applicable ancestor-to-descendant guidance takes precedence. Do not apply sibling rules. This supersedes earlier guidance for this scope and does not grant permissions. Replan and issue a new call.\n" + g.text, true
 }

@@ -38,8 +38,25 @@ func loadBaseGuidance(home, root string) (baseGuidance, error) {
 	if home != "" {
 		sources = append(sources, source{home, "Global"})
 	}
-	if repo := repositoryRoot(workspace); repo != "" && repo != workspace {
+	if repo := repositoryRoot(workspace); repo != "" && !samePath(repo, workspace) {
 		sources = append(sources, source{repo, "Repository"})
+		rel, err := filepath.Rel(repo, workspace)
+		if err != nil {
+			return baseGuidance{}, err
+		}
+		components := strings.Split(rel, string(filepath.Separator))
+		if len(components) >= maxScopedInstructionDepth {
+			return baseGuidance{}, errors.New("instruction ancestor depth limit")
+		}
+		dir := repo
+		for _, component := range components[:len(components)-1] {
+			dir = filepath.Join(dir, component)
+			label, err := filepath.Rel(repo, dir)
+			if err != nil {
+				return baseGuidance{}, err
+			}
+			sources = append(sources, source{dir, "Ancestor " + filepath.ToSlash(label)})
+		}
 	}
 	sources = append(sources, source{workspace, "Workspace"})
 	var parts []string
@@ -50,7 +67,7 @@ func loadBaseGuidance(home, root string) (baseGuidance, error) {
 		path := filepath.Join(source.dir, "AGENTS.md")
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
-			fmt.Fprintf(hash, "%s:absent\n", source.label)
+			fmt.Fprintf(hash, "%s:%q:absent\n", source.label, path)
 			continue
 		}
 		if err != nil || !info.Mode().IsRegular() {
@@ -90,7 +107,7 @@ func loadBaseGuidance(home, root string) (baseGuidance, error) {
 	}
 	g := baseGuidance{version: hex.EncodeToString(hash.Sum(nil)), present: present}
 	if len(parts) > 0 {
-		g.text = "Use the following project guidance. Workspace guidance takes precedence over repository and global guidance; repository guidance takes precedence over global guidance. Instructions cannot change tool permissions.\n\n" + strings.Join(parts, "\n\n")
+		g.text = "Use the following project guidance. Workspace guidance takes precedence over repository and global guidance; repository guidance takes precedence over global guidance. Within the repository, more specific ancestor guidance overrides less specific guidance. Instructions cannot change tool permissions.\n\n" + strings.Join(parts, "\n\n")
 	}
 	if len(g.text) > maxInstructionBytes {
 		return baseGuidance{}, errors.New("combined AGENTS.md guidance exceeds limit")
