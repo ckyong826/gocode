@@ -78,6 +78,10 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 		return err
 	}
 	used := 0
+	var scope *tool.Scope
+	if a.executor != nil {
+		scope = a.executor.NewScope()
+	}
 	for turn := 0; turn < a.limits.MaxModelTurns; turn++ {
 		modelTurn := uint64(turn + 1)
 		if err := ctx.Err(); err != nil {
@@ -128,6 +132,9 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 			emit(AgentEvent{Type: ModelUsage, Usage: response.Usage})
 		}
 		engine.Observe(response.Usage)
+		if scope != nil {
+			scope.MarkObserved()
+		}
 		if response.FinishReason == provider.FinishStop {
 			if err := engine.AppendAssistant(response.Message, response.FinishReason); err != nil {
 				return err
@@ -185,7 +192,7 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 					sink(outputCtx, AgentEvent{Type: ToolOutputDelta, Output: delta})
 				}
 			}
-			result, err := a.executor.ExecuteWithOutput(ctx, call, output)
+			result, err := a.executor.ExecuteScoped(ctx, call, output, scope)
 			traceErr := recordTrace(recorder, trace.Event{
 				Type: trace.ToolCompleted, Turn: modelTurn, CallID: traceID,
 				Status: trace.Status(result.Status), ExitCode: result.ExitCode,

@@ -96,6 +96,15 @@ type outputSinkKey struct{}
 // ExecuteWithOutput uses the same authorization and execution pipeline.
 // The sink is serialized and must honor its supplied cancellation context.
 func (e *Executor) ExecuteWithOutput(ctx context.Context, call provider.ToolCall, sink func(context.Context, OutputDelta)) (Outcome, error) {
+	return e.ExecuteScoped(ctx, call, sink, e.NewScope())
+}
+
+// ExecuteScoped is the same permission pipeline with run-local guidance state.
+// The caller advances the observed state only after the next model response.
+func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, sink func(context.Context, OutputDelta), scope *Scope) (Outcome, error) {
+	if scope == nil || scope.owner != e {
+		return Outcome{}, errors.New("invalid instruction scope owner")
+	}
 	failure := func(status Status, kind Failure, message string) (Outcome, error) {
 		return Outcome{CallID: call.ID, Status: status, Failure: kind, Content: message}, nil
 	}
@@ -129,9 +138,25 @@ func (e *Executor) ExecuteWithOutput(ctx context.Context, call provider.ToolCall
 	if op == nil {
 		return Outcome{CallID: call.ID, Status: StatusFailed, Failure: FailurePreparation}, errors.New("tool returned no operation")
 	}
-	switch e.decision(entry.capability) {
-	case deny:
+	permission := e.decision(entry.capability)
+	if permission == deny {
 		return failure(StatusDenied, FailurePermission, "permission denied")
+	}
+	// Preserve safe no-approver denial even if guidance is present.
+	if permission == ask && e.approve == nil {
+		return failure(StatusDenied, FailurePermission, "permission denied: approval required")
+	}
+	guidance, err := scope.inspect(ctx, call.Name, entry.capability, args)
+	if err != nil {
+		if ctx.Err() != nil {
+			return cancelled(ctx.Err())
+		}
+		return failure(StatusFailed, FailureGuidance, "applicable AGENTS.md unavailable; operation deferred")
+	}
+	if message, changed := scope.deferIfUnseen(guidance); changed {
+		return failure(StatusFailed, FailureGuidance, message)
+	}
+	switch permission {
 	case ask:
 		if e.approve == nil {
 			return failure(StatusDenied, FailurePermission, "permission denied: approval required")
@@ -152,6 +177,21 @@ func (e *Executor) ExecuteWithOutput(ctx context.Context, call provider.ToolCall
 	}
 	if err := ctx.Err(); err != nil {
 		return cancelled(err)
+	}
+	// Re-resolve all applicable sources, including previously absent ones,
+	// immediately after approval and before the operation can have effects.
+	latest, err := scope.inspect(ctx, call.Name, entry.capability, args)
+	if err != nil {
+		if ctx.Err() != nil {
+			return cancelled(ctx.Err())
+		}
+		return failure(StatusFailed, FailureGuidance, "applicable AGENTS.md unavailable after approval; operation deferred")
+	}
+	if message, changed := scope.deferIfUnseen(latest); changed {
+		return failure(StatusFailed, FailureGuidance, message)
+	}
+	if latest.version != guidance.version || latest.key != guidance.key {
+		return failure(StatusFailed, FailureGuidance, "applicable guidance changed during approval; obtain fresh authorization")
 	}
 	if sink != nil {
 		ctx = context.WithValue(ctx, outputSinkKey{}, func(outputCtx context.Context, stream, text string) {

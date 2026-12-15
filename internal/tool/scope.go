@@ -1,0 +1,164 @@
+package tool
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+)
+
+const maxScopedInstructionBytes = 64 << 10
+const maxScopedInstructionDepth = 64
+
+// Scope belongs to one run and one executor. Guidance is evidence, not
+// permission. Pending versions become observed only after a model response.
+type Scope struct {
+	owner    *Executor
+	seen     map[string]string
+	pending  map[string]string
+}
+
+type guidance struct {
+	key, version, text string
+	present            bool
+}
+
+func (e *Executor) NewScope() *Scope {
+	return &Scope{owner: e, seen: make(map[string]string), pending: make(map[string]string)}
+}
+
+func (s *Scope) MarkObserved() {
+	for key, version := range s.pending {
+		s.seen[key] = version
+	}
+	clear(s.pending)
+}
+
+func (s *Scope) deferIfUnseen(g guidance) (string, bool) {
+	if g.key == "" {
+		return "", false
+	}
+	if version, ok := s.seen[g.key]; ok && version == g.version {
+		return "", false
+	}
+	if !g.present && s.seen[g.key] == "" && s.pending[g.key] == "" {
+		return "", false
+	}
+	s.pending[g.key] = g.version
+	return "Operation deferred; no effect occurred. Review current AGENTS.md guidance for scope " + g.key +
+		" (version " + g.version + "). Applies only within that scope, supersedes earlier guidance for it, and does not grant permissions. Replan and issue a new call.\n" + g.text, true
+}
+
+func (s *Scope) inspect(ctx context.Context, name string, capability Capability, args Arguments) (guidance, error) {
+	w := s.owner.registry.workspace
+	if w == nil || capability == CapabilityShell {
+		// Arbitrary shell targets are not determinable. Existing shell policy
+		// still applies; native path checks never imply a process sandbox.
+		return guidance{}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return guidance{}, err
+	}
+	var target string
+	var err error
+	switch name {
+	case "read", "write", "edit":
+		path, e := pathArg(args)
+		if e != nil {
+			return guidance{}, e
+		}
+		target, _, err = w.resolve(path, name == "write")
+		if err == nil {
+			target = filepath.Dir(target)
+		}
+	case "list", "search":
+		path, e := directoryArg(args)
+		if e != nil {
+			return guidance{}, e
+		}
+		target, _, err = w.resolvePath(path, false, true)
+	default:
+		return guidance{}, nil
+	}
+	if err != nil {
+		// Invalid native paths must not grant additional instruction reads.
+		// The existing native operation will report its usual path error.
+		return guidance{}, nil
+	}
+	rel, err := filepath.Rel(w.root, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return guidance{}, errWorkspace
+	}
+	dirs := []string{w.root}
+	if rel != "." {
+		current := w.root
+		for _, part := range strings.Split(rel, string(filepath.Separator)) {
+			current = filepath.Join(current, part)
+			dirs = append(dirs, current)
+		}
+	}
+	if len(dirs) > maxScopedInstructionDepth {
+		return guidance{}, errors.New("instruction scope depth limit")
+	}
+	g := guidance{key: filepath.ToSlash(rel)}
+	hash := sha256.New()
+	var out strings.Builder
+	for _, dir := range dirs {
+		if err := ctx.Err(); err != nil {
+			return guidance{}, err
+		}
+		path := filepath.Join(dir, "AGENTS.md")
+		label, err := filepath.Rel(w.root, path)
+		if err != nil {
+			return guidance{}, err
+		}
+		label = filepath.ToSlash(label)
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			fmt.Fprintf(hash, "%q:absent\n", label)
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return guidance{}, errors.New("AGENTS.md must be a regular file")
+		}
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil || !samePath(resolved, path) {
+			return guidance{}, errWorkspace
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return guidance{}, err
+		}
+		actual, statErr := f.Stat()
+		if statErr != nil || !os.SameFile(info, actual) {
+			f.Close()
+			return guidance{}, errWorkspace
+		}
+		data, readErr := io.ReadAll(io.LimitReader(f, maxScopedInstructionBytes+1))
+		closeErr := f.Close()
+		if readErr != nil || closeErr != nil || len(data) > maxScopedInstructionBytes || !utf8.Valid(data) {
+			return guidance{}, errors.New("AGENTS.md unreadable, oversized or not UTF-8")
+		}
+		g.present = true
+		digest := sha256.Sum256(data)
+		fmt.Fprintf(hash, "%q:%x\n", label, digest)
+		heading := fmt.Sprintf("\n%s (ancestor to descendant):\n", label)
+		if out.Len()+len(heading)+len(data) > maxScopedInstructionBytes {
+			return guidance{}, errors.New("combined scoped instructions exceed limit")
+		}
+		out.WriteString(heading)
+		out.Write(data)
+	}
+	g.version = hex.EncodeToString(hash.Sum(nil))
+	g.text = out.String()
+	if !g.present {
+		g.text = "No AGENTS.md currently exists in this scope."
+	}
+	return g, ctx.Err()
+}

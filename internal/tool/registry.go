@@ -26,6 +26,7 @@ var toolNamePattern = regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
 type Registry struct {
 	byName      map[string]registration
 	definitions []provider.ToolDefinition
+	workspace   *workspace
 }
 
 type registration struct {

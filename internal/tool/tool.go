@@ -48,6 +48,7 @@ const (
 	FailureArguments   Failure = "invalid_arguments"
 	FailurePreparation Failure = "preparation_failed"
 	FailurePermission  Failure = "permission_denied"
+	FailureGuidance    Failure = "guidance_changed"
 	FailureOperation   Failure = "operation_failed"
 	FailureLaunch      Failure = "launch_failed"
 	FailureExit        Failure = "nonzero_exit"
