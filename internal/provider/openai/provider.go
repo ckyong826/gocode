@@ -4,8 +4,10 @@ package openai
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net"
 	"net/http"
@@ -172,7 +174,19 @@ func (p *Provider) send(ctx context.Context, data []byte) (provider.Stream, erro
 		return nil, &provider.Failure{Kind: provider.FailureTransient, Message: "model HTTP request failed"}
 	}
 	if resp.StatusCode != http.StatusOK {
+		// Only a recognized machine-readable code confirms context overflow.
+		// Never expose arbitrary provider error bodies or their messages.
+		var detail struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
 		resp.Body.Close()
+		if (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity) &&
+			json.Unmarshal(data, &detail) == nil && detail.Error.Code == "context_length_exceeded" {
+			return nil, &provider.Failure{Kind: provider.FailureContext, Message: "provider confirmed context overflow"}
+		}
 		if resp.StatusCode == http.StatusTooManyRequests {
 			value := strings.TrimSpace(resp.Header.Get("Retry-After"))
 			if seconds, err := strconv.ParseUint(value, 10, 64); err == nil {

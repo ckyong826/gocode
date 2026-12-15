@@ -84,18 +84,19 @@ type UsageTotals struct {
 // Engine is a single-owner run-local projection. Legacy session persistence
 // remains authoritative for completed history; no in-turn replay is enabled.
 type Engine struct {
-	request          provider.CompletionRequest
-	prefix,          turnStart, byteLimit int
-	turn,            revision uint64
-	pending          []string
-	closed           bool
-	sizer            Sizer
-	budget           Budget
-	caps             provider.Capabilities
-	backend          provider.Provider
-	snapshot         Snapshot
-	calibrated       int64
-	calibrationBytes int
+	request                      provider.CompletionRequest
+	prefix, turnStart, byteLimit int
+	turn, revision               uint64
+	pending                      []string
+	closed                       bool
+	sizer                        Sizer
+	budget                       Budget
+	caps                         provider.Capabilities
+	backend                      provider.Provider
+	snapshot                     Snapshot
+	calibrated                   int64
+	calibrationBytes             int
+	dispatchedRevision           uint64
 }
 
 // New validates completed history before opening a real user turn. Internal
@@ -104,7 +105,7 @@ func New(input Input, p provider.Provider) (*Engine, error) {
 	if err := protocol.ValidateHistory(input.History); err != nil {
 		return nil, err
 	}
-	if input.MaxBytes < 0 || input.MaxBytes > DefaultBytes || input.TokenCap < 0 {
+	if input.MaxBytes < 0 || input.MaxBytes > DefaultBytes || input.TokenCap < 0 || input.TokenCap > DefaultBytes {
 		return nil, errors.New("invalid context limits")
 	}
 	maxBytes := input.MaxBytes
@@ -220,7 +221,7 @@ func (e *Engine) Prepare(ctx context.Context) (provider.Prepared, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if e.closed || len(e.pending) != 0 || e.turnStart >= len(e.request.Messages) {
+	if e.closed || len(e.pending) != 0 || e.turnStart >= len(e.request.Messages) || e.dispatchedRevision == e.revision {
 		return nil, errors.New("unsafe logical turn boundary")
 	}
 	n, err := e.Bytes()
@@ -228,6 +229,7 @@ func (e *Engine) Prepare(ctx context.Context) (provider.Prepared, error) {
 		return nil, err
 	}
 	e.snapshot.LogicalTurn, e.snapshot.Revision = e.turn, e.revision
+	e.snapshot.Tokens = 0
 	e.snapshot.Messages, e.snapshot.Bytes, e.snapshot.Budget = len(e.request.Messages), n, e.budget
 	if n > e.byteLimit {
 		return nil, &Limit{Kind: "bytes", Used: n, Bound: e.byteLimit}
@@ -281,10 +283,11 @@ type revisionPrepared struct {
 
 func (p *revisionPrepared) WireBytes() int { return p.inner.WireBytes() }
 func (p *revisionPrepared) Send(ctx context.Context) (provider.Stream, error) {
-	if p.sent || p.owner.revision != p.revision {
+	if p.sent || p.owner.revision != p.revision || p.owner.dispatchedRevision == p.revision {
 		return nil, errors.New("stale or already dispatched request")
 	}
 	p.sent = true
+	p.owner.dispatchedRevision = p.revision
 	return p.inner.Send(ctx)
 }
 

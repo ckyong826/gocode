@@ -84,9 +84,19 @@ func encodeRequest(dialect Dialect, model string, maxCompletionTokens int, req p
 	}
 	wire.StreamOptions.IncludeUsage = true
 	lastUser := -1
+	toolTurn := false
 	for i, m := range req.Messages {
 		if m.Role == provider.RoleUser {
+			if thinking && toolTurn {
+				return nil, errors.New("synthetic user message cannot close an unfinished reasoning turn")
+			}
 			lastUser = i
+		}
+		if m.Role == provider.RoleAssistant {
+			toolTurn = false
+			for _, b := range m.Content {
+				toolTurn = toolTurn || b.Kind == provider.ContentToolCall
+			}
 		}
 	}
 	for i, m := range req.Messages {
