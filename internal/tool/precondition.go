@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"unicode/utf8"
 )
 
 type mutationSnapshot struct {
@@ -26,6 +29,17 @@ func (s mutationSnapshot) matches(other mutationSnapshot) bool {
 		sameIdentity(s.target, other.target) && sameIdentity(s.parent, other.parent)
 }
 
+// Capture identity from an open handle, not lazy path-backed stat metadata.
+// In particular, Windows path-based FileInfo may resolve file IDs later.
+func stableInfo(path string) (os.FileInfo, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Stat()
+}
+
 // Bind native approval to content, existence, permissions and file identities.
 func (e *Executor) mutationPrecondition(ctx context.Context, name string, args Arguments) (mutationSnapshot, error) {
 	w := e.registry.workspace
@@ -40,23 +54,33 @@ func (e *Executor) mutationPrecondition(ctx context.Context, name string, args A
 	if err != nil {
 		return mutationSnapshot{}, err
 	}
-	parent, err := os.Lstat(filepath.Dir(resolved))
+	parent, err := stableInfo(filepath.Dir(resolved))
 	if err != nil || !parent.IsDir() {
 		return mutationSnapshot{}, errWorkspace
 	}
 	s := mutationSnapshot{fingerprint: "absent", target: info, parent: parent}
 	if info != nil {
-		data, err := w.read(ctx, path)
+		f, err := os.Open(resolved)
 		if err != nil {
-			return mutationSnapshot{}, err
+			return mutationSnapshot{}, errWorkspace
 		}
-		s.fingerprint = fmt.Sprintf("present:%x:%d", sha256.Sum256([]byte(data)), info.Mode().Perm())
+		defer f.Close()
+		actual, err := f.Stat()
+		if err != nil || !actual.Mode().IsRegular() || !sameIdentity(info, actual) {
+			return mutationSnapshot{}, errWorkspace
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
+		if err != nil || len(data) > maxFileBytes || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
+			return mutationSnapshot{}, errWorkspace
+		}
+		s.target = actual
+		s.fingerprint = fmt.Sprintf("present:%x:%d", sha256.Sum256(data), actual.Mode().Perm())
 	}
 	_, latest, err := w.resolve(path, name == "write")
-	if err != nil || !sameIdentity(info, latest) || (info != nil && info.Mode() != latest.Mode()) {
+	if err != nil || !sameIdentity(s.target, latest) || (s.target != nil && s.target.Mode() != latest.Mode()) {
 		return mutationSnapshot{}, errWorkspace
 	}
-	currentParent, err := os.Lstat(filepath.Dir(resolved))
+	currentParent, err := stableInfo(filepath.Dir(resolved))
 	if err != nil || !sameIdentity(parent, currentParent) {
 		return mutationSnapshot{}, errWorkspace
 	}
