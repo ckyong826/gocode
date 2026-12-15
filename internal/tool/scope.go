@@ -98,9 +98,9 @@ func (s *Scope) inspect(ctx context.Context, name string, capability Capability,
 		return guidance{}, nil
 	}
 	if err != nil {
-		// Invalid native paths must not grant additional instruction reads.
-		// The existing native operation will report its usual path error.
-		return guidance{}, nil
+		// Do not allow an unresolved target to become a valid mutation
+		// after the scope check. Fail closed before any operation.
+		return guidance{}, errWorkspace
 	}
 	rel, err := filepath.Rel(w.root, target)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -131,6 +131,10 @@ func (s *Scope) inspect(ctx context.Context, name string, capability Capability,
 	g.present = base.present
 	nestedPresent := false
 	for _, dir := range dirs {
+		// The base loader already checked and hashed the root file.
+		if samePath(dir, w.root) {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return guidance{}, err
 		}
@@ -170,11 +174,6 @@ func (s *Scope) inspect(ctx context.Context, name string, capability Capability,
 		nestedPresent = nestedPresent || !samePath(dir, w.root)
 		digest := sha256.Sum256(data)
 		fmt.Fprintf(hash, "%q:%x\n", label, digest)
-		// Root guidance is already represented by the base loader; hash its
-		// presence and content independently, even if the file is empty.
-		if samePath(dir, w.root) {
-			continue
-		}
 		heading := fmt.Sprintf("\n%s (ancestor to descendant):\n", label)
 		if out.Len()+len(heading)+len(data) > maxScopedInstructionBytes {
 			return guidance{}, errors.New("combined scoped instructions exceed limit")

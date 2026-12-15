@@ -58,12 +58,13 @@ type Limit struct {
 func (e *Limit) Error() string { return "context admission limit: " + e.Kind }
 
 type Input struct {
-	History      []provider.Message
-	Instructions string
-	Prompt       string
-	Tools        []provider.ToolDefinition
-	MaxBytes     int
-	TokenCap     int
+	History          []provider.Message
+	Instructions     string
+	Prompt           string
+	Tools            []provider.ToolDefinition
+	MaxBytes         int
+	TokenCap         int
+	AllowRemoteCount bool
 }
 
 type Snapshot struct {
@@ -97,6 +98,8 @@ type Engine struct {
 	calibrated                   int64
 	calibrationBytes             int
 	dispatchedRevision           uint64
+	allowRemoteCount             bool
+	countCalls                   int
 }
 
 // New validates completed history before opening a real user turn. Internal
@@ -127,7 +130,7 @@ func New(input Input, p provider.Provider) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &Engine{request: Build(input, true), byteLimit: maxBytes, budget: b, caps: c, backend: p, turn: 1, revision: 1}
+	e := &Engine{request: Build(input, true), byteLimit: maxBytes, budget: b, caps: c, backend: p, turn: 1, revision: 1, allowRemoteCount: input.AllowRemoteCount}
 	if input.Instructions != "" {
 		e.prefix = 1
 	}
@@ -264,6 +267,19 @@ func (e *Engine) Prepare(ctx context.Context) (provider.Prepared, error) {
 			estimate = max(estimate, e.budget.Hard+1)
 		} else {
 			estimate = max(estimate, int(e.calibrated+delta))
+		}
+	}
+	// An exact count can refine a near-limit estimate. Failure retains the
+	// conservative local estimate, never an optimistic default.
+	if e.allowRemoteCount && e.caps.CanCount && estimate >= e.budget.Pressure && e.countCalls < 32 {
+		if counter, ok := prepared.(provider.CountingPrepared); ok {
+			e.countCalls++
+			if count, err := counter.Count(ctx); err == nil && count > 0 {
+				estimate = count
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 		}
 	}
 	e.snapshot.Tokens = estimate

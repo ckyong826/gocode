@@ -24,6 +24,13 @@ type Prepared interface {
 	Send(context.Context) (Stream, error)
 }
 
+// CountingPrepared is optional and must count the same frozen input that Send
+// will use. The runtime never calls it without explicit opt-in.
+type CountingPrepared interface {
+	Prepared
+	Count(context.Context) (int, error)
+}
+
 type PreparingProvider interface {
 	Provider
 	Capabilities() Capabilities

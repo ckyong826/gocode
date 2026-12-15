@@ -16,6 +16,7 @@ type ConversationInput struct {
 	Prompt           string
 	MaxContextBytes  int
 	MaxContextTokens int // Zero uses the conservative model profile.
+	AllowRemoteCount bool // Opt-in to a provider count endpoint.
 }
 
 type ConversationResult struct {
@@ -57,7 +58,7 @@ func (a *Agent) contextInput(input ConversationInput) contextengine.Input {
 	if a.executor != nil {
 		tools = a.executor.Definitions()
 	}
-	return contextengine.Input{History: input.History, Instructions: input.Instructions, Prompt: input.Prompt, Tools: tools, MaxBytes: input.MaxContextBytes, TokenCap: input.MaxContextTokens}
+	return contextengine.Input{History: input.History, Instructions: input.Instructions, Prompt: input.Prompt, Tools: tools, MaxBytes: input.MaxContextBytes, TokenCap: input.MaxContextTokens, AllowRemoteCount: input.AllowRemoteCount}
 }
 
 // Keep existing parity benchmarks on the production sizing implementation.

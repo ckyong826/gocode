@@ -158,6 +158,9 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 		if ctx.Err() != nil {
 			return cancelled(ctx.Err())
 		}
+		if errors.Is(err, errWorkspace) {
+			return failure(StatusFailed, FailureOperation, errWorkspace.Error())
+		}
 		return failure(StatusFailed, FailureGuidance, "applicable AGENTS.md unavailable; operation deferred")
 	}
 	if message, changed := scope.deferIfUnseen(guidance); changed {
