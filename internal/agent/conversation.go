@@ -16,7 +16,7 @@ type ConversationInput struct {
 	Instructions     string
 	Prompt           string
 	MaxContextBytes  int
-	MaxContextTokens int // Zero uses the conservative model profile.
+	MaxContextTokens int  // Zero uses the conservative model profile.
 	AllowRemoteCount bool // Opt-in to a provider count endpoint.
 }
 
