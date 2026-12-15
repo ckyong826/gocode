@@ -92,6 +92,13 @@ type OutputDelta struct {
 }
 
 type outputSinkKey struct{}
+type approvalScopeKey struct{}
+
+// ApprovalScope is a version identity, not an authorization decision.
+func ApprovalScope(ctx context.Context) string {
+	value, _ := ctx.Value(approvalScopeKey{}).(string)
+	return value
+}
 
 // ExecuteWithOutput uses the same authorization and execution pipeline.
 // The sink is serialized and must honor its supplied cancellation context.
@@ -161,7 +168,8 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 		if e.approve == nil {
 			return failure(StatusDenied, FailurePermission, "permission denied: approval required")
 		}
-		approved, err := e.approve(ctx, call)
+		approvalCtx := context.WithValue(ctx, approvalScopeKey{}, guidance.version)
+		approved, err := e.approve(approvalCtx, call)
 		if err := ctx.Err(); err != nil {
 			return cancelled(err)
 		}

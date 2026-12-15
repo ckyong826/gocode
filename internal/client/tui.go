@@ -209,7 +209,7 @@ func (m *terminalModel) applyClientEvent(ev clientEvent) {
 			return
 		}
 		request := ev.approval
-		if id, ok := grantIdentity(request.Call); ok && m.sessionGrants[id] && request.Respond(true) {
+		if id, ok := request.grantIdentity(); ok && m.sessionGrants[id] && request.Respond(true) {
 			m.activity = "Approved for this session"
 			m.transcript.updateTool(request.Call.ID, func(x *toolDisplay) { x.status = "session approved" })
 			return
@@ -692,7 +692,7 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.approvalChoice = "reason"
 				return m, nil
 			case "s", "4":
-				if _, ok := grantIdentity(m.approval.Call); ok && m.approvalPage == m.approvalPages()-1 {
+				if _, ok := m.approval.grantIdentity(); ok && m.approvalPage == m.approvalPages()-1 {
 					m.approvalChoice = "s"
 				}
 				return m, nil
@@ -717,7 +717,7 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					accepted := m.approval.Respond(key != "n")
 					if accepted {
 						if key == "s" {
-							if identity, ok := grantIdentity(m.approval.Call); ok {
+							if identity, ok := m.approval.grantIdentity(); ok {
 								if m.sessionGrants == nil {
 									m.sessionGrants = make(map[[32]byte]bool)
 								}
@@ -1049,7 +1049,7 @@ func (m *terminalModel) approvalChoices(width int, reviewed bool) []string {
 	}
 	first := choice("y", allow, reviewed) + "  " + choice("n", deny, true)
 	second := choice("reason", feedback, true)
-	if _, ok := grantIdentity(m.approval.Call); ok {
+	if _, ok := m.approval.grantIdentity(); ok {
 		second += "  " + choice("s", repeat, reviewed)
 	}
 	return []string{ansi.Truncate(first, width, "…"), ansi.Truncate(second, width, "…")}
@@ -1313,6 +1313,16 @@ func (m *terminalModel) printScrollback(out io.Writer) error {
 // matches uniquely and rechecks file content before replacement. A whole-file
 // write has no old-content precondition, so it always needs fresh approval in
 // default mode, even when its arguments match an earlier approved write.
+// Session grants are bound to the exact arguments and observed guidance
+// version. A new instruction version always requires a new authorization.
+func (r *approvalRequest) grantIdentity() ([32]byte, bool) {
+	id, ok := grantIdentity(r.Call)
+	if !ok || r.guidance == "" {
+		return id, ok
+	}
+	return sha256.Sum256(append(id[:], []byte(r.guidance)...)), true
+}
+
 func grantIdentity(call provider.ToolCall) ([32]byte, bool) {
 	if call.Name != "edit" {
 		return [32]byte{}, false

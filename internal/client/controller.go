@@ -35,6 +35,7 @@ type runResult struct {
 
 type approvalRequest struct {
 	Call     provider.ToolCall
+	guidance string
 	ctx      context.Context
 	reason   string
 	reply    chan bool
@@ -110,7 +111,7 @@ func (r *runHandle) send(ctx context.Context, e clientEvent) bool {
 func (r *runHandle) approve(ctx context.Context, call provider.ToolCall) (bool, error) {
 	requestCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	request := &approvalRequest{Call: call, ctx: requestCtx, reply: make(chan bool, 1)}
+	request := &approvalRequest{Call: call, guidance: tool.ApprovalScope(ctx), ctx: requestCtx, reply: make(chan bool, 1)}
 	if !r.send(requestCtx, clientEvent{approval: request}) {
 		return false, requestCtx.Err()
 	}

@@ -22,15 +22,23 @@ type Scope struct {
 	owner   *Executor
 	seen    map[string]string
 	pending map[string]string
+	initial string
 }
 
 type guidance struct {
 	key, version, text string
 	present            bool
+	initialMatch       bool
 }
 
 func (e *Executor) NewScope() *Scope {
 	return &Scope{owner: e, seen: make(map[string]string), pending: make(map[string]string)}
+}
+
+// SetInitial is called once by the runtime with the already constructed
+// system guidance. A matching base-only scope need not be sent twice.
+func (s *Scope) SetInitial(instructions string) {
+	s.initial = instructions
 }
 
 func (s *Scope) MarkObserved() {
@@ -47,7 +55,8 @@ func (s *Scope) deferIfUnseen(g guidance) (string, bool) {
 	if version, ok := s.seen[g.key]; ok && version == g.version {
 		return "", false
 	}
-	if !g.present && s.seen[g.key] == "" && s.pending[g.key] == "" {
+	if s.seen[g.key] == "" && s.pending[g.key] == "" && (!g.present || g.initialMatch) {
+		s.seen[g.key] = g.version
 		return "", false
 	}
 	s.pending[g.key] = g.version
@@ -57,9 +66,7 @@ func (s *Scope) deferIfUnseen(g guidance) (string, bool) {
 
 func (s *Scope) inspect(ctx context.Context, name string, capability Capability, args Arguments) (guidance, error) {
 	w := s.owner.registry.workspace
-	if w == nil || capability == CapabilityShell {
-		// Arbitrary shell targets are not determinable. Existing shell policy
-		// still applies; native path checks never imply a process sandbox.
+	if w == nil {
 		return guidance{}, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -67,8 +74,12 @@ func (s *Scope) inspect(ctx context.Context, name string, capability Capability,
 	}
 	var target string
 	var err error
-	switch name {
-	case "read", "write", "edit":
+	switch {
+	case capability == CapabilityShell:
+		// Only the workspace and base instructions are determinable for shell.
+		// Shell approval still follows the existing unsandboxed policy.
+		target, _, err = w.resolvePath(".", false, true)
+	case name == "read" || name == "write" || name == "edit":
 		path, e := pathArg(args)
 		if e != nil {
 			return guidance{}, e
@@ -77,7 +88,7 @@ func (s *Scope) inspect(ctx context.Context, name string, capability Capability,
 		if err == nil {
 			target = filepath.Dir(target)
 		}
-	case "list", "search":
+	case name == "list" || name == "search":
 		path, e := directoryArg(args)
 		if e != nil {
 			return guidance{}, e
@@ -109,6 +120,16 @@ func (s *Scope) inspect(ctx context.Context, name string, capability Capability,
 	g := guidance{key: filepath.ToSlash(rel)}
 	hash := sha256.New()
 	var out strings.Builder
+	// Global/repository/workspace guidance is refreshed using the same
+	// loader as the system prefix. Nested files are additionally checked below.
+	base, err := LoadInstructions(s.owner.registry.instructionHome, w.root)
+	if err != nil {
+		return guidance{}, err
+	}
+	fmt.Fprintf(hash, "base:%x\n", sha256.Sum256([]byte(base)))
+	out.WriteString(base)
+	g.present = base != ""
+	nestedPresent := false
 	for _, dir := range dirs {
 		if err := ctx.Err(); err != nil {
 			return guidance{}, err
@@ -146,8 +167,14 @@ func (s *Scope) inspect(ctx context.Context, name string, capability Capability,
 			return guidance{}, errors.New("AGENTS.md unreadable, oversized or not UTF-8")
 		}
 		g.present = true
+		nestedPresent = nestedPresent || !samePath(dir, w.root)
 		digest := sha256.Sum256(data)
 		fmt.Fprintf(hash, "%q:%x\n", label, digest)
+		// Root guidance is already represented by the base loader; hash its
+		// presence and content independently, even if the file is empty.
+		if samePath(dir, w.root) {
+			continue
+		}
 		heading := fmt.Sprintf("\n%s (ancestor to descendant):\n", label)
 		if out.Len()+len(heading)+len(data) > maxScopedInstructionBytes {
 			return guidance{}, errors.New("combined scoped instructions exceed limit")
@@ -155,7 +182,11 @@ func (s *Scope) inspect(ctx context.Context, name string, capability Capability,
 		out.WriteString(heading)
 		out.Write(data)
 	}
+	if out.Len() > maxScopedInstructionBytes {
+		return guidance{}, errors.New("combined scoped instructions exceed limit")
+	}
 	g.version = hex.EncodeToString(hash.Sum(nil))
+	g.initialMatch = base != "" && base == s.initial && !nestedPresent
 	g.text = out.String()
 	if !g.present {
 		g.text = "No AGENTS.md currently exists in this scope."

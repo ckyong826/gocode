@@ -24,9 +24,10 @@ var toolNamePattern = regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
 // definitions. Registration order is preserved for deterministic model requests.
 // The registry never prepares, authorizes or executes a tool.
 type Registry struct {
-	byName      map[string]registration
-	definitions []provider.ToolDefinition
-	workspace   *workspace
+	byName          map[string]registration
+	definitions     []provider.ToolDefinition
+	workspace       *workspace
+	instructionHome string
 }
 
 type registration struct {

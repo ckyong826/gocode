@@ -103,7 +103,7 @@ func RunCLIWithStartupCheck(ctx context.Context, args []string, out, diagnostics
 }
 
 func newAgent(cfg config, p provider.Provider, approve tool.Approver, limits agent.Limits) (*agent.Agent, error) {
-	registry, err := tool.NewNativeRegistry(cfg.cwd, tool.ShellConfig{Env: childEnvironment(os.Environ())})
+	registry, err := tool.NewNativeRegistryWithGuidance(cfg.cwd, cfg.home, tool.ShellConfig{Env: childEnvironment(os.Environ())})
 	if err != nil {
 		return nil, err
 	}

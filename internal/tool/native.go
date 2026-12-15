@@ -30,6 +30,11 @@ func (t nativeTool) Prepare(a Arguments) (Operation, error) {
 // NewNativeRegistry binds native capabilities to a local workspace.
 // Delete is not a separate tool; unrestricted commands require shell approval.
 func NewNativeRegistry(root string, cfg ShellConfig) (*Registry, error) {
+	return NewNativeRegistryWithGuidance(root, "", cfg)
+}
+
+// NewNativeRegistryWithGuidance accepts the trusted global instruction directory.
+func NewNativeRegistryWithGuidance(root, home string, cfg ShellConfig) (*Registry, error) {
 	w, err := newWorkspace(root)
 	if err != nil {
 		return nil, err
@@ -50,6 +55,7 @@ func NewNativeRegistry(root string, cfg ShellConfig) (*Registry, error) {
 		return nil, err
 	}
 	r.workspace = &w
+	r.instructionHome = home
 	return r, nil
 }
 

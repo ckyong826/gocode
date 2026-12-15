@@ -81,6 +81,7 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 	var scope *tool.Scope
 	if a.executor != nil {
 		scope = a.executor.NewScope()
+		scope.SetInitial(conversation.Instructions)
 	}
 	for turn := 0; turn < a.limits.MaxModelTurns; turn++ {
 		modelTurn := uint64(turn + 1)
