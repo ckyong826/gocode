@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -146,33 +147,46 @@ func measureRequest(req provider.CompletionRequest) (int, error) {
 	return len(data), err
 }
 
-// requestSizer incrementally tracks the exact JSON byte size of a growing
-// CompletionRequest as messages are appended, avoiding O(N^2) re-marshaling.
+// requestSizer reuses exact JSON sizes only for a verified unchanged prefix.
+// Keep an independent snapshot of the counted messages and tool definitions:
+// comparing slice identity or message count alone cannot detect replacement.
 type requestSizer struct {
-	total int
-	count int
+	total    int
+	messages []provider.Message
+	tools    []provider.ToolDefinition
 }
 
 func (s *requestSizer) Size(req provider.CompletionRequest) (int, error) {
 	n := len(req.Messages)
-	if s.count == 0 || n < s.count {
+	count := len(s.messages)
+	// A nonempty prefix has JSON array framing already. Empty and nil slices
+	// serialize differently, so use a full measurement in either empty case.
+	if count == 0 || n < count ||
+		!reflect.DeepEqual(s.messages, req.Messages[:count]) ||
+		!reflect.DeepEqual(s.tools, req.Tools) {
 		size, err := measureRequest(req)
 		if err != nil {
 			return 0, err
 		}
 		s.total = size
-		s.count = n
-		return s.total, nil
+		s.messages = cloneMessages(req.Messages)
+		s.tools = slices.Clone(req.Tools)
+		return size, nil
 	}
-	for i := s.count; i < n; i++ {
-		msgBytes, err := json.Marshal(req.Messages[i])
+
+	// Compute the increment before updating the snapshot. If measurement fails,
+	// the previously counted prefix remains authoritative.
+	total := s.total
+	for _, msg := range req.Messages[count:] {
+		msgBytes, err := json.Marshal(msg)
 		if err != nil {
 			return 0, err
 		}
-		s.total += 1 + len(msgBytes)
-		s.count++
+		total += 1 + len(msgBytes)
 	}
-	return s.total, nil
+	s.messages = append(s.messages, cloneMessages(req.Messages[count:])...)
+	s.total = total
+	return total, nil
 }
 
 // MeasureConversation reports normalized bytes without executing requests or

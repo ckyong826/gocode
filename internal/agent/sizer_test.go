@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ckyong826/gocode/internal/provider"
@@ -49,6 +50,32 @@ func TestRequestSizerParity(t *testing.T) {
 	})
 	check()
 	check() // unchanged
+
+	// Same count replacement, changed old prefix followed by append, reorder,
+	// schema changes and shrink must all match a fresh serialization.
+	req.Messages[0].Content[0].Text = strings.Repeat("x", 4097)
+	check()
+	req.Messages[0].Content[0].Text = "changed again"
+	req.Messages = append(req.Messages, provider.UserMessage("new"))
+	check()
+	req.Messages[0], req.Messages[1] = req.Messages[1], req.Messages[0]
+	check()
+	req.Tools[0].ParametersJSON = `{"type":"object"}`
+	check()
+	req.Tools = nil
+	check()
+	req.Tools = []provider.ToolDefinition{}
+	check()
+	req.Messages = req.Messages[:1]
+	check()
+	req.Messages[0].Content = nil
+	check()
+	req.Messages[0].Content = []provider.ContentBlock{}
+	check()
+	req.Messages = []provider.Message{}
+	check()
+	req.Messages = nil
+	check()
 }
 
 func benchmarkMessages(n int) provider.CompletionRequest {

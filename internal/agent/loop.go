@@ -88,16 +88,18 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		// All entry points share the normalized byte guard. Conversation-only
+		// diagnostics retain their existing event contract.
+		size, err := sizer.Size(req)
+		if err != nil {
+			return err
+		}
 		if input != nil {
-			size, err := sizer.Size(req)
-			if err != nil {
-				return err
-			}
 			result.ContextBytes = size
 			emit(AgentEvent{Type: ContextMeasured, ContextBytes: size})
-			if size > budget {
-				return &LimitError{Reason: LimitContextBytes, Used: size, Limit: budget}
-			}
+		}
+		if size > budget {
+			return &LimitError{Reason: LimitContextBytes, Used: size, Limit: budget}
 		}
 		if err := recordTrace(recorder, trace.Event{Type: trace.ModelStarted, Turn: modelTurn}); err != nil {
 			return err
