@@ -15,6 +15,7 @@ import (
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/scripted"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
@@ -138,23 +139,23 @@ func TestE204_NarrowComposerAndMenuStayInsideViewport(t *testing.T) {
 func TestE205_SessionPickerUsesWorkspaceAndResumeContract(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
 	dir := filepath.Join(home, "sessions")
-	current, err := createSession(dir, root)
+	current, err := sessionstore.Create(dir, root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer current.Close()
-	target, err := createSession(dir, root)
+	target, err := sessionstore.Create(dir, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	targetID := target.id
-	if err := target.begin("检查\nparser"); err != nil {
+	targetID := target.ID()
+	if err := target.Begin("检查\nparser"); err != nil {
 		t.Fatal(err)
 	}
 	if err := target.Close(); err != nil {
 		t.Fatal(err)
 	}
-	other, err := createSession(dir, t.TempDir())
+	other, err := sessionstore.Create(dir, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,14 +169,14 @@ func TestE205_SessionPickerUsesWorkspaceAndResumeContract(t *testing.T) {
 		t.Fatal("session picker should preview the first prompt on one line")
 	}
 	for i, s := range m.picker.sessions {
-		if s.id == targetID {
+		if s.ID == targetID {
 			m.picker.selected = i
 		}
 	}
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	awaitLocalIO(t, m, cmd)
 	defer m.session.Close()
-	if m.session.id != targetID || m.picker != nil {
+	if m.session.ID() != targetID || m.picker != nil {
 		t.Fatal("picker did not resume selected session")
 	}
 }
@@ -649,7 +650,7 @@ func TestWholeFileWriteNeverUsesSessionGrant(t *testing.T) {
 
 func TestRenameSessionVisibleInPicker(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
-	s, err := createSession(filepath.Join(home, "sessions"), root)
+	s, err := sessionstore.Create(filepath.Join(home, "sessions"), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -928,5 +929,27 @@ func TestApprovalResizeRequiresFreshReview(t *testing.T) {
 				t.Fatal("reviewed request not confirmed")
 			}
 		})
+	}
+}
+
+func TestSessionGrantRejectsChangedGuidanceOrTarget(t *testing.T) {
+	call := provider.ToolCall{ID: "one", Name: "edit", ArgumentsJSON: `{"path":"a","old_text":"old","new_text":"x"}`}
+	old := &approvalRequest{Call: call, guidance: "guidance-v1:target-v1"}
+	id, ok := old.grantIdentity()
+	if !ok {
+		t.Fatal("edit not eligible for reviewed action")
+	}
+	m := &terminalModel{run: &runHandle{}, sessionGrants: map[[32]byte]bool{id: true}}
+	for _, version := range []string{"guidance-v2:target-v1", "guidance-v1:target-v2"} {
+		next := &approvalRequest{Call: call, guidance: version, ctx: context.Background(), reply: make(chan bool, 1)}
+		m.applyClientEvent(clientEvent{approval: next})
+		if m.approval != next {
+			t.Fatal("changed version reused cached approval")
+		}
+		select {
+		case <-next.reply:
+			t.Fatal("changed version was auto-approved")
+		default:
+		}
 	}
 }

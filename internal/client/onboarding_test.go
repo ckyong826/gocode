@@ -11,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/ckyong826/gocode/internal/provider/openai"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
@@ -152,7 +153,7 @@ func TestF008_WizardMasksAndCancels(t *testing.T) {
 
 func TestF009_ProviderSwitchStartsNewSession(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
-	s, err := createSession(filepath.Join(home, "sessions"), root)
+	s, err := sessionstore.Create(filepath.Join(home, "sessions"), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +166,7 @@ func TestF009_ProviderSwitchStartsNewSession(t *testing.T) {
 		t.Fatal("provider switch failed")
 	}
 	defer result.session.Close()
-	if result.session.id == s.id || len(result.session.history) != 0 || result.cfg.key != "other-key" || result.cfg.thinking {
+	if result.session.ID() == s.ID() || len(result.session.History()) != 0 || result.cfg.key != "other-key" || result.cfg.thinking {
 		t.Fatal("provider switch retained incompatible state")
 	}
 	if store.keys[openai.DialectOpenAI] != "other-key" {

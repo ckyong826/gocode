@@ -200,6 +200,14 @@ func (w workspace) replace(ctx context.Context, name, content string, create boo
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if guard, ok := ctx.Value(mutationCommitKey{}).(func(context.Context) error); ok {
+		if err := guard(ctx); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.Rename(tmp, path); err != nil {
 		return errors.New("cannot replace file")
 	}

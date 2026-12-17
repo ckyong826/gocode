@@ -2,21 +2,21 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"slices"
-	"strings"
 
+	"github.com/ckyong826/gocode/internal/contextengine"
 	"github.com/ckyong826/gocode/internal/provider"
 )
 
-const DefaultContextBytes = 2 << 20
+const DefaultContextBytes = contextengine.DefaultBytes
 
 type ConversationInput struct {
-	History         []provider.Message
-	Instructions    string
-	Prompt          string
-	MaxContextBytes int
+	History          []provider.Message
+	SessionID        string
+	Instructions     string
+	Prompt           string
+	MaxContextBytes  int
+	MaxContextTokens int  // Zero uses the conservative model profile.
+	AllowRemoteCount bool // Opt-in to a provider count endpoint.
 }
 
 type ConversationResult struct {
@@ -47,136 +47,15 @@ func (a *Agent) RunConversationWithEvents(ctx context.Context, input Conversatio
 	return result, err
 }
 
-// ValidateHistory accepts completed user turns with ordered tool results.
-// Historical calls are data for the provider, never executable requests.
-func ValidateHistory(messages []provider.Message) error {
-	want := provider.RoleUser
-	seen := make(map[string]bool)
-	var pending []string
-	for _, m := range messages {
-		if m.Role != want {
-			return errors.New("invalid conversation message order")
-		}
-		for _, block := range m.Content {
-			if !validContentBlock(block) {
-				return errors.New("invalid historical content payload")
-			}
-		}
-		switch m.Role {
-		case provider.RoleUser:
-			if len(m.Content) != 1 || m.Content[0].Kind != provider.ContentText || strings.TrimSpace(m.Content[0].Text) == "" {
-				return errors.New("invalid historical user message")
-			}
-			want = provider.RoleAssistant
-		case provider.RoleAssistant:
-			for _, b := range m.Content {
-				switch b.Kind {
-				case provider.ContentText, provider.ContentReasoning:
-				case provider.ContentToolCall:
-					if strings.TrimSpace(b.Call.ID) == "" || strings.TrimSpace(b.Call.Name) == "" || seen[b.Call.ID] ||
-						!strings.HasPrefix(strings.TrimSpace(b.Call.ArgumentsJSON), "{") || !json.Valid([]byte(b.Call.ArgumentsJSON)) {
-						return errors.New("invalid historical tool call")
-					}
-					seen[b.Call.ID] = true
-					pending = append(pending, b.Call.ID)
-				default:
-					return errors.New("invalid historical assistant content")
-				}
-			}
-			want = provider.RoleUser
-			if len(pending) > 0 {
-				want = provider.RoleTool
-			}
-		case provider.RoleTool:
-			if len(m.Content) != 1 || m.Content[0].Kind != provider.ContentToolResult || m.Content[0].Result.CallID != pending[0] {
-				return errors.New("unmatched historical tool result")
-			}
-			pending = pending[1:]
-			if len(pending) == 0 {
-				want = provider.RoleAssistant
-			}
-		}
-	}
-	if want != provider.RoleUser {
-		return errors.New("incomplete conversation history")
-	}
-	return nil
-}
-
-func cloneMessages(messages []provider.Message) []provider.Message {
-	result := slices.Clone(messages)
-	for i := range result {
-		result[i].Content = slices.Clone(result[i].Content)
-	}
-	return result
-}
-
-// The tag determines which payload is populated. Inactive payloads must be zero.
-func validContentBlock(b provider.ContentBlock) bool {
-	switch b.Kind {
-	case provider.ContentText, provider.ContentReasoning:
-		return b.Call == (provider.ToolCall{}) && b.Result == (provider.ToolResult{})
-	case provider.ContentToolCall:
-		return b.Text == "" && b.Result == (provider.ToolResult{})
-	case provider.ContentToolResult:
-		return b.Text == "" && b.Call == (provider.ToolCall{})
-	default:
-		return false
-	}
-}
-
-// conversationRequest is the canonical normalized request construction.
-func (a *Agent) conversationRequest(input ConversationInput, includePrompt bool) provider.CompletionRequest {
-	req := provider.CompletionRequest{}
-	if input.Instructions != "" {
-		req.Messages = append(req.Messages, provider.Message{Role: provider.RoleSystem, Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: input.Instructions}}})
-	}
-	req.Messages = append(req.Messages, cloneMessages(input.History)...)
-	if includePrompt {
-		req.Messages = append(req.Messages, provider.UserMessage(input.Prompt))
-	}
+func (a *Agent) contextInput(input ConversationInput) contextengine.Input {
+	var tools []provider.ToolDefinition
 	if a.executor != nil {
-		req.Tools = a.executor.Definitions()
+		tools = a.executor.Definitions()
 	}
-	return req
+	return contextengine.Input{History: input.History, SessionID: input.SessionID, Instructions: input.Instructions, Prompt: input.Prompt, Tools: tools, MaxBytes: input.MaxContextBytes, TokenCap: input.MaxContextTokens, AllowRemoteCount: input.AllowRemoteCount}
 }
 
-func measureRequest(req provider.CompletionRequest) (int, error) {
-	data, err := json.Marshal(req)
-	return len(data), err
-}
-
-// requestSizer incrementally tracks the exact JSON byte size of a growing
-// CompletionRequest as messages are appended, avoiding O(N^2) re-marshaling.
-type requestSizer struct {
-	total int
-	count int
-}
-
-func (s *requestSizer) Size(req provider.CompletionRequest) (int, error) {
-	n := len(req.Messages)
-	if s.count == 0 || n < s.count {
-		size, err := measureRequest(req)
-		if err != nil {
-			return 0, err
-		}
-		s.total = size
-		s.count = n
-		return s.total, nil
-	}
-	for i := s.count; i < n; i++ {
-		msgBytes, err := json.Marshal(req.Messages[i])
-		if err != nil {
-			return 0, err
-		}
-		s.total += 1 + len(msgBytes)
-		s.count++
-	}
-	return s.total, nil
-}
-
-// MeasureConversation reports normalized bytes without executing requests or
-// tools. An empty prompt measures retained context before new input.
+// MeasureConversation is diagnostic only; it never authorizes a dispatch.
 func (a *Agent) MeasureConversation(input ConversationInput) (int, error) {
-	return measureRequest(a.conversationRequest(input, input.Prompt != ""))
+	return contextengine.Measure(contextengine.Build(a.contextInput(input), input.Prompt != ""))
 }

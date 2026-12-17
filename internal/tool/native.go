@@ -30,6 +30,11 @@ func (t nativeTool) Prepare(a Arguments) (Operation, error) {
 // NewNativeRegistry binds native capabilities to a local workspace.
 // Delete is not a separate tool; unrestricted commands require shell approval.
 func NewNativeRegistry(root string, cfg ShellConfig) (*Registry, error) {
+	return NewNativeRegistryWithGuidance(root, "", cfg)
+}
+
+// NewNativeRegistryWithGuidance accepts the trusted global instruction directory.
+func NewNativeRegistryWithGuidance(root, home string, cfg ShellConfig) (*Registry, error) {
 	w, err := newWorkspace(root)
 	if err != nil {
 		return nil, err
@@ -38,7 +43,7 @@ func NewNativeRegistry(root string, cfg ShellConfig) (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewRegistry(
+	r, err := NewRegistry(
 		nativeTool{provider.ToolDefinition{Name: "read", Description: "Read a UTF-8 file by inclusive, 1-based line range (default 200, maximum 500 lines).", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string","minLength":1},"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false}`}, CapabilityRead, w.prepareRead},
 		nativeTool{provider.ToolDefinition{Name: "list", Description: "List a workspace directory (use . for root). Read-only, no approval needed. Prefer over ls, dir or Get-ChildItem.", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string","minLength":1}},"required":["path"],"additionalProperties":false}`}, CapabilityRead, w.prepareList},
 		nativeTool{provider.ToolDefinition{Name: "search", Description: "Search workspace text files recursively for a case-sensitive literal, with paths and line numbers. Read-only, bounded; skips hidden entries and node_modules. Use . for root. Prefer over grep, rg or Select-String.", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string","minLength":1},"query":{"type":"string","minLength":1}},"required":["path","query"],"additionalProperties":false}`}, CapabilityRead, w.prepareSearch},
@@ -46,6 +51,12 @@ func NewNativeRegistry(root string, cfg ShellConfig) (*Registry, error) {
 		nativeTool{provider.ToolDefinition{Name: "edit", Description: "Replace one unique exact text occurrence in a workspace file.", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string","minLength":1},"old_text":{"type":"string","minLength":1},"new_text":{"type":"string"}},"required":["path","old_text","new_text"],"additionalProperties":false}`}, CapabilityWrite, w.prepareEdit},
 		nativeTool{provider.ToolDefinition{Name: "shell", Description: "Execute a command in the workspace with the configured shell; not sandboxed. Prefer read, list and search for workspace exploration without approval.", ParametersJSON: `{"type":"object","properties":{"command":{"type":"string","minLength":1}},"required":["command"],"additionalProperties":false}`}, CapabilityShell, shell.prepare},
 	)
+	if err != nil {
+		return nil, err
+	}
+	r.workspace = &w
+	r.instructionHome = home
+	return r, nil
 }
 
 func pathArg(a Arguments) (string, error) {

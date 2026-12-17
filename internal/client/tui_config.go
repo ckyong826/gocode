@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/ckyong826/gocode/internal/provider/openai"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 )
 
 func (m *terminalModel) configureKey(key tea.KeyMsg) tea.Cmd {
@@ -33,7 +34,7 @@ func (m *terminalModel) configureKey(key tea.KeyMsg) tea.Cmd {
 
 // Only the local I/O worker owns the session here. A provider change starts
 // a new session; existing history and approvals are not carried across it.
-func commitInteractiveConfig(ctx context.Context, cfg config, previous *session, store credentialStore, choice setupChoice, loginOnly bool, getenv func(string) string) localIOResult {
+func commitInteractiveConfig(ctx context.Context, cfg config, previous *sessionstore.Session, store credentialStore, choice setupChoice, loginOnly bool, getenv func(string) string) localIOResult {
 	if err := ctx.Err(); err != nil {
 		return localIOResult{err: err}
 	}
@@ -47,16 +48,19 @@ func commitInteractiveConfig(ctx context.Context, cfg config, previous *session,
 	if err != nil {
 		return localIOResult{err: err}
 	}
-	p, err := openai.New(openai.Config{Dialect: nextCfg.dialect, Model: nextCfg.model, APIKey: nextCfg.key, Thinking: nextCfg.thinking})
+	if nextCfg.dialect != cfg.dialect || nextCfg.model != cfg.model {
+		nextCfg.clearModelProfile()
+	}
+	p, err := openai.New(nextCfg.modelProviderConfig())
 	if err != nil {
 		return localIOResult{err: err}
 	}
 	if err := ctx.Err(); err != nil {
 		return localIOResult{err: err}
 	}
-	var next *session
+	var next *sessionstore.Session
 	if nextCfg.dialect != cfg.dialect {
-		next, err = createSession(filepath.Join(cfg.home, "sessions"), cfg.cwd)
+		next, err = sessionstore.Create(filepath.Join(cfg.home, "sessions"), cfg.cwd)
 		if err != nil {
 			return localIOResult{err: err}
 		}
@@ -65,7 +69,7 @@ func commitInteractiveConfig(ctx context.Context, cfg config, previous *session,
 	}
 	closeNew := func(err error) localIOResult {
 		if next != nil {
-			err = errors.Join(err, next.discardNew())
+			err = errors.Join(err, next.DiscardNew())
 		}
 		return localIOResult{err: err}
 	}

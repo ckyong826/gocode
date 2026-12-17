@@ -2,6 +2,7 @@ package evaluation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -27,17 +28,95 @@ type SpendGate struct {
 	Requests                    int
 }
 
-func (g *SpendGate) Stream(ctx context.Context, req provider.CompletionRequest) (provider.Stream, error) {
+func (g *SpendGate) reserve(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return err
 	}
 	if g.Provider == nil || g.CapMicros <= 0 || g.PerRequestMicros <= 0 ||
 		g.PerRequestMicros > g.CapMicros-g.ReservedMicros {
-		return nil, ErrSpendLimit
+		return ErrSpendLimit
 	}
 	g.ReservedMicros += g.PerRequestMicros
 	g.Requests++
+	return nil
+}
+
+func (g *SpendGate) Stream(ctx context.Context, req provider.CompletionRequest) (provider.Stream, error) {
+	if err := g.reserve(ctx); err != nil {
+		return nil, err
+	}
 	return g.Provider.Stream(ctx, req)
+}
+
+// Preserve the underlying adapter's exact preparation and model capabilities.
+// The spending reservation happens only at dispatch, not diagnostic preflight.
+func (g *SpendGate) Capabilities() provider.Capabilities {
+	if p, ok := g.Provider.(provider.CapabilityProvider); ok {
+		caps := p.Capabilities()
+		// This wrapper does not expose a separately reserved remote counter.
+		caps.CanCount = false
+		return caps
+	}
+	return provider.Capabilities{}
+}
+
+type spendPrepared struct {
+	gate  *SpendGate
+	bytes int
+	inner provider.Prepared
+	send  func(context.Context) (provider.Stream, error)
+	sent  bool
+}
+
+func (p *spendPrepared) WireBytes() int { return p.bytes }
+func (p *spendPrepared) AddedInputBytes(previous provider.Prepared) (int, bool) {
+	old, ok := previous.(*spendPrepared)
+	if !ok || old.gate != p.gate {
+		return 0, false
+	}
+	if current, ok := p.inner.(provider.AppendOnlyPrepared); ok && old.inner != nil {
+		return current.AddedInputBytes(old.inner)
+	}
+	return 0, false
+}
+func (p *spendPrepared) Send(ctx context.Context) (provider.Stream, error) {
+	if p.sent {
+		return nil, errors.New("prepared evaluation request already dispatched")
+	}
+	p.sent = true
+	if err := p.gate.reserve(ctx); err != nil {
+		return nil, err
+	}
+	return p.send(ctx)
+}
+
+func (g *SpendGate) Prepare(req provider.CompletionRequest) (provider.Prepared, error) {
+	if g.Provider == nil {
+		return nil, ErrSpendLimit
+	}
+	if p, ok := g.Provider.(provider.PreparingProvider); ok {
+		prepared, err := p.Prepare(req)
+		if err != nil {
+			return nil, err
+		}
+		if prepared == nil {
+			return nil, errors.New("evaluation adapter returned no prepared request")
+		}
+		return &spendPrepared{gate: g, bytes: prepared.WireBytes(), inner: prepared, send: prepared.Send}, nil
+	}
+	// Legacy scripted adapters have no wire format; freeze a normalized copy.
+	data, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	var frozen provider.CompletionRequest
+	if err := json.Unmarshal(data, &frozen); err != nil {
+		return nil, err
+	}
+	p := g.Provider
+	return &spendPrepared{gate: g, bytes: len(data), send: func(ctx context.Context) (provider.Stream, error) {
+		return p.Stream(ctx, frozen)
+	}}, nil
 }
 
 // CandidateRunner reuses the real agent and native read/write/edit tools. Only

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/ckyong826/gocode/internal/provider/openai"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
@@ -60,7 +61,7 @@ func TestF013_FinalProviderDeterminesSavedModel(t *testing.T) {
 func TestF015_FailedProviderSwitchDiscardsNewSession(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
 	dir := filepath.Join(home, "sessions")
-	s, err := createSession(dir, root)
+	s, err := sessionstore.Create(dir, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,11 +73,11 @@ func TestF015_FailedProviderSwitchDiscardsNewSession(t *testing.T) {
 	if result.err == nil || result.session != nil || result.cfg != nil {
 		t.Fatal("failed switch published new state")
 	}
-	sessions, err := listSessions(context.Background(), dir, root)
-	if err != nil || len(sessions) != 1 || sessions[0].id != s.id {
+	sessions, err := sessionstore.List(context.Background(), dir, root, terminalText)
+	if err != nil || len(sessions) != 1 || sessions[0].ID != s.ID() {
 		t.Fatal("failed switch left a provisional session")
 	}
-	if s.file == nil {
+	if !s.IsOpen() {
 		t.Fatal("previous session was closed")
 	}
 }

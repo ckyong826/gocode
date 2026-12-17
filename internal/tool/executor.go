@@ -92,10 +92,26 @@ type OutputDelta struct {
 }
 
 type outputSinkKey struct{}
+type approvalScopeKey struct{}
+
+// ApprovalScope is a version identity, not an authorization decision.
+func ApprovalScope(ctx context.Context) string {
+	value, _ := ctx.Value(approvalScopeKey{}).(string)
+	return value
+}
 
 // ExecuteWithOutput uses the same authorization and execution pipeline.
 // The sink is serialized and must honor its supplied cancellation context.
 func (e *Executor) ExecuteWithOutput(ctx context.Context, call provider.ToolCall, sink func(context.Context, OutputDelta)) (Outcome, error) {
+	return e.ExecuteScoped(ctx, call, sink, e.NewScope())
+}
+
+// ExecuteScoped is the same permission pipeline with run-local guidance state.
+// The caller advances the observed state only after the next model response.
+func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, sink func(context.Context, OutputDelta), scope *Scope) (Outcome, error) {
+	if scope == nil || scope.owner != e {
+		return Outcome{}, errors.New("invalid instruction scope owner")
+	}
 	failure := func(status Status, kind Failure, message string) (Outcome, error) {
 		return Outcome{CallID: call.ID, Status: status, Failure: kind, Content: message}, nil
 	}
@@ -129,14 +145,41 @@ func (e *Executor) ExecuteWithOutput(ctx context.Context, call provider.ToolCall
 	if op == nil {
 		return Outcome{CallID: call.ID, Status: StatusFailed, Failure: FailurePreparation}, errors.New("tool returned no operation")
 	}
-	switch e.decision(entry.capability) {
-	case deny:
+	permission := e.decision(entry.capability)
+	if permission == deny {
 		return failure(StatusDenied, FailurePermission, "permission denied")
-	case ask:
-		if e.approve == nil {
-			return failure(StatusDenied, FailurePermission, "permission denied: approval required")
+	}
+	// Preserve safe no-approver denial even if guidance is present.
+	if permission == ask && e.approve == nil {
+		return failure(StatusDenied, FailurePermission, "permission denied: approval required")
+	}
+	guidance, err := scope.inspect(ctx, call.Name, entry.capability, args)
+	if err != nil {
+		if ctx.Err() != nil {
+			return cancelled(ctx.Err())
 		}
-		approved, err := e.approve(ctx, call)
+		if errors.Is(err, errWorkspace) {
+			return failure(StatusFailed, FailureOperation, errWorkspace.Error())
+		}
+		return failure(StatusFailed, FailureGuidance, "applicable AGENTS.md unavailable; operation deferred")
+	}
+	if message, changed := scope.deferIfUnseen(guidance); changed {
+		return failure(StatusFailed, FailureGuidance, message)
+	}
+	var precondition mutationSnapshot
+	if permission == ask {
+		precondition, err = e.mutationPrecondition(ctx, call.Name, args)
+		if err != nil {
+			if ctx.Err() != nil {
+				return cancelled(ctx.Err())
+			}
+			return failure(StatusFailed, FailureOperation, "cannot verify mutation precondition")
+		}
+	}
+	switch permission {
+	case ask:
+		approvalCtx := context.WithValue(ctx, approvalScopeKey{}, guidance.version+":"+precondition.fingerprint)
+		approved, err := e.approve(approvalCtx, call)
 		if err := ctx.Err(); err != nil {
 			return cancelled(err)
 		}
@@ -153,6 +196,53 @@ func (e *Executor) ExecuteWithOutput(ctx context.Context, call provider.ToolCall
 	if err := ctx.Err(); err != nil {
 		return cancelled(err)
 	}
+	if permission == ask {
+		// Re-resolve all applicable sources, including previously absent ones,
+		// immediately after approval and before the operation can have effects.
+		latest, err := scope.inspect(ctx, call.Name, entry.capability, args)
+		if err != nil {
+			if ctx.Err() != nil {
+				return cancelled(ctx.Err())
+			}
+			return failure(StatusFailed, FailureGuidance, "applicable AGENTS.md unavailable after approval; operation deferred")
+		}
+		if message, changed := scope.deferIfUnseen(latest); changed {
+			return failure(StatusFailed, FailureGuidance, message)
+		}
+		if latest.version != guidance.version || latest.key != guidance.key {
+			return failure(StatusFailed, FailureGuidance, "applicable guidance changed during approval; obtain fresh authorization")
+		}
+		current, err := e.mutationPrecondition(ctx, call.Name, args)
+		if err != nil || !current.matches(precondition) {
+			if ctx.Err() != nil {
+				return cancelled(ctx.Err())
+			}
+			return failure(StatusFailed, FailureGuidance, "mutation target changed during approval; obtain fresh authorization")
+		}
+	}
+	// Keep the checked authority attached to native mutation until its
+	// final replacement boundary. This is not a filesystem transaction.
+	if e.registry.workspace != nil && (call.Name == "write" || call.Name == "edit") {
+		ctx = context.WithValue(ctx, mutationCommitKey{}, func(commitCtx context.Context) error {
+			fresh, err := scope.inspect(commitCtx, call.Name, entry.capability, args)
+			if err != nil {
+				return &staleGuidanceError{message: "applicable guidance unavailable before mutation"}
+			}
+			if message, changed := scope.deferIfUnseen(fresh); changed {
+				return &staleGuidanceError{message: message}
+			}
+			if fresh.key != guidance.key || fresh.version != guidance.version {
+				return &staleGuidanceError{message: "applicable guidance changed before mutation; obtain fresh authorization"}
+			}
+			if permission == ask {
+				current, err := e.mutationPrecondition(commitCtx, call.Name, args)
+				if err != nil || !current.matches(precondition) {
+					return &staleGuidanceError{message: "mutation target changed before replacement; obtain fresh authorization"}
+				}
+			}
+			return commitCtx.Err()
+		})
+	}
 	if sink != nil {
 		ctx = context.WithValue(ctx, outputSinkKey{}, func(outputCtx context.Context, stream, text string) {
 			sink(outputCtx, OutputDelta{CallID: call.ID, Stream: stream, Text: text})
@@ -165,6 +255,10 @@ func (e *Executor) ExecuteWithOutput(ctx context.Context, call provider.ToolCall
 		return outcome, err
 	}
 	if err != nil {
+		var stale *staleGuidanceError
+		if errors.As(err, &stale) {
+			return failure(StatusFailed, FailureGuidance, stale.Error())
+		}
 		return failure(StatusFailed, FailureOperation, err.Error())
 	}
 	if !outcome.validOperationResult(entry.capability) {

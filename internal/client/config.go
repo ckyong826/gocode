@@ -12,8 +12,10 @@ import (
 	"strings"
 
 	"github.com/ckyong826/gocode/internal/agent"
+	"github.com/ckyong826/gocode/internal/contextengine"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
@@ -28,7 +30,13 @@ type config struct {
 	resume          string
 	latest          bool
 	printTranscript bool
+	sessionID       string
 	contextBytes    int
+	contextTokens   int
+	generation      int
+	modelWindow     int
+	modelInput      int
+	modelOutput     int
 	history         []provider.Message
 	instructions    string
 	thinking        bool
@@ -155,6 +163,11 @@ func readConfigOptions(args []string, getenv func(string) string, diagnostics io
 	resume := flags.String("resume", "", "resume session by ID")
 	latest := flags.Bool("continue", false, "resume latest workspace session")
 	contextBytes := flags.Int("context-bytes", budget, "normalized request byte limit")
+	contextTokens := flags.Int("context-tokens", 0, "local input token cap (0 uses model profile)")
+	generation := flags.Int("generation-tokens", 0, "generation allowance (0 uses provider default)")
+	modelWindow := flags.Int("model-window", 0, "verified model context window (0 unknown)")
+	modelInput := flags.Int("model-input-tokens", 0, "verified model input limit (0 unknown)")
+	modelOutput := flags.Int("model-output-tokens", 0, "verified model output limit (0 unknown)")
 	printTranscript := flags.Bool("print-transcript", false, "print the retained conversation to terminal scrollback after interactive exit")
 	thinking := flags.Bool("thinking", settings.Thinking, "enable DeepSeek provider reasoning")
 	flags.Usage = func() {
@@ -171,14 +184,18 @@ func readConfigOptions(args []string, getenv func(string) string, diagnostics io
 	if *latest && *resume != "" {
 		return config{}, errors.New("--continue and --resume are mutually exclusive")
 	}
-	if *resume != "" && !sessionID.MatchString(*resume) {
+	if *resume != "" && !sessionstore.ValidID(*resume) {
 		return config{}, errors.New("invalid session ID")
 	}
 	if *contextBytes < 1 || *contextBytes > agent.DefaultContextBytes {
 		return config{}, errors.New("invalid context byte budget")
 	}
+	if *contextTokens < 0 || *contextTokens > contextengine.MaxExplicitInputTokens || *generation < 0 || *modelWindow < 0 || *modelInput < 0 || *modelOutput < 0 {
+		return config{}, errors.New("invalid model or token budget")
+	}
 	cfg := config{dialect: openai.Dialect(*selected), model: *model, mode: tool.Mode(*mode), prompt: prompt,
-		home: home, resume: *resume, latest: *latest, printTranscript: *printTranscript, contextBytes: *contextBytes, thinking: *thinking}
+		home: home, resume: *resume, latest: *latest, printTranscript: *printTranscript, contextBytes: *contextBytes, thinking: *thinking,
+		contextTokens: *contextTokens, generation: *generation, modelWindow: *modelWindow, modelInput: *modelInput, modelOutput: *modelOutput}
 	switch cfg.dialect {
 	case openai.DialectOpenAI, openai.DialectDeepSeek:
 	default:
@@ -225,6 +242,19 @@ func readConfigOptions(args []string, getenv func(string) string, diagnostics io
 	}
 	cfg.cwd = abs
 	return cfg, nil
+}
+
+// Model limits are operator-supplied, never guessed from a model name.
+func (c config) modelProviderConfig() openai.Config {
+	return openai.Config{
+		Dialect: c.dialect, Model: c.model, APIKey: c.key, Thinking: c.thinking,
+		ContextWindow: c.modelWindow, MaxInputTokens: c.modelInput,
+		MaxOutputTokens: c.modelOutput, MaxCompletionTokens: c.generation,
+	}
+}
+
+func (c *config) clearModelProfile() {
+	c.modelWindow, c.modelInput, c.modelOutput = 0, 0, 0
 }
 
 // The client chooses which credentials its child processes inherit. This

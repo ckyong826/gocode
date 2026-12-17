@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ckyong826/gocode/internal/tool"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 	"github.com/mattn/go-runewidth"
 )
 
@@ -29,7 +31,7 @@ type terminalModel struct {
 	ctx            context.Context
 	cfg            config
 	p              provider.Provider
-	session        *session
+	session        *sessionstore.Session
 	run            *runHandle
 	approval       *approvalRequest
 	input          []rune
@@ -59,6 +61,8 @@ type terminalModel struct {
 	approvalChoice string
 	sessionGrants  map[[32]byte]bool
 	contextBytes   int
+	contextTokens  int
+	contextLimit   int
 	usage          provider.Usage
 	quitting       bool
 	cancelling     bool
@@ -118,7 +122,7 @@ func drainEvents(events <-chan clientEvent, first clientEvent) (batch []clientEv
 	return batch, false
 }
 
-func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *session, out io.Writer) (runErr error) {
+func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *sessionstore.Session, out io.Writer) (runErr error) {
 	info, err := os.Stdin.Stat()
 	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
 		return errors.New("interactive mode requires a terminal; provide a prompt for one-shot mode")
@@ -150,7 +154,7 @@ func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *ses
 		if m.run != nil {
 			m.run.Cancel()
 			m.run.Wait()
-			runErr = errors.Join(runErr, m.session.abort())
+			runErr = errors.Join(runErr, m.session.Abort())
 		}
 	}()
 	_, err = tea.NewProgram(m, tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(os.Stdin), tea.WithOutput(out), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
@@ -209,7 +213,7 @@ func (m *terminalModel) applyClientEvent(ev clientEvent) {
 			return
 		}
 		request := ev.approval
-		if id, ok := grantIdentity(request.Call); ok && m.sessionGrants[id] && request.Respond(true) {
+		if id, ok := request.grantIdentity(); ok && m.sessionGrants[id] && request.Respond(true) {
 			m.activity = "Approved for this session"
 			m.transcript.updateTool(request.Call.ID, func(x *toolDisplay) { x.status = "session approved" })
 			return
@@ -249,6 +253,7 @@ func (m *terminalModel) applyClientEvent(ev clientEvent) {
 		m.transcript.finishTool(e.Result.CallID, string(e.Result.Status), e.Result.Content)
 	case agent.ContextMeasured:
 		m.contextBytes = e.ContextBytes
+		m.contextTokens, m.contextLimit = e.ContextTokens, e.ContextTokenLimit
 	case agent.ModelUsage:
 		m.usage = e.Usage
 	}
@@ -279,13 +284,14 @@ func (m *terminalModel) restoreView() {
 	m.historyDraft, m.historyCursor = "", 0
 	m.resetMenu()
 	m.contextBytes = -1
-	m.usage = m.session.usage
-	m.appendLog("Workspace: " + m.cfg.cwd + "\nSession: " + m.session.id + "\n")
+	m.contextTokens, m.contextLimit = 0, 0
+	m.usage = m.session.Usage()
+	m.appendLog("Workspace: " + m.cfg.cwd + "\nSession: " + m.session.ID() + "\n")
 	m.appendLog("Local session history includes prompts, reasoning and tool results. Do not enter secrets.\n")
 	if string(m.cfg.mode) == "full-access" {
 		m.appendLog("Warning: full-access permits unsandboxed shell commands and file changes.\n")
 	}
-	for _, msg := range m.session.history {
+	for _, msg := range m.session.History() {
 		switch msg.Role {
 		case provider.RoleUser:
 			text := msg.Content[0].Text
@@ -311,7 +317,7 @@ func (m *terminalModel) restoreView() {
 		}
 	}
 	m.historyIndex = len(m.inputHistory)
-	if m.session.interrupted {
+	if m.session.Interrupted() {
 		m.appendLog("\nPrevious run interrupted; inspect workspace changes. No tools replayed.\n")
 	}
 }
@@ -331,12 +337,13 @@ func (m *terminalModel) submit() tea.Cmd {
 	m.inputHistory = append(m.inputHistory, prompt)
 	m.historyIndex = len(m.inputHistory)
 	cfg := m.cfg
-	cfg.prompt, cfg.history = prompt, m.session.history
+	cfg.prompt, cfg.history = prompt, m.session.History()
+	cfg.sessionID = m.session.ID()
 	s, provider := m.session, m.p
 	m.started, m.frame, m.activity, m.scroll = time.Now(), 0, "Preparing session", 0
 	m.cancelling = false
 	return m.startIO(ioPrepare, func(ctx context.Context) localIOResult {
-		instructions, err := loadInstructions(cfg.home, cfg.cwd)
+		instructions, err := tool.LoadInstructions(cfg.home, cfg.cwd)
 		if err != nil {
 			return localIOResult{err: err}
 		}
@@ -344,12 +351,12 @@ func (m *terminalModel) submit() tea.Cmd {
 			return localIOResult{err: err}
 		}
 		cfg.instructions = instructions
-		if err := s.begin(prompt); err != nil {
+		if err := s.Begin(prompt); err != nil {
 			return localIOResult{err: err}
 		}
 		run, err := startRun(ctx, cfg, provider, true)
 		if err != nil {
-			return localIOResult{err: errors.Join(err, s.abort())}
+			return localIOResult{err: errors.Join(err, s.Abort())}
 		}
 		return localIOResult{run: run, prompt: prompt}
 	})
@@ -376,22 +383,22 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			dir, root := filepath.Join(m.cfg.home, "sessions"), m.cfg.cwd
 			m.activity = "Finding sessions"
 			return m.startIO(ioList, func(ctx context.Context) localIOResult {
-				sessions, err := listSessions(ctx, dir, root)
+				sessions, err := sessionstore.List(ctx, dir, root, terminalText)
 				return localIOResult{sessions: sessions, err: err}
 			})
 		}
-		if command == "/resume" && arg == m.session.id {
+		if command == "/resume" && arg == m.session.ID() {
 			return nil
 		}
 		dir, cfg, previous, p := filepath.Join(m.cfg.home, "sessions"), m.cfg, m.session, m.p
 		m.activity = "Loading session"
 		return m.startIO(ioSwitch, func(ctx context.Context) localIOResult {
-			var next *session
+			var next *sessionstore.Session
 			var err error
 			if command == "/new" {
-				next, err = createSession(dir, cfg.cwd)
+				next, err = sessionstore.Create(dir, cfg.cwd)
 			} else {
-				next, err = resumeSession(dir, cfg.cwd, arg)
+				next, err = sessionstore.Resume(dir, cfg.cwd, arg)
 			}
 			if err != nil {
 				return localIOResult{err: err}
@@ -423,12 +430,18 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			m.appendLog("\nModel: " + m.cfg.model + "\n")
 			return nil
 		}
-		p, err := openai.New(openai.Config{Dialect: m.cfg.dialect, Model: arg, APIKey: m.cfg.key, Thinking: m.cfg.thinking})
+		next := m.cfg
+		if next.model != arg {
+			next.clearModelProfile()
+		}
+		next.model = arg
+		p, err := openai.New(next.modelProviderConfig())
 		if err != nil {
 			m.appendLog("\n" + err.Error() + "\n")
 			return nil
 		}
-		m.cfg.model, m.p = arg, p
+		m.cfg, m.p = next, p
+		m.contextTokens, m.contextLimit = 0, 0
 		m.appendLog("\nModel: " + arg + "\n")
 	case slashThinking:
 		if arg == "" {
@@ -439,12 +452,15 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			m.appendLog("Usage: /thinking on|off")
 			return nil
 		}
-		p, err := openai.New(openai.Config{Dialect: m.cfg.dialect, Model: m.cfg.model, APIKey: m.cfg.key, Thinking: arg == "on"})
+		next := m.cfg.modelProviderConfig()
+		next.Thinking = arg == "on"
+		p, err := openai.New(next)
 		if err != nil {
 			m.appendLog(err.Error())
 			return nil
 		}
 		m.cfg.thinking, m.p = arg == "on", p
+		m.contextTokens, m.contextLimit = 0, 0
 		if m.cfg.thinking {
 			m.verbose = true
 			m.appendLog("Reasoning is saved locally and returned to DeepSeek. Use /new if older history is incompatible.")
@@ -455,15 +471,15 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			m.appendLog("Usage: /rename NAME (one line, up to 256 bytes)")
 			return nil
 		}
-		dir, id := filepath.Join(m.cfg.home, "sessions"), m.session.id
+		dir, id := filepath.Join(m.cfg.home, "sessions"), m.session.ID()
 		return m.startIO(ioRename, func(ctx context.Context) localIOResult {
 			if err := ctx.Err(); err != nil {
 				return localIOResult{err: err}
 			}
-			return localIOResult{err: saveSessionName(dir, id, arg)}
+			return localIOResult{err: sessionstore.SaveName(dir, id, arg)}
 		})
 	case slashStatus:
-		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nLocal request budget: %s\nLast reported usage: %s\nThinking: %s\nMode: %s\n", m.session.id, m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextStatus(), m.tokenStatus(), m.thinkingStatus(), m.cfg.mode))
+		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nLocal request budget: %s\nLast reported usage: %s\nThinking: %s\nMode: %s\n", m.session.ID(), m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextStatus(), m.tokenStatus(), m.thinkingStatus(), m.cfg.mode))
 	case slashDetails:
 		m.reflow(m.width, m.height, !m.verbose)
 	case slashExit:
@@ -692,7 +708,7 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.approvalChoice = "reason"
 				return m, nil
 			case "s", "4":
-				if _, ok := grantIdentity(m.approval.Call); ok && m.approvalPage == m.approvalPages()-1 {
+				if _, ok := m.approval.grantIdentity(); ok && m.approvalPage == m.approvalPages()-1 {
 					m.approvalChoice = "s"
 				}
 				return m, nil
@@ -717,7 +733,7 @@ func (m *terminalModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					accepted := m.approval.Respond(key != "n")
 					if accepted {
 						if key == "s" {
-							if identity, ok := grantIdentity(m.approval.Call); ok {
+							if identity, ok := m.approval.grantIdentity(); ok {
 								if m.sessionGrants == nil {
 									m.sessionGrants = make(map[[32]byte]bool)
 								}
@@ -1049,7 +1065,7 @@ func (m *terminalModel) approvalChoices(width int, reviewed bool) []string {
 	}
 	first := choice("y", allow, reviewed) + "  " + choice("n", deny, true)
 	second := choice("reason", feedback, true)
-	if _, ok := grantIdentity(m.approval.Call); ok {
+	if _, ok := m.approval.grantIdentity(); ok {
 		second += "  " + choice("s", repeat, reviewed)
 	}
 	return []string{ansi.Truncate(first, width, "…"), ansi.Truncate(second, width, "…")}
@@ -1244,8 +1260,8 @@ func (m *terminalModel) scrollBy(delta int) {
 	}
 }
 
-func measureSessionContext(cfg config, p provider.Provider, s *session) int {
-	instructions, err := loadInstructions(cfg.home, cfg.cwd)
+func measureSessionContext(cfg config, p provider.Provider, s *sessionstore.Session) int {
+	instructions, err := tool.LoadInstructions(cfg.home, cfg.cwd)
 	if err != nil {
 		return -1
 	}
@@ -1253,7 +1269,7 @@ func measureSessionContext(cfg config, p provider.Provider, s *session) int {
 	if err != nil {
 		return -1
 	}
-	size, err := a.MeasureConversation(agent.ConversationInput{History: s.history, Instructions: instructions})
+	size, err := a.MeasureConversation(agent.ConversationInput{History: s.History(), Instructions: instructions})
 	if err != nil {
 		return -1
 	}
@@ -1274,6 +1290,9 @@ func (m *terminalModel) clearApproval() {
 func (m *terminalModel) contextStatus() string {
 	if m.contextBytes < 0 {
 		return fmt.Sprintf("unknown / %d B", m.cfg.contextBytes)
+	}
+	if m.contextLimit > 0 && m.contextTokens > 0 {
+		return fmt.Sprintf("%d/%d B; last input estimate %d/%d tokens", m.contextBytes, m.cfg.contextBytes, m.contextTokens, m.contextLimit)
 	}
 	return fmt.Sprintf("%d/%d B", m.contextBytes, m.cfg.contextBytes)
 }
@@ -1313,6 +1332,16 @@ func (m *terminalModel) printScrollback(out io.Writer) error {
 // matches uniquely and rechecks file content before replacement. A whole-file
 // write has no old-content precondition, so it always needs fresh approval in
 // default mode, even when its arguments match an earlier approved write.
+// Session grants are bound to the exact arguments and observed guidance
+// version. A new instruction version always requires a new authorization.
+func (r *approvalRequest) grantIdentity() ([32]byte, bool) {
+	id, ok := grantIdentity(r.Call)
+	if !ok || r.guidance == "" {
+		return id, ok
+	}
+	return sha256.Sum256(append(id[:], []byte(r.guidance)...)), true
+}
+
 func grantIdentity(call provider.ToolCall) ([32]byte, bool) {
 	if call.Name != "edit" {
 		return [32]byte{}, false

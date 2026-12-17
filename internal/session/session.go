@@ -1,4 +1,5 @@
-package client
+// Package session owns the legacy durable session log and its filesystem metadata.
+package session
 
 import (
 	"bytes"
@@ -19,7 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ckyong826/gocode/internal/agent"
+	"github.com/ckyong826/gocode/internal/protocol"
 	"github.com/ckyong826/gocode/internal/provider"
 )
 
@@ -48,7 +49,8 @@ type sessionFile interface {
 	Close() error
 }
 
-type session struct {
+// Session has a single owner. Calls must be serialized, as in the client.
+type Session struct {
 	id          string
 	root        string
 	file        sessionFile
@@ -58,9 +60,10 @@ type session struct {
 	pending     string
 	interrupted bool
 	broken      bool
+	provisional bool // Only a newly created, never-started session may be discarded.
 }
 
-func createSession(dir, root string) (*session, error) {
+func Create(dir, root string) (*Session, error) {
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, err
@@ -68,11 +71,14 @@ func createSession(dir, root string) (*session, error) {
 	return openSession(dir, root, hex.EncodeToString(id[:]), true)
 }
 
-func resumeSession(dir, root, id string) (*session, error) {
+func Resume(dir, root, id string) (*Session, error) {
 	return openSession(dir, root, id, false)
 }
 
-func openSession(dir, root, id string, create bool) (*session, error) {
+// ValidID checks the on-disk session identifier syntax.
+func ValidID(id string) bool { return sessionID.MatchString(id) }
+
+func openSession(dir, root, id string, create bool) (*Session, error) {
 	if !sessionID.MatchString(id) {
 		return nil, errors.New("invalid session ID")
 	}
@@ -94,7 +100,7 @@ func openSession(dir, root, id string, create bool) (*session, error) {
 		return nil, errors.New("session locked or unavailable; close other client or remove a confirmed stale lock")
 	}
 	l.Close()
-	s := &session{id: id, root: root, lock: lock}
+	s := &Session{id: id, root: root, lock: lock, provisional: create}
 	ok := false
 	defer func() {
 		if !ok {
@@ -126,7 +132,18 @@ func openSession(dir, root, id string, create bool) (*session, error) {
 	return s, nil
 }
 
-func (s *session) append(r sessionRecord) error {
+// ID, Usage and Interrupted expose the current durable session metadata.
+func (s *Session) ID() string            { return s.id }
+func (s *Session) Usage() provider.Usage { return s.usage }
+func (s *Session) Interrupted() bool     { return s.interrupted }
+func (s *Session) IsOpen() bool          { return s.file != nil }
+
+// History returns a detached snapshot of the last completed turns.
+func (s *Session) History() []provider.Message {
+	return protocol.CloneMessages(s.history)
+}
+
+func (s *Session) append(r sessionRecord) error {
 	if s.broken || s.file == nil {
 		return errors.New("session unavailable")
 	}
@@ -168,13 +185,16 @@ func (s *session) append(r sessionRecord) error {
 	return err
 }
 
-func (s *session) begin(prompt string) error {
+func (s *Session) Begin(prompt string) error {
 	if strings.TrimSpace(prompt) == "" {
 		return errors.New("empty session prompt")
 	}
+	// Once a turn is attempted, the session is no longer disposable, even
+	// if its first append fails or the turn is later aborted.
+	s.provisional = false
 	// A resumed unfinished turn must be closed explicitly before the next one.
 	if s.pending != "" {
-		if err := s.abort(); err != nil {
+		if err := s.Abort(); err != nil {
 			return err
 		}
 	}
@@ -185,18 +205,18 @@ func (s *session) begin(prompt string) error {
 	return nil
 }
 
-func (s *session) complete(messages []provider.Message, usage provider.Usage) error {
+func (s *Session) Complete(messages []provider.Message, usage provider.Usage) error {
 	if !usage.Valid() || s.pending == "" || len(messages) <= len(s.history) ||
 		!equalHistory(messages[:len(s.history)], s.history) ||
 		!singleTurn(messages[len(s.history):], s.pending) ||
-		agent.ValidateHistory(messages) != nil {
+		protocol.ValidateHistory(messages) != nil {
 		return errors.New("invalid completed session history")
 	}
 	delta := messages[len(s.history):]
 	if err := s.append(sessionRecord{Kind: "complete", Messages: delta, Usage: usage}); err != nil {
 		return err
 	}
-	s.history, s.usage, s.pending = messages, usage, ""
+	s.history, s.usage, s.pending = protocol.CloneMessages(messages), usage, ""
 	s.interrupted = false
 	return nil
 }
@@ -217,7 +237,7 @@ func equalHistory(a, b []provider.Message) bool {
 	return len(a) == len(b) && (len(a) == 0 || reflect.DeepEqual(a, b))
 }
 
-func (s *session) abort() error {
+func (s *Session) Abort() error {
 	if s.pending == "" {
 		return nil
 	}
@@ -229,7 +249,7 @@ func (s *session) abort() error {
 	return nil
 }
 
-func (s *session) restore() error {
+func (s *Session) restore() error {
 	data, err := io.ReadAll(io.LimitReader(s.file, maxSessionBytes+1))
 	if err != nil || len(data) > maxSessionBytes {
 		return errors.New("session unreadable or too large")
@@ -262,7 +282,7 @@ func (s *session) restore() error {
 		case "complete":
 			history := append(s.history, r.Messages...)
 			if s.pending == "" || len(r.Messages) == 0 ||
-				!singleTurn(r.Messages, s.pending) || agent.ValidateHistory(history) != nil {
+				!singleTurn(r.Messages, s.pending) || protocol.ValidateHistory(history) != nil {
 				return errors.New("corrupt session conversation")
 			}
 			s.history, s.usage, s.pending = history, r.Usage, ""
@@ -290,7 +310,7 @@ func (s *session) restore() error {
 	return nil
 }
 
-func (s *session) Close() error {
+func (s *Session) Close() error {
 	var err error
 	if s.file != nil {
 		err = s.file.Close()
@@ -303,10 +323,10 @@ func (s *session) Close() error {
 	return err
 }
 
-// discardNew removes a newly created, unused session before releasing its
+// DiscardNew removes a newly created, unused session before releasing its
 // exclusive lock. Never use this on restored or committed sessions.
-func (s *session) discardNew() error {
-	if s.lock == "" || s.file == nil || s.pending != "" || len(s.history) != 0 {
+func (s *Session) DiscardNew() error {
+	if !s.provisional || s.broken || s.lock == "" || s.file == nil || s.pending != "" || len(s.history) != 0 {
 		return errors.New("cannot discard active or unowned session")
 	}
 	err := s.file.Close()
@@ -319,12 +339,17 @@ func (s *session) discardNew() error {
 
 // Select latest session for this workspace by file modification time. Inspect
 // only the header; resume validates the entire selected session under lock.
-type sessionSummary struct {
-	id, preview string
-	modified    time.Time
+type Summary struct {
+	ID, Preview string
+	Modified    time.Time
 }
 
-func listSessions(ctx context.Context, dir, root string) ([]sessionSummary, error) {
+// List returns bounded session previews in modification order. sanitize is
+// supplied by the presentation layer; nil leaves text unchanged.
+func List(ctx context.Context, dir, root string, sanitize func(string) string) ([]Summary, error) {
+	if sanitize == nil {
+		sanitize = func(s string) string { return s }
+	}
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, err
@@ -333,7 +358,7 @@ func listSessions(ctx context.Context, dir, root string) ([]sessionSummary, erro
 	if err != nil {
 		return nil, err
 	}
-	var result []sessionSummary
+	var result []Summary
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -357,36 +382,36 @@ func listSessions(ctx context.Context, dir, root string) ([]sessionSummary, erro
 		if err != nil || !found || decodeErr != nil || r.Kind != "header" || r.Workspace != root || r.ID != id {
 			continue
 		}
-		summary := sessionSummary{id: id, modified: info.ModTime()}
+		summary := Summary{ID: id, Modified: info.ModTime()}
 		if first, _, complete := bytes.Cut(rest, []byte{'\n'}); complete {
 			if record, err := decodeSessionRecord(first); err == nil && record.Kind == "begin" {
-				preview := []rune(strings.Join(strings.Fields(terminalText(record.Prompt)), " "))
-				summary.preview = string(preview[:min(100, len(preview))])
+				preview := []rune(strings.Join(strings.Fields(sanitize(record.Prompt)), " "))
+				summary.Preview = string(preview[:min(100, len(preview))])
 			}
 		}
-		if name := loadSessionName(dir, id); name != "" {
-			summary.preview = name
+		if name := loadSessionName(dir, id, sanitize); name != "" {
+			summary.Preview = name
 		}
 		result = append(result, summary)
 	}
 	sort.Slice(result, func(i, j int) bool {
-		if result[i].modified.Equal(result[j].modified) {
-			return result[i].id < result[j].id
+		if result[i].Modified.Equal(result[j].Modified) {
+			return result[i].ID < result[j].ID
 		}
-		return result[i].modified.After(result[j].modified)
+		return result[i].Modified.After(result[j].Modified)
 	})
 	return result, nil
 }
 
-func latestSession(dir, root string) (string, error) {
-	sessions, err := listSessions(context.Background(), dir, root)
+func Latest(dir, root string) (string, error) {
+	sessions, err := List(context.Background(), dir, root, nil)
 	if err != nil {
 		return "", err
 	}
 	if len(sessions) == 0 {
 		return "", errors.New("no session for this workspace")
 	}
-	return sessions[0].id, nil
+	return sessions[0].ID, nil
 }
 
 // Unix permission bits do not describe Windows ACLs. Do not claim to validate
@@ -473,7 +498,18 @@ func uniqueRecordValue(d *json.Decoder, depth int) error {
 	return err
 }
 
-func saveSessionName(dir, id, name string) error {
+// SaveName persists display metadata for the caller's owned session.
+func SaveName(dir, id, name string) error {
+	if !ValidID(id) {
+		return errors.New("invalid session ID")
+	}
+	if name == "" || len(name) > 256 || !utf8.ValidString(name) || strings.ContainsAny(name, "\r\n\t") {
+		return errors.New("invalid session name")
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || !privateMode(info) {
+		return errors.New("session directory must be a private directory (Unix permissions 0700)")
+	}
 	f, err := os.CreateTemp(dir, ".rename-*")
 	if err != nil {
 		return err
@@ -486,7 +522,7 @@ func saveSessionName(dir, id, name string) error {
 	return os.Rename(f.Name(), filepath.Join(dir, id+".name"))
 }
 
-func loadSessionName(dir, id string) string {
+func loadSessionName(dir, id string, sanitize func(string) string) string {
 	path := filepath.Join(dir, id+".name")
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || !privateMode(info) || info.Size() > 256 {
@@ -501,5 +537,5 @@ func loadSessionName(dir, id string) string {
 	if err != nil || len(data) > 256 || !utf8.Valid(data) {
 		return ""
 	}
-	return strings.Join(strings.Fields(terminalText(string(data))), " ")
+	return strings.Join(strings.Fields(sanitize(string(data))), " ")
 }

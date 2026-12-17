@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/ckyong826/gocode/internal/protocol"
 	"github.com/ckyong826/gocode/internal/provider"
 )
 
@@ -60,6 +61,9 @@ func encodeRequest(dialect Dialect, model string, maxCompletionTokens int, req p
 		if size > maxRequestBytes {
 			return nil, provider.ErrRequestLimit
 		}
+	}
+	if err := protocol.ValidateRequestMessages(req.Messages); err != nil {
+		return nil, err
 	}
 	wire := struct {
 		Model               string          `json:"model"`

@@ -25,6 +25,7 @@ type LimitReason string
 const (
 	LimitRuntime        LimitReason = "runtime"
 	LimitContextBytes   LimitReason = "context_bytes"
+	LimitContextTokens  LimitReason = "context_tokens"
 	LimitProviderBytes  LimitReason = "provider_request_bytes"
 	LimitModelTurns     LimitReason = "model_turns"
 	LimitToolCalls      LimitReason = "tool_calls"
@@ -44,7 +45,7 @@ func (e *LimitError) Error() string {
 	if e.Limit > 0 {
 		message = fmt.Sprintf("%s (%d / %d)", message, e.Used, e.Limit)
 	}
-	if e.Reason == LimitContextBytes || e.Reason == LimitProviderBytes {
+	if e.Reason == LimitContextBytes || e.Reason == LimitContextTokens || e.Reason == LimitProviderBytes {
 		message += "; reduce the prompt or start a new session"
 	}
 	return message
@@ -128,14 +129,14 @@ func (a *Agent) run(ctx context.Context, prompt string, sink func(context.Contex
 	return err
 }
 
-func (a *Agent) runModel(ctx context.Context, req provider.CompletionRequest, emit func(AgentEvent), recorder *trace.Recorder, turn uint64) (response modelResponse, err error) {
+func (a *Agent) runModel(ctx context.Context, prepared provider.Prepared, emit func(AgentEvent), recorder *trace.Recorder, turn uint64) (response modelResponse, err error) {
 	if err := ctx.Err(); err != nil {
 		return modelResponse{}, err
 	}
 	if a.provider == nil {
 		return modelResponse{}, ErrNoProvider
 	}
-	stream, err := a.provider.Stream(ctx, req)
+	stream, err := prepared.Send(ctx)
 	if err != nil {
 		if errors.Is(err, provider.ErrRequestLimit) {
 			return modelResponse{}, errors.Join(&LimitError{Reason: LimitProviderBytes}, err)

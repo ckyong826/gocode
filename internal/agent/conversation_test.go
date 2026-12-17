@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ckyong826/gocode/internal/agent"
+	"github.com/ckyong826/gocode/internal/protocol"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/scripted"
 )
@@ -69,7 +70,7 @@ func TestH003_HistoricalToolPairsAreNeverReplayed(t *testing.T) {
 	if err != nil || p.Verify() != nil || len(result.Messages) != 6 {
 		t.Fatalf("history replay or continuation failure: %v %v", err, p.Verify())
 	}
-	if agent.ValidateHistory(history[:2]) == nil {
+	if protocol.ValidateHistory(history[:2]) == nil {
 		t.Fatal("unmatched historical tool call accepted")
 	}
 }

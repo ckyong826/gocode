@@ -6,10 +6,11 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 )
 
 type sessionPicker struct {
-	sessions []sessionSummary
+	sessions []sessionstore.Summary
 	selected int
 }
 
@@ -31,7 +32,7 @@ func (m *terminalModel) pickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		p.selected = min(max(0, len(p.sessions)-1), p.selected+max(1, m.height-5))
 	case tea.KeyEnter:
 		if len(p.sessions) != 0 {
-			id := p.sessions[p.selected].id
+			id := p.sessions[p.selected].ID
 			m.picker = nil
 			return m, m.command("/resume " + id)
 		}
@@ -51,14 +52,14 @@ func (m *terminalModel) pickerView() string {
 	}
 	for i := start; i < end; i++ {
 		s := p.sessions[i]
-		label := s.preview
+		label := s.Preview
 		if label == "" {
-			label = s.id
+			label = s.ID
 		}
-		if m.session != nil && s.id == m.session.id {
+		if m.session != nil && s.ID == m.session.ID() {
 			label = "(current) " + label
 		}
-		label = s.modified.Local().Format("Jan 02 15:04") + "  " + label
+		label = s.Modified.Local().Format("Jan 02 15:04") + "  " + label
 		if i == p.selected {
 			lines = append(lines, headingStyle.Render(ansi.Truncate("› "+label, width, "…")))
 		} else {

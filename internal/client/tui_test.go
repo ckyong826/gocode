@@ -16,6 +16,7 @@ import (
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
 	"github.com/ckyong826/gocode/internal/provider/scripted"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
@@ -109,7 +110,7 @@ func TestC015_TUIApprovalStreamingAndResume(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("old"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := createSession(filepath.Join(home, "sessions"), root)
+	s, err := sessionstore.Create(filepath.Join(home, "sessions"), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,29 +141,29 @@ func TestC015_TUIApprovalStreamingAndResume(t *testing.T) {
 			approved = true
 		}
 	}
-	if !approved || p.Verify() != nil || len(s.history) != 4 || !strings.Contains(m.View(), "done") {
-		t.Fatalf("client failed: approved=%v history=%d script=%v", approved, len(s.history), p.Verify())
+	if !approved || p.Verify() != nil || len(s.History()) != 4 || !strings.Contains(m.View(), "done") {
+		t.Fatalf("client failed: approved=%v history=%d script=%v", approved, len(s.History()), p.Verify())
 	}
 	if data, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(data) != "new" {
 		t.Fatal("approved write not applied")
 	}
-	id := s.id
+	id := s.ID()
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	restored, err := resumeSession(filepath.Join(home, "sessions"), root, id)
+	restored, err := sessionstore.Resume(filepath.Join(home, "sessions"), root, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer restored.Close()
-	if len(restored.history) != 4 || restored.history[2].Content[0].Result.CallID != "w" {
+	if len(restored.History()) != 4 || restored.History()[2].Content[0].Result.CallID != "w" {
 		t.Fatal("session lost tool result")
 	}
 }
 
 func TestC016_TUIMultilineCommandsAndCancel(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
-	s, err := createSession(filepath.Join(home, "sessions"), root)
+	s, err := sessionstore.Create(filepath.Join(home, "sessions"), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,12 +183,12 @@ func TestC016_TUIMultilineCommandsAndCancel(t *testing.T) {
 	}
 	awaitLocalIO(t, m, m.command("/new"))
 	defer m.session.Close()
-	if m.session.id == s.id {
+	if m.session.ID() == s.ID() {
 		t.Fatal("/new did not create session")
 	}
-	awaitLocalIO(t, m, m.command("/resume "+s.id))
+	awaitLocalIO(t, m, m.command("/resume "+s.ID()))
 	defer m.session.Close()
-	if m.session.id != s.id {
+	if m.session.ID() != s.ID() {
 		t.Fatal("/resume did not restore session")
 	}
 	m.p = writeSequence(t, root, false)
@@ -213,7 +214,7 @@ func TestC016_TUIMultilineCommandsAndCancel(t *testing.T) {
 			awaitLocalIO(t, m, cmd)
 		}
 	}
-	if !m.session.interrupted || len(m.session.history) != 0 {
+	if !m.session.Interrupted() || len(m.session.History()) != 0 {
 		t.Fatal("cancelled turn was committed")
 	}
 	if _, err := os.Stat(filepath.Join(root, "a.txt")); !os.IsNotExist(err) {
@@ -226,7 +227,7 @@ func TestC017_OneShotResumeIncludesInstructions(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("project rules"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	instructions, err := loadInstructions(home, root)
+	instructions, err := tool.LoadInstructions(home, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +324,7 @@ func TestInteractiveWriteFixture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("old"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := createSession(filepath.Join(home, "sessions"), root)
+	s, err := sessionstore.Create(filepath.Join(home, "sessions"), root)
 	if err != nil {
 		t.Fatal(err)
 	}

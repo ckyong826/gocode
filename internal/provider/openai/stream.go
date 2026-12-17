@@ -149,8 +149,16 @@ func (s *stream) frame() (string, error) {
 	if err := s.ctx.Err(); err != nil {
 		return "", err
 	}
-	// EOF without an explicit [DONE] is never a completed response.
-	return "", ErrProtocol
+	// A scanner size violation is a malformed/oversized protocol frame,
+	// not a retryable interrupted transport.
+	if errors.Is(s.scanner.Err(), bufio.ErrTooLong) {
+		return "", ErrProtocol
+	}
+	// EOF or a transport read failure without [DONE] is incomplete. Keep
+	// the legacy sentinel, but do not expose raw transport error details.
+	return "", errors.Join(ErrProtocol, &provider.Failure{
+		Kind: provider.FailureIncomplete, Message: "model stream ended before completion",
+	})
 }
 
 type chunk struct {
@@ -182,7 +190,12 @@ type chunk struct {
 
 func (s *stream) accept(data string) error {
 	if data == "[DONE]" {
-		if s.reason == "" || (s.thinking && s.reason == provider.FinishToolCalls && !s.hasReasoning) {
+		if s.reason == "" {
+			return errors.Join(ErrProtocol, &provider.Failure{
+				Kind: provider.FailureIncomplete, Message: "model stream ended without a finish reason",
+			})
+		}
+		if s.thinking && s.reason == provider.FinishToolCalls && !s.hasReasoning {
 			return ErrProtocol
 		}
 		s.pending = append(s.pending, provider.StreamEvent{Type: provider.EventResponseCompleted, FinishReason: s.reason, Usage: s.usage})

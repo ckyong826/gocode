@@ -25,7 +25,7 @@ func testOnlyImport(path string) bool {
 // Core packages must remain independent of CLI composition and UI libraries.
 func coreImportsUI(pkg, imported string) bool {
 	core := false
-	for _, name := range []string{"agent", "provider", "tool", "trace"} {
+	for _, name := range []string{"agent", "contextengine", "protocol", "provider", "session", "tool", "trace"} {
 		root := module + "/internal/" + name
 		core = core || pkg == root || strings.HasPrefix(pkg, root+"/")
 	}
@@ -40,6 +40,26 @@ func coreImportsUI(pkg, imported string) bool {
 
 func within(path, root string) bool {
 	return path == root || strings.HasPrefix(path, root+"/")
+}
+
+// The normalized protocol and durable session cannot depend on runtime
+// orchestration. Provider adapters may use protocol validation, but cannot
+// access session state, the agent, its context engine, or the tools.
+func violatesCoreLayering(pkg, imported string) bool {
+	root := module + "/internal/"
+	var forbidden []string
+	switch {
+	case within(pkg, root+"protocol"), within(pkg, root+"session"):
+		forbidden = []string{"agent", "contextengine", "tool"}
+	case within(pkg, root+"provider"):
+		forbidden = []string{"agent", "contextengine", "session", "tool"}
+	}
+	for _, name := range forbidden {
+		if within(imported, root+name) {
+			return true
+		}
+	}
+	return false
 }
 
 // Every edge into evaluator/fixture code must originate inside the evaluator
@@ -99,6 +119,9 @@ func TestProductionDoesNotImportTestSupport(t *testing.T) {
 			if violatesEvaluationBoundary(module+"/"+filepath.ToSlash(rel), importPath) {
 				t.Errorf("%s: forbidden evaluation dependency %s", path, importPath)
 			}
+			if violatesCoreLayering(module+"/"+filepath.ToSlash(rel), importPath) {
+				t.Errorf("%s: forbidden core dependency %s", path, importPath)
+			}
 			if coreImportsUI(module+"/"+filepath.ToSlash(rel), importPath) {
 				t.Errorf("%s: core source must not import UI dependency %s", path, importPath)
 			}
@@ -135,6 +158,8 @@ func TestTestOnlyImportClassification(t *testing.T) {
 func TestCoreBoundaryClassification(t *testing.T) {
 	if !coreImportsUI(module+"/internal/agent", module+"/internal/client") ||
 		!coreImportsUI(module+"/internal/provider/openai", "github.com/charmbracelet/bubbletea") ||
+		!coreImportsUI(module+"/internal/protocol", module+"/internal/client") ||
+		!coreImportsUI(module+"/internal/session", module+"/internal/client") ||
 		coreImportsUI(module+"/internal/client", module+"/internal/agent") ||
 		coreImportsUI(module+"/internal/agent", module+"/internal/provider") {
 		t.Fatal("incorrect client/core dependency classification")
@@ -157,6 +182,28 @@ func TestEvaluationBoundaryClassification(t *testing.T) {
 		{"internal/evaluation", "cmd/eval", true},
 	} {
 		if violatesEvaluationBoundary(module+"/"+tc.from, module+"/"+tc.to) != tc.forbidden {
+			t.Fatalf("wrong boundary for %s -> %s", tc.from, tc.to)
+		}
+	}
+}
+
+func TestCoreLayeringClassification(t *testing.T) {
+	for _, tc := range []struct {
+		from, to  string
+		forbidden bool
+	}{
+		{"protocol", "agent", true},
+		{"protocol", "provider", false},
+		{"session", "contextengine", true},
+		{"session", "tool/native", true},
+		{"session", "protocol", false},
+		{"provider/openai", "session", true},
+		{"provider/openai", "tool", true},
+		{"provider/openai", "protocol", false},
+		{"contextengine", "provider", false},
+		{"agent", "session", false},
+	} {
+		if violatesCoreLayering(module+"/internal/"+tc.from, module+"/internal/"+tc.to) != tc.forbidden {
 			t.Fatalf("wrong boundary for %s -> %s", tc.from, tc.to)
 		}
 	}

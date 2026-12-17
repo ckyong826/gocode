@@ -15,6 +15,7 @@ import (
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
@@ -88,7 +89,7 @@ func RunCLIWithStartupCheck(ctx context.Context, args []string, out, diagnostics
 		return 2
 	}
 	cfg.startupCheck = check
-	p, err := openai.New(openai.Config{Dialect: cfg.dialect, Model: cfg.model, APIKey: cfg.key, Thinking: cfg.thinking})
+	p, err := openai.New(cfg.modelProviderConfig())
 	if err == nil {
 		err = runClient(ctx, cfg, p, out, diagnostics)
 	}
@@ -103,7 +104,7 @@ func RunCLIWithStartupCheck(ctx context.Context, args []string, out, diagnostics
 }
 
 func newAgent(cfg config, p provider.Provider, approve tool.Approver, limits agent.Limits) (*agent.Agent, error) {
-	registry, err := tool.NewNativeRegistry(cfg.cwd, tool.ShellConfig{Env: childEnvironment(os.Environ())})
+	registry, err := tool.NewNativeRegistryWithGuidance(cfg.cwd, cfg.home, tool.ShellConfig{Env: childEnvironment(os.Environ())})
 	if err != nil {
 		return nil, err
 	}
@@ -170,18 +171,18 @@ func runPromptResult(ctx context.Context, cfg config, p provider.Provider, out, 
 
 func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) (runErr error) {
 	dir := filepath.Join(cfg.home, "sessions")
-	var s *session
+	var s *sessionstore.Session
 	var err error
 	if cfg.latest {
-		cfg.resume, err = latestSession(dir, cfg.cwd)
+		cfg.resume, err = sessionstore.Latest(dir, cfg.cwd)
 		if err != nil {
 			return err
 		}
 	}
 	if cfg.resume != "" {
-		s, err = resumeSession(dir, cfg.cwd, cfg.resume)
+		s, err = sessionstore.Resume(dir, cfg.cwd, cfg.resume)
 	} else {
-		s, err = createSession(dir, cfg.cwd)
+		s, err = sessionstore.Create(dir, cfg.cwd)
 	}
 	if err != nil {
 		return err
@@ -190,31 +191,32 @@ func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagno
 	if cfg.prompt == "" {
 		return runInteractive(ctx, cfg, p, s, out)
 	}
-	if s.interrupted {
+	if s.Interrupted() {
 		fmt.Fprintln(diagnostics, "Previous run interrupted; inspect workspace changes. No tools were replayed.")
 	}
-	fmt.Fprintln(diagnostics, "Session:", s.id)
-	cfg.history = s.history
-	cfg.instructions, err = loadInstructions(cfg.home, cfg.cwd)
+	fmt.Fprintln(diagnostics, "Session:", s.ID())
+	cfg.history = s.History()
+	cfg.sessionID = s.ID()
+	cfg.instructions, err = tool.LoadInstructions(cfg.home, cfg.cwd)
 	if err != nil {
 		return err
 	}
-	if err := s.begin(cfg.prompt); err != nil {
+	if err := s.Begin(cfg.prompt); err != nil {
 		return err
 	}
 	result := runPromptResult(ctx, cfg, p, out, diagnostics)
 	return finishSessionRun(s, result)
 }
 
-func finishSessionRun(s *session, result runResult) error {
+func finishSessionRun(s *sessionstore.Session, result runResult) error {
 	if result.Err != nil || result.Status != agent.RunCompleted {
 		if result.Err == nil {
 			result.Err = errors.New("run did not complete")
 		}
-		return errors.Join(result.Err, s.abort())
+		return errors.Join(result.Err, s.Abort())
 	}
-	if err := s.complete(result.Conversation.Messages, result.Conversation.Usage); err != nil {
-		return errors.Join(fmt.Errorf("agent completed, but session history was not saved; inspect workspace and resume only the last durable turn: %w", err), s.abort())
+	if err := s.Complete(result.Conversation.Messages, result.Conversation.Usage); err != nil {
+		return errors.Join(fmt.Errorf("agent completed, but session history was not saved; inspect workspace and resume only the last durable turn: %w", err), s.Abort())
 	}
 	return nil
 }

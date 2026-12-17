@@ -32,11 +32,13 @@ const (
 // contain sensitive content and are not the metadata-only diagnostic trace.
 // Terminal failures are returned by Run, not stored in the event.
 type AgentEvent struct {
-	Type         EventType
-	Text         string
-	Call         provider.ToolCall
-	Result       tool.Outcome
-	Output       tool.OutputDelta
-	Usage        provider.Usage
-	ContextBytes int
+	Type              EventType
+	Text              string
+	Call              provider.ToolCall
+	Result            tool.Outcome
+	Output            tool.OutputDelta
+	Usage             provider.Usage
+	ContextBytes      int
+	ContextTokens     int
+	ContextTokenLimit int
 }

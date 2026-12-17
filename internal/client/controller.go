@@ -35,6 +35,7 @@ type runResult struct {
 
 type approvalRequest struct {
 	Call     provider.ToolCall
+	guidance string
 	ctx      context.Context
 	reason   string
 	reply    chan bool
@@ -82,7 +83,7 @@ func startRunWithLimits(ctx context.Context, cfg config, p provider.Provider, in
 		defer close(run.events)
 		defer cancel()
 		run.result.Conversation, run.result.Err = a.RunConversationWithEvents(runCtx, agent.ConversationInput{
-			History: cfg.history, Instructions: cfg.instructions, Prompt: cfg.prompt, MaxContextBytes: cfg.contextBytes,
+			History: cfg.history, SessionID: cfg.sessionID, Instructions: cfg.instructions, Prompt: cfg.prompt, MaxContextBytes: cfg.contextBytes, MaxContextTokens: cfg.contextTokens,
 		}, func(eventCtx context.Context, e agent.AgentEvent) {
 			switch e.Type {
 			case agent.RunCompleted, agent.RunFailed, agent.RunCancelled, agent.RunLimitReached:
@@ -110,7 +111,7 @@ func (r *runHandle) send(ctx context.Context, e clientEvent) bool {
 func (r *runHandle) approve(ctx context.Context, call provider.ToolCall) (bool, error) {
 	requestCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	request := &approvalRequest{Call: call, ctx: requestCtx, reply: make(chan bool, 1)}
+	request := &approvalRequest{Call: call, guidance: tool.ApprovalScope(ctx), ctx: requestCtx, reply: make(chan bool, 1)}
 	if !r.send(requestCtx, clientEvent{approval: request}) {
 		return false, requestCtx.Err()
 	}

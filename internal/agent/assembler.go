@@ -2,7 +2,6 @@ package agent
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -10,7 +9,7 @@ import (
 	"github.com/ckyong826/gocode/internal/provider"
 )
 
-var ErrIncompleteResponse = errors.New("incomplete model response")
+var ErrIncompleteResponse = &provider.Failure{Kind: provider.FailureIncomplete, Message: "incomplete model response"}
 
 type modelResponse struct {
 	Message      provider.Message
