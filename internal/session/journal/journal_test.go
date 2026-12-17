@@ -89,6 +89,50 @@ func TestJournalUnknownVersionFailsClosed(t *testing.T) {
 	}
 }
 
+func TestJournalRootStorageQuotaAndMidFileCorruption(t *testing.T) {
+	dir, root := filepath.Join(t.TempDir(), "v2"), t.TempDir()
+	limits := journal.DefaultLimits()
+	limits.MaxArtifactBytes = 2048
+	limits.ArtifactQuotaBytes = 4096
+	limits.CleanupReserveBytes = 1024
+	limits.AgentLogBytes = 4096
+	limits.RootStorageBytes = 4096
+
+	j := openTestJournal(t, dir, root, "sess-rootcap", "agent-root", limits)
+	if _, err := j.PutArtifact("live", []byte(strings.Repeat("x", 2000))); err != nil {
+		t.Fatal(err)
+	}
+	// Combined log + artifact + cleanup reserve exceeds 4096 root storage cap.
+	if _, err := j.AcceptUserInput("task-1", strings.Repeat("y", 1500)); !errors.Is(err, journal.ErrQuotaExceeded) {
+		t.Fatalf("expected ErrQuotaExceeded at root storage cap, got %v", err)
+	}
+	logPath := j.LogPath()
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Inject a malformed mid-file line followed by newline; reopen must fail closed.
+	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("{corrupt-json}\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := journal.Open(journal.Options{
+		Dir:       dir,
+		Workspace: root,
+		SessionID: "sess-rootcap",
+		AgentID:   "agent-root",
+		Limits:    limits,
+	}); !errors.Is(err, journal.ErrCorruptJournal) {
+		t.Fatalf("expected ErrCorruptJournal on corrupt line, got %v", err)
+	}
+}
+
 func TestOperationStartPreconditionsAndUncertainOutcome(t *testing.T) {
 	dir, root := filepath.Join(t.TempDir(), "v2"), t.TempDir()
 	j := openTestJournal(t, dir, root, "sess-op", "agent-root", journal.DefaultLimits())

@@ -592,17 +592,17 @@ func (j *Journal) RecordProjectionCommit(in ProjectionCommitInput) (Record, erro
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	r, err := j.appendLocked(Record{
-		Kind:             KindProjectionCommit,
-		Origin:           protocol.OriginLocal,
-		BaseRevision:     in.BaseRevision,
-		Revision:         in.Revision,
-		SourceCursor:     in.SourceCursor,
-		ArtifactID:       in.ArtifactID,
-		ProtectedIDs:     append([]string(nil), in.ProtectedIDs...),
-		PendingIDs:       append([]string(nil), in.PendingIDs...),
-		AppliedDeliverys: append([]string(nil), in.AppliedDeliveries...),
-		SatisfiedScheds:  append([]string(nil), in.SatisfiedScheds...),
-		Reason:           in.Reason,
+		Kind:              KindProjectionCommit,
+		Origin:            protocol.OriginLocal,
+		BaseRevision:      in.BaseRevision,
+		Revision:          in.Revision,
+		SourceCursor:      in.SourceCursor,
+		ArtifactID:        in.ArtifactID,
+		ProtectedIDs:      append([]string(nil), in.ProtectedIDs...),
+		PendingIDs:        append([]string(nil), in.PendingIDs...),
+		AppliedDeliveries: append([]string(nil), in.AppliedDeliveries...),
+		SatisfiedScheds:   append([]string(nil), in.SatisfiedScheds...),
+		Reason:            in.Reason,
 	})
 	if err != nil {
 		return Record{}, err
@@ -831,6 +831,9 @@ func (j *Journal) PutArtifact(owner string, data []byte) (ArtifactMeta, error) {
 	if j.artifactBytes+size > usableQuota {
 		return ArtifactMeta{}, ErrQuotaExceeded
 	}
+	if j.fileSize+j.artifactBytes+size > j.limits.RootStorageBytes-j.limits.CleanupReserveBytes {
+		return ArtifactMeta{}, ErrQuotaExceeded
+	}
 	tmp, err := os.CreateTemp(j.artifactDir, ".art-*")
 	if err != nil {
 		return ArtifactMeta{}, err
@@ -1006,10 +1009,12 @@ func (j *Journal) appendLocked(r Record) (Record, error) {
 		return Record{}, ErrQuotaExceeded
 	}
 	limit := j.limits.AgentLogBytes
+	rootLimit := j.limits.RootStorageBytes
 	if r.Kind != KindTerminal && r.Kind != KindRecovery {
 		limit -= j.limits.CleanupReserveBytes
+		rootLimit -= j.limits.CleanupReserveBytes
 	}
-	if j.fileSize+int64(len(raw)) > limit {
+	if j.fileSize+int64(len(raw)) > limit || j.fileSize+j.artifactBytes+int64(len(raw)) > rootLimit {
 		return Record{}, ErrQuotaExceeded
 	}
 	offset := j.fileSize
@@ -1082,9 +1087,6 @@ func (j *Journal) rebuildIndex() error {
 		line := bytes.TrimRight(data[offset:offset+int64(nl)], "\r")
 		rec, err := DecodeRecord(line)
 		if err != nil {
-			if offset+lineLen < int64(len(data)) || errors.Is(err, ErrUnsupportedVersion) {
-				return err
-			}
 			return err
 		}
 		if rec.SessionID != j.sessionID || rec.AgentID != j.agentID {

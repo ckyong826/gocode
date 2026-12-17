@@ -223,6 +223,7 @@ type Reducer struct {
 	offloadThreshold int
 	previewBytes     int
 	recentRetention  int
+	reserve          int
 
 	// L0 content tracking: contentKey -> latest item ID and content hash
 	latestByKey map[string]struct {
@@ -256,6 +257,7 @@ type ReducerConfig struct {
 	OffloadThreshold int
 	PreviewBytes     int
 	RecentRetention  int
+	Reserve          int
 }
 
 // NewReducer builds a Reducer and restores prior episode counters from j when
@@ -283,6 +285,10 @@ func NewReducer(cfg ReducerConfig) (*Reducer, error) {
 	if recent <= 0 {
 		recent = DefaultRecentRetentionCount
 	}
+	reserve := cfg.Reserve
+	if reserve <= 0 {
+		reserve = Headroom(cfg.Budget.Hard)
+	}
 	r := &Reducer{
 		projection:       cfg.Projection,
 		journal:          cfg.Journal,
@@ -296,6 +302,7 @@ func NewReducer(cfg ReducerConfig) (*Reducer, error) {
 		offloadThreshold: offload,
 		previewBytes:     preview,
 		recentRetention:  recent,
+		reserve:          reserve,
 		latestByKey: make(map[string]struct {
 			itemID string
 			hash   string
@@ -696,6 +703,19 @@ func (r *Reducer) RunL2(ctx context.Context, focus string) (ReductionResult, err
 			lastErr = err.Error()
 			continue
 		}
+		if r.journal != nil {
+			missingRef := false
+			for _, ref := range cand.CoveredRefs {
+				if strings.HasPrefix(ref, "art-") && !r.journal.HasArtifact(ref) {
+					lastErr = fmt.Sprintf("compaction candidate cited missing artifact ref %q", ref)
+					missingRef = true
+					break
+				}
+			}
+			if missingRef {
+				continue
+			}
+		}
 		if r.verifier != nil && verifications < MaxSemanticVerifications {
 			verifications++
 			if err := r.verifier.Verify(ctx, req, cand); err != nil {
@@ -967,7 +987,7 @@ func (r *Reducer) Diagnostics() (Diagnostics, error) {
 		LastReason:       r.lastReason,
 		Floor:            floor,
 		Headroom:         Headroom(r.budget.Hard),
-		Reserve:          256,
+		Reserve:          r.reserve,
 		Budget:           r.budget,
 		ActiveItems:      len(items),
 		OffloadedItems:   offloaded,
