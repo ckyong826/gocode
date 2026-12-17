@@ -168,17 +168,17 @@ type BatchOutcome struct {
 
 // ReductionResult summarizes the outcome of an L0–L4 reduction pass.
 type ReductionResult struct {
-	Level         ReductionLevel
-	Status        ReductionStatus
-	BeforeBytes   int
-	AfterBytes    int
-	Reclaimed     int
-	NewRevision   uint64
-	EpisodeID     string
-	Reason        string
-	Warning       string
-	Handover      *RecoverableStop
-	SatisfiedIDs  []string
+	Level        ReductionLevel
+	Status       ReductionStatus
+	BeforeBytes  int
+	AfterBytes   int
+	Reclaimed    int
+	NewRevision  uint64
+	EpisodeID    string
+	Reason       string
+	Warning      string
+	Handover     *RecoverableStop
+	SatisfiedIDs []string
 }
 
 // RecoverableStop is the deterministic L4 stop payload (never external undo).
@@ -446,8 +446,6 @@ func (r *Reducer) ReclaimL1() (ReductionResult, error) {
 		cutoff = 0
 	}
 
-	// Identify call IDs belonging to incomplete or recent tool groups so we
-	// never break protocol pairing.
 	reclaimed := 0
 	next := make([]Item, 0, len(items))
 	for i, it := range items {
@@ -624,7 +622,6 @@ func (r *Reducer) RunL2(ctx context.Context, focus string) (ReductionResult, err
 		return ReductionResult{}, err
 	}
 
-	// Build tool-disabled, reasoning-stripped chronological source for L2.
 	var sourceMsgs []provider.Message
 	var sourceRefs []string
 	var hardItems []Item
@@ -743,7 +740,6 @@ func (r *Reducer) RunL2(ctx context.Context, focus string) (ReductionResult, err
 		},
 	}
 
-	// Preserve all hard-protected original items verbatim alongside the summary.
 	nextItems := make([]Item, 0, len(hardItems)+1)
 	nextItems = append(nextItems, hardItems...)
 	nextItems = append(nextItems, summaryItem)
