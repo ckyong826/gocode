@@ -109,6 +109,38 @@ type Page struct {
 	HasMore    bool
 }
 
+// SearchResult holds bounded portable hits returned by Search.
+type SearchResult struct {
+	Hits      []PortableView
+	Truncated bool
+}
+
+// ProjectionCommitInput captures the durable fields of an atomic projection
+// commit persisted before activation.
+type ProjectionCommitInput struct {
+	BaseRevision      uint64
+	Revision          uint64
+	SourceCursor      uint64
+	ArtifactID        string
+	ProtectedIDs      []string
+	PendingIDs        []string
+	AppliedDeliveries []string
+	SatisfiedScheds   []string
+	Reason            string
+}
+
+// CompactionEpisodeInput captures durable compaction episode telemetry across
+// restarts and provider switches.
+type CompactionEpisodeInput struct {
+	EpisodeID        string
+	Status           string
+	Attempts         int
+	NoProgressCycles int
+	SourceCursor     uint64
+	ProtectedIDs     []string
+	Reason           string
+}
+
 type recordLoc struct {
 	recordID string
 	sequence uint64
@@ -155,6 +187,8 @@ type Journal struct {
 	pins             map[string]map[string]bool
 	expiredArtifacts map[string]bool
 	ledgerRecords    []Record
+	latestCommit     *Record
+	episodes         []Record
 }
 
 // Open creates or reopens a private per-agent v2 journal under an exclusive
@@ -294,11 +328,21 @@ func (j *Journal) AgentID() string { return j.agentID }
 // LogPath returns the path to the active v2 JSONL file.
 func (j *Journal) LogPath() string { return j.logPath }
 
-// InjectFile swaps the active file handle for fault-injection tests.
-func (j *Journal) InjectFile(f File) {
+// NextSequence returns the highest persisted monotonic sequence number.
+func (j *Journal) NextSequence() uint64 {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.file = f
+	return j.nextSeq
+}
+
+// WrapFile wraps the active file handle for fault-injection tests without
+// leaking the underlying OS descriptor (required for Windows TempDir cleanup).
+func (j *Journal) WrapFile(fn func(File) File) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.file != nil && fn != nil {
+		j.file = fn(j.file)
+	}
 }
 
 // Uncertain reports whether an operation outcome failed to persist after a
@@ -330,6 +374,27 @@ func (j *Journal) ProtectedUserInputs() []ProtectedInput {
 	defer j.mu.Unlock()
 	out := make([]ProtectedInput, len(j.protected))
 	copy(out, j.protected)
+	return out
+}
+
+// LatestProjectionCommit returns a detached copy of the most recent durable
+// projection commit, or false if none exists.
+func (j *Journal) LatestProjectionCommit() (Record, bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.latestCommit == nil {
+		return Record{}, false
+	}
+	return *j.latestCommit, true
+}
+
+// CompactionEpisodes returns a detached slice of durable compaction episode
+// records persisted across restarts or provider switches.
+func (j *Journal) CompactionEpisodes() []Record {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := make([]Record, len(j.episodes))
+	copy(out, j.episodes)
 	return out
 }
 
@@ -515,6 +580,67 @@ func (j *Journal) RecordOperationOutcome(opID string, state OperationState, arti
 	return r, nil
 }
 
+// RecordProjectionCommit durably persists an atomic projection revision commit
+// before the context engine activates it in memory.
+func (j *Journal) RecordProjectionCommit(in ProjectionCommitInput) (Record, error) {
+	if in.Revision == 0 {
+		return Record{}, errors.New("projection revision must be positive")
+	}
+	if in.ArtifactID != "" && !ValidID(in.ArtifactID) {
+		return Record{}, errors.New("invalid projection artifact ID")
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	r, err := j.appendLocked(Record{
+		Kind:             KindProjectionCommit,
+		Origin:           protocol.OriginLocal,
+		BaseRevision:     in.BaseRevision,
+		Revision:         in.Revision,
+		SourceCursor:     in.SourceCursor,
+		ArtifactID:       in.ArtifactID,
+		ProtectedIDs:     append([]string(nil), in.ProtectedIDs...),
+		PendingIDs:       append([]string(nil), in.PendingIDs...),
+		AppliedDeliverys: append([]string(nil), in.AppliedDeliveries...),
+		SatisfiedScheds:  append([]string(nil), in.SatisfiedScheds...),
+		Reason:           in.Reason,
+	})
+	if err != nil {
+		return Record{}, err
+	}
+	cp := r
+	j.latestCommit = &cp
+	if in.ArtifactID != "" {
+		j.pinLocked(in.ArtifactID, fmt.Sprintf("projection:%d", in.Revision))
+	}
+	return r, nil
+}
+
+// RecordCompactionEpisode durably logs a compaction episode transition so
+// suppression and no-progress counters survive restarts and provider switches.
+func (j *Journal) RecordCompactionEpisode(in CompactionEpisodeInput) (Record, error) {
+	if !ValidID(in.EpisodeID) {
+		return Record{}, errors.New("invalid compaction episode ID")
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	r, err := j.appendLocked(Record{
+		Kind:             KindCompactionEpisode,
+		Origin:           protocol.OriginLocal,
+		EpisodeID:        in.EpisodeID,
+		EpisodeStatus:    in.Status,
+		EpisodeAttempts:  in.Attempts,
+		NoProgressCycles: in.NoProgressCycles,
+		SourceCursor:     in.SourceCursor,
+		ProtectedIDs:     append([]string(nil), in.ProtectedIDs...),
+		Reason:           in.Reason,
+	})
+	if err != nil {
+		return Record{}, err
+	}
+	j.episodes = append(j.episodes, r)
+	return r, nil
+}
+
 // RecordRecovery appends an explicit recovery or reconciliation event.
 func (j *Journal) RecordRecovery(taskID, opID, reason string, uncertain bool) (Record, error) {
 	j.mu.Lock()
@@ -601,7 +727,6 @@ func (j *Journal) List(scope AuthScope, afterSeq uint64, maxBytes int) (Page, er
 			break
 		}
 		if len(page.Items) == 0 && needed > budget {
-			// Bound a single oversized item safely rather than exceeding page budget.
 			view.Prompt = truncateUTF8(view.Prompt, max(0, budget/4))
 			if view.Message != nil {
 				for k := range view.Message.Content {
@@ -619,6 +744,69 @@ func (j *Journal) List(scope AuthScope, afterSeq uint64, maxBytes int) (Page, er
 		used += needed
 	}
 	return page, nil
+}
+
+// Search performs a bounded case-insensitive substring search over portable
+// fields, capped at limits.MaxSearchHits (50) and limits.PageBytes (64 KiB).
+// Unauthorized callers receive uniform ErrNotFound.
+func (j *Journal) Search(scope AuthScope, query string, maxHits, maxBytes int) (SearchResult, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if !j.authorizedLocked(scope) {
+		return SearchResult{}, ErrNotFound
+	}
+	needle := strings.ToLower(strings.TrimSpace(query))
+	if needle == "" {
+		return SearchResult{}, nil
+	}
+	hitLimit := j.limits.MaxSearchHits
+	if maxHits > 0 && maxHits < hitLimit {
+		hitLimit = maxHits
+	}
+	byteLimit := j.limits.PageBytes
+	if maxBytes > 0 && maxBytes < byteLimit {
+		byteLimit = maxBytes
+	}
+	var res SearchResult
+	used := 2
+	for _, loc := range j.ordered {
+		rec, err := j.readAtLocked(loc)
+		if err != nil {
+			return SearchResult{}, err
+		}
+		view := ProjectPortable(rec)
+		if !portableMatches(view, needle) {
+			continue
+		}
+		raw, err := json.Marshal(view)
+		if err != nil {
+			return SearchResult{}, err
+		}
+		if len(res.Hits) >= hitLimit || (len(res.Hits) > 0 && used+len(raw)+1 > byteLimit) {
+			res.Truncated = true
+			break
+		}
+		res.Hits = append(res.Hits, view)
+		used += len(raw) + 1
+	}
+	return res, nil
+}
+
+func portableMatches(v PortableView, needle string) bool {
+	if strings.Contains(strings.ToLower(v.Prompt), needle) ||
+		strings.Contains(strings.ToLower(v.Reason), needle) ||
+		strings.Contains(strings.ToLower(v.ToolName), needle) {
+		return true
+	}
+	if v.Message != nil {
+		for _, b := range v.Message.Content {
+			if strings.Contains(strings.ToLower(b.Text), needle) ||
+				strings.Contains(strings.ToLower(b.Result.Content), needle) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // PutArtifact stores an immutable offloaded payload under quota and reserve
@@ -714,6 +902,25 @@ func (j *Journal) GetArtifact(scope AuthScope, artifactID string) ([]byte, error
 	return data, nil
 }
 
+// HasArtifact reports whether artifactID currently exists on disk (not expired).
+func (j *Journal) HasArtifact(artifactID string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.expiredArtifacts[artifactID] {
+		return false
+	}
+	_, ok := j.artifacts[artifactID]
+	return ok
+}
+
+// HasRecord reports whether recordID exists in the journal index.
+func (j *Journal) HasRecord(recordID string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	_, ok := j.byID[recordID]
+	return ok
+}
+
 // PinArtifact marks an artifact as reachable from a live task, projection, or
 // uncertain operation so SweepArtifacts cannot reclaim it.
 func (j *Journal) PinArtifact(artifactID, owner string) {
@@ -798,7 +1005,6 @@ func (j *Journal) appendLocked(r Record) (Record, error) {
 	if int64(len(raw)) > j.limits.MaxEventBytes {
 		return Record{}, ErrQuotaExceeded
 	}
-	// Reserve cleanup capacity for terminal/recovery records near agent log cap.
 	limit := j.limits.AgentLogBytes
 	if r.Kind != KindTerminal && r.Kind != KindRecovery {
 		limit -= j.limits.CleanupReserveBytes
@@ -869,7 +1075,6 @@ func (j *Journal) rebuildIndex() error {
 	for offset < int64(len(data)) {
 		nl := bytes.IndexByte(data[offset:], '\n')
 		if nl < 0 {
-			// Unterminated trailing bytes are a torn tail from an interrupted write.
 			tornTail = true
 			break
 		}
@@ -877,7 +1082,6 @@ func (j *Journal) rebuildIndex() error {
 		line := bytes.TrimRight(data[offset:offset+int64(nl)], "\r")
 		rec, err := DecodeRecord(line)
 		if err != nil {
-			// A corrupted record before EOF fails closed.
 			if offset+lineLen < int64(len(data)) || errors.Is(err, ErrUnsupportedVersion) {
 				return err
 			}
@@ -931,7 +1135,6 @@ func (j *Journal) rebuildIndex() error {
 			return err
 		}
 	}
-	// Any operation that synced start without a durable outcome is uncertain on restart.
 	for id, tr := range j.ops {
 		if tr.started && !tr.finished {
 			tr.state = StateUncertain
@@ -973,6 +1176,14 @@ func (j *Journal) applyRecoveredLocked(rec Record) {
 		}
 	case KindBudgetCharge:
 		j.ledgerRecords = append(j.ledgerRecords, rec)
+	case KindProjectionCommit:
+		cp := rec
+		j.latestCommit = &cp
+		if rec.ArtifactID != "" {
+			j.pinLocked(rec.ArtifactID, fmt.Sprintf("projection:%d", rec.Revision))
+		}
+	case KindCompactionEpisode:
+		j.episodes = append(j.episodes, rec)
 	case KindRecovery:
 		if rec.Uncertain {
 			j.uncertain = true

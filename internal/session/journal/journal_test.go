@@ -58,7 +58,6 @@ func TestJournalReopenTornTailAndProtectedInput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Simulate an interrupted write leaving an unterminated trailing fragment.
 	f, err := os.OpenFile(j.LogPath(), os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +106,6 @@ func TestOperationStartPreconditionsAndUncertainOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Stale guidance or generation must not start the operation.
 	_, err = j.RecordOperationStart(context.Background(), "op-1", journal.StartPrecondition{
 		ExpectedGeneration:      1,
 		ExpectedGuidanceVersion: "g-v2",
@@ -118,7 +116,6 @@ func TestOperationStartPreconditionsAndUncertainOutcome(t *testing.T) {
 		t.Fatalf("expected ErrStaleOperation, got %v", err)
 	}
 
-	// Valid precondition syncs start.
 	_, err = j.RecordOperationStart(context.Background(), "op-1", journal.StartPrecondition{
 		ExpectedGeneration:      1,
 		ExpectedGuidanceVersion: "g-v1",
@@ -129,13 +126,10 @@ func TestOperationStartPreconditionsAndUncertainOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Inject sync failure when persisting outcome after start -> uncertain effect.
-	rawFile, err := os.OpenFile(j.LogPath(), os.O_RDWR, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rawFile.Close()
-	j.InjectFile(&failingFile{File: rawFile, failSync: true})
+	// Wrap the active file handle so no extra descriptor is leaked on Windows.
+	j.WrapFile(func(f journal.File) journal.File {
+		return &failingFile{File: f, failSync: true}
+	})
 
 	_, err = j.RecordOperationOutcome("op-1", journal.StateSucceeded, "", "wrote file")
 	if !errors.Is(err, journal.ErrUncertainState) {
@@ -150,7 +144,7 @@ func TestOperationStartPreconditionsAndUncertainOutcome(t *testing.T) {
 	}
 }
 
-func TestPortableLookupStripsReasoningAndHidesUnauthorized(t *testing.T) {
+func TestPortableLookupSearchStripsReasoningAndHidesUnauthorized(t *testing.T) {
 	dir, root := filepath.Join(t.TempDir(), "v2"), t.TempDir()
 	j := openTestJournal(t, dir, root, "sess-auth", "agent-root", journal.DefaultLimits())
 	defer j.Close()
@@ -158,7 +152,7 @@ func TestPortableLookupStripsReasoningAndHidesUnauthorized(t *testing.T) {
 	rec, err := j.RecordAssistantResponse("task-1", provider.Message{
 		Role: provider.RoleAssistant,
 		Content: []provider.ContentBlock{
-			{Kind: provider.ContentReasoning, Text: "private chain of thought"},
+			{Kind: provider.ContentReasoning, Text: "private chain of thought secret-token"},
 			{Kind: provider.ContentText, Text: "public answer"},
 		},
 	}, provider.FinishStop, provider.Usage{Known: true, InputTokens: 10, OutputTokens: 5})
@@ -166,9 +160,11 @@ func TestPortableLookupStripsReasoningAndHidesUnauthorized(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Unauthorized scope must get uniform ErrNotFound without disclosing existence.
 	if _, err := j.Lookup(journal.AuthScope{SessionID: "other", AgentID: "agent-root"}, rec.RecordID); !errors.Is(err, journal.ErrNotFound) {
 		t.Fatalf("unauthorized lookup leaked state: %v", err)
+	}
+	if _, err := j.Search(journal.AuthScope{SessionID: "other", AgentID: "agent-root"}, "public", 10, 4096); !errors.Is(err, journal.ErrNotFound) {
+		t.Fatalf("unauthorized search leaked state: %v", err)
 	}
 
 	view, err := j.Lookup(journal.AuthScope{SessionID: "sess-auth", AgentID: "agent-root"}, rec.RecordID)
@@ -179,7 +175,18 @@ func TestPortableLookupStripsReasoningAndHidesUnauthorized(t *testing.T) {
 		t.Fatalf("private reasoning leaked in portable view: %+v", view.Message)
 	}
 
-	page, err := j.List(journal.AuthScope{SessionID: "sess-auth", AgentID: "agent-root"}, 0, 64<<10)
+	// Private reasoning must not be searchable through portable search.
+	scope := journal.AuthScope{SessionID: "sess-auth", AgentID: "agent-root"}
+	secretHits, err := j.Search(scope, "secret-token", 10, 4096)
+	if err != nil || len(secretHits.Hits) != 0 {
+		t.Fatalf("private reasoning matched portable search: %+v %v", secretHits, err)
+	}
+	publicHits, err := j.Search(scope, "public answer", 10, 4096)
+	if err != nil || len(publicHits.Hits) != 1 {
+		t.Fatalf("portable search missed public answer: %+v %v", publicHits, err)
+	}
+
+	page, err := j.List(scope, 0, 64<<10)
 	if err != nil || len(page.Items) < 2 {
 		t.Fatalf("bounded pagination failed: %+v %v", page, err)
 	}
@@ -190,7 +197,7 @@ func TestArtifactsQuotaPinningAndExpiration(t *testing.T) {
 	limits := journal.DefaultLimits()
 	limits.MaxArtifactBytes = 1024
 	limits.ArtifactQuotaBytes = 4096
-	limits.CleanupReserveBytes = 2048 // Usable quota = 2048 bytes.
+	limits.CleanupReserveBytes = 2048
 
 	j := openTestJournal(t, dir, root, "sess-art", "agent-root", limits)
 	defer j.Close()
@@ -204,7 +211,6 @@ func TestArtifactsQuotaPinningAndExpiration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Third artifact would violate usable quota (preserving cleanup reserve).
 	if _, err := j.PutArtifact("", []byte(strings.Repeat("c", 900))); !errors.Is(err, journal.ErrQuotaExceeded) {
 		t.Fatalf("expected ErrQuotaExceeded preserving cleanup reserve, got %v", err)
 	}
@@ -242,7 +248,6 @@ func TestMigrateV1ToV2IdempotentAndPreservesOriginal(t *testing.T) {
 	if err := s.Complete(turn, provider.Usage{Known: true, InputTokens: 20, OutputTokens: 8}); err != nil {
 		t.Fatal(err)
 	}
-	// Leave an interrupted turn in v1.
 	if err := s.Begin("interrupted turn"); err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +263,6 @@ func TestMigrateV1ToV2IdempotentAndPreservesOriginal(t *testing.T) {
 		t.Fatalf("unexpected first migration result: %+v", first)
 	}
 
-	// Idempotent retry returns the same deterministic IDs.
 	second, err := journal.MigrateV1ToV2(v1Dir, v2Dir, root, v1ID, journal.DefaultLimits())
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +271,6 @@ func TestMigrateV1ToV2IdempotentAndPreservesOriginal(t *testing.T) {
 		t.Fatalf("retry was not idempotent: %+v vs %+v", second, first)
 	}
 
-	// Original v1 session remains untouched and usable.
 	reopenedV1, err := session.Resume(v1Dir, root, v1ID)
 	if err != nil {
 		t.Fatalf("legacy v1 session damaged by migration: %v", err)
@@ -277,7 +280,6 @@ func TestMigrateV1ToV2IdempotentAndPreservesOriginal(t *testing.T) {
 		t.Fatalf("legacy v1 history altered: interrupted=%v len=%d", reopenedV1.Interrupted(), len(reopenedV1.History()))
 	}
 
-	// Migrated v2 journal records legacy interruption as uncertain.
 	v2, err := journal.Open(journal.Options{
 		Dir:       v2Dir,
 		Workspace: root,
@@ -315,14 +317,12 @@ func TestRootLedgerReservesReconcilesAndSurvivesRestart(t *testing.T) {
 	if err := ledger.Reserve("chg-2", journal.ChargeSummary, 300); err != nil {
 		t.Fatal(err)
 	}
-	// Unknown usage must retain conservative ceiling (300).
 	if err := ledger.Reconcile("chg-2", 0, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := ledger.Reserve("chg-3", journal.ChargeSummary, 200); err != nil {
 		t.Fatal(err)
 	}
-	// Third summary exceeds category bound of 2.
 	if err := ledger.Reserve("chg-4", journal.ChargeSummary, 100); !errors.Is(err, journal.ErrQuotaExceeded) {
 		t.Fatalf("expected category quota failure, got %v", err)
 	}
@@ -330,7 +330,6 @@ func TestRootLedgerReservesReconcilesAndSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Reopen journal and verify unresolved counters and totals survive restart.
 	reopened := openTestJournal(t, dir, root, "sess-ledger", "agent-root", journal.DefaultLimits())
 	defer reopened.Close()
 	restored, err := journal.NewRootLedger(reopened, limits)
