@@ -850,7 +850,7 @@ func (r *Reducer) ReconstructL3(taskStatus string, unknownEffects, freshObservat
 			hard = append(hard, it)
 		case it.IsError:
 			failureEvidence = append(failureEvidence, it)
-		case strings.HasPrefix(it.ID, "sum-"):
+		case strings.HasPrefix(it.ID, "sum-") || strings.HasPrefix(it.ID, "l3-state-"):
 			summaries = append(summaries, it)
 		default:
 			if it.RecoveryRef != "" {
