@@ -15,6 +15,7 @@ import (
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
@@ -170,18 +171,18 @@ func runPromptResult(ctx context.Context, cfg config, p provider.Provider, out, 
 
 func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) (runErr error) {
 	dir := filepath.Join(cfg.home, "sessions")
-	var s *session
+	var s *sessionstore.Session
 	var err error
 	if cfg.latest {
-		cfg.resume, err = latestSession(dir, cfg.cwd)
+		cfg.resume, err = sessionstore.Latest(dir, cfg.cwd)
 		if err != nil {
 			return err
 		}
 	}
 	if cfg.resume != "" {
-		s, err = resumeSession(dir, cfg.cwd, cfg.resume)
+		s, err = sessionstore.Resume(dir, cfg.cwd, cfg.resume)
 	} else {
-		s, err = createSession(dir, cfg.cwd)
+		s, err = sessionstore.Create(dir, cfg.cwd)
 	}
 	if err != nil {
 		return err
@@ -196,7 +197,7 @@ func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagno
 	fmt.Fprintln(diagnostics, "Session:", s.ID())
 	cfg.history = s.History()
 	cfg.sessionID = s.ID()
-	cfg.instructions, err = loadInstructions(cfg.home, cfg.cwd)
+	cfg.instructions, err = tool.LoadInstructions(cfg.home, cfg.cwd)
 	if err != nil {
 		return err
 	}
@@ -207,7 +208,7 @@ func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagno
 	return finishSessionRun(s, result)
 }
 
-func finishSessionRun(s *session, result runResult) error {
+func finishSessionRun(s *sessionstore.Session, result runResult) error {
 	if result.Err != nil || result.Status != agent.RunCompleted {
 		if result.Err == nil {
 			result.Err = errors.New("run did not complete")

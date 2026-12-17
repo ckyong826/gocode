@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/ckyong826/gocode/internal/provider/openai"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 )
 
 func (m *terminalModel) configureKey(key tea.KeyMsg) tea.Cmd {
@@ -33,7 +34,7 @@ func (m *terminalModel) configureKey(key tea.KeyMsg) tea.Cmd {
 
 // Only the local I/O worker owns the session here. A provider change starts
 // a new session; existing history and approvals are not carried across it.
-func commitInteractiveConfig(ctx context.Context, cfg config, previous *session, store credentialStore, choice setupChoice, loginOnly bool, getenv func(string) string) localIOResult {
+func commitInteractiveConfig(ctx context.Context, cfg config, previous *sessionstore.Session, store credentialStore, choice setupChoice, loginOnly bool, getenv func(string) string) localIOResult {
 	if err := ctx.Err(); err != nil {
 		return localIOResult{err: err}
 	}
@@ -57,9 +58,9 @@ func commitInteractiveConfig(ctx context.Context, cfg config, previous *session,
 	if err := ctx.Err(); err != nil {
 		return localIOResult{err: err}
 	}
-	var next *session
+	var next *sessionstore.Session
 	if nextCfg.dialect != cfg.dialect {
-		next, err = createSession(filepath.Join(cfg.home, "sessions"), cfg.cwd)
+		next, err = sessionstore.Create(filepath.Join(cfg.home, "sessions"), cfg.cwd)
 		if err != nil {
 			return localIOResult{err: err}
 		}

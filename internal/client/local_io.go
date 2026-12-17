@@ -5,6 +5,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/ckyong826/gocode/internal/provider"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 )
 
 type localIOKind uint8
@@ -31,8 +32,8 @@ type localIOResult struct {
 	run          *runHandle
 	cfg          *config
 	provider     provider.Provider
-	session      *session
-	sessions     []sessionSummary
+	session      *sessionstore.Session
+	sessions     []sessionstore.Summary
 	prompt       string
 	runResult    runResult
 	contextBytes int

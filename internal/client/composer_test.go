@@ -15,6 +15,7 @@ import (
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/scripted"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
@@ -138,12 +139,12 @@ func TestE204_NarrowComposerAndMenuStayInsideViewport(t *testing.T) {
 func TestE205_SessionPickerUsesWorkspaceAndResumeContract(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
 	dir := filepath.Join(home, "sessions")
-	current, err := createSession(dir, root)
+	current, err := sessionstore.Create(dir, root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer current.Close()
-	target, err := createSession(dir, root)
+	target, err := sessionstore.Create(dir, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +155,7 @@ func TestE205_SessionPickerUsesWorkspaceAndResumeContract(t *testing.T) {
 	if err := target.Close(); err != nil {
 		t.Fatal(err)
 	}
-	other, err := createSession(dir, t.TempDir())
+	other, err := sessionstore.Create(dir, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +169,7 @@ func TestE205_SessionPickerUsesWorkspaceAndResumeContract(t *testing.T) {
 		t.Fatal("session picker should preview the first prompt on one line")
 	}
 	for i, s := range m.picker.sessions {
-		if s.id == targetID {
+		if s.ID == targetID {
 			m.picker.selected = i
 		}
 	}
@@ -649,7 +650,7 @@ func TestWholeFileWriteNeverUsesSessionGrant(t *testing.T) {
 
 func TestRenameSessionVisibleInPicker(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
-	s, err := createSession(filepath.Join(home, "sessions"), root)
+	s, err := sessionstore.Create(filepath.Join(home, "sessions"), root)
 	if err != nil {
 		t.Fatal(err)
 	}

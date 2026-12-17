@@ -6,14 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 )
 
-const maxScopedInstructionBytes = 64 << 10
+const maxScopedInstructionBytes = maxInstructionBytes
 const maxScopedInstructionDepth = 64
 
 // Scope belongs to one run and one executor. Guidance is evidence, not
@@ -64,12 +61,18 @@ func (s *Scope) deferIfUnseen(g guidance) (string, bool) {
 	if version, ok := s.seen[g.key]; ok && version == g.version && s.pending[g.key] == "" {
 		return "", false
 	}
-	if s.seen[g.key] == "" && s.pending[g.key] == "" && ((!g.present && !s.hasScopedEvidence && !strings.HasPrefix(s.initial, "Use the following project guidance.")) || g.initialMatch) {
+	if s.seen[g.key] == "" && s.pending[g.key] == "" && !s.hasScopedEvidence && ((!g.present && !strings.HasPrefix(s.initial, "Use the following project guidance.")) || g.initialMatch) {
 		s.seen[g.key] = g.version
 		return "", false
 	}
 	s.pending[g.key] = g.version
-	s.hasScopedEvidence = true
+	if !s.hasScopedEvidence {
+		// Earlier base-only scopes were implicitly satisfied by the initial
+		// system prefix, not by explicit scoped evidence. Once nested or
+		// refreshed guidance is delivered, they must be observed explicitly.
+		clear(s.seen)
+		s.hasScopedEvidence = true
+	}
 	id := scopeVersion{key: g.key, version: g.version}
 	if s.delivered[id] {
 		return "Operation deferred; no effect occurred. AGENTS.md for scope " + g.key +
@@ -160,36 +163,18 @@ func (s *Scope) inspect(ctx context.Context, name string, capability Capability,
 			return guidance{}, err
 		}
 		label = filepath.ToSlash(label)
-		info, err := os.Lstat(path)
-		if os.IsNotExist(err) {
-			fmt.Fprintf(hash, "%q:absent\n", label)
-			continue
-		}
-		if err != nil || !info.Mode().IsRegular() {
-			return guidance{}, errors.New("AGENTS.md must be a regular file")
-		}
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil || !samePath(resolved, path) {
-			return guidance{}, errWorkspace
-		}
-		f, err := os.Open(path)
+		file, err := readInstruction(path, true)
 		if err != nil {
 			return guidance{}, err
 		}
-		actual, statErr := f.Stat()
-		if statErr != nil || !os.SameFile(info, actual) {
-			f.Close()
-			return guidance{}, errWorkspace
-		}
-		data, readErr := io.ReadAll(io.LimitReader(f, maxScopedInstructionBytes+1))
-		closeErr := f.Close()
-		if readErr != nil || closeErr != nil || len(data) > maxScopedInstructionBytes || !utf8.Valid(data) {
-			return guidance{}, errors.New("AGENTS.md unreadable, oversized or not UTF-8")
+		if !file.present {
+			fmt.Fprintf(hash, "%q:absent\n", label)
+			continue
 		}
 		g.present = true
-		nestedPresent = nestedPresent || !samePath(dir, w.root)
-		digest := sha256.Sum256(data)
-		fmt.Fprintf(hash, "%q:%x\n", label, digest)
+		nestedPresent = true
+		data := file.data
+		fmt.Fprintf(hash, "%q:%x\n", label, file.digest)
 		heading := fmt.Sprintf("\n%s (ancestor to descendant):\n", label)
 		if out.Len()+len(heading)+len(data) > maxScopedInstructionBytes {
 			return guidance{}, errors.New("combined scoped instructions exceed limit")

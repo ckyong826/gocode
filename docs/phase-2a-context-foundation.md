@@ -33,6 +33,10 @@ the last completed transcript; filesystem effects may remain.
 The compatible adapters prepare a frozen wire request. Unknown model
 metadata uses the same 32 Ki-token input fallback for all adapters, regardless
 of preparation support; the 256-token reserve leaves 32,512 effective tokens.
+When verified window or input metadata exists, a zero local token cap uses
+that profile (including windows above 128 Ki tokens), less the generation
+allowance and fixed reserve where applicable. Explicit local caps remain
+independently bounded at 2 Mi tokens.
 There is no guessed model catalog.
 Flags: --context-tokens, --generation-tokens, --model-window,
 --model-input-tokens, --model-output-tokens. Model-specific limits are
@@ -46,7 +50,10 @@ adapters without a frozen-wire append proof do not use calibration. The optional
 count interface requires explicit caller opt-in; existing adapters do not
 advertise a remote counter. Cache/hidden reasoning usage is not fabricated.
 
-Scoped guidance is checked before action and again after authorization.
+Scoped guidance is checked before action, again after an interactive
+authorization, and at the final native mutation boundary. Once explicit scoped
+guidance has been delivered, base-only sibling scopes require explicit
+observation even when the initial root guidance is unchanged.
 An arbitrary shell command cannot be completely path-scoped; existing shell
 permission policy still applies. Native operations are not an OS sandbox,
 and portable filesystem checks cannot eliminate every concurrent filesystem

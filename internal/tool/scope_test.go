@@ -105,42 +105,110 @@ func TestScopedGuidanceDoesNotGrantPermission(t *testing.T) {
 }
 
 func TestEmptySiblingScopeDoesNotInheritPreviouslySeenGuidance(t *testing.T) {
+	for _, rootRules := range []bool{false, true} {
+		name := "without root"
+		if rootRules {
+			name = "with root"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			if rootRules {
+				if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("root rules"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, dir := range []string{"a", "b"} {
+				if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(root, "a", "AGENTS.md"), []byte("a-only rules"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			r, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e, err := tool.NewExecutor(r, tool.ModeFullAccess, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scope := e.NewScope()
+			initial, err := tool.LoadInstructions("", root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scope.SetInitial(initial)
+			first, err := e.ExecuteScoped(context.Background(), provider.ToolCall{ID: "a", Name: "write", ArgumentsJSON: `{"path":"a/out.txt","content":"ok"}`}, nil, scope)
+			if err != nil || first.Failure != tool.FailureGuidance {
+				t.Fatalf("expected initial scoped evidence: %+v %v", first, err)
+			}
+			scope.MarkObserved()
+			call := provider.ToolCall{ID: "b", Name: "write", ArgumentsJSON: `{"path":"b/out.txt","content":"ok"}`}
+			second, err := e.ExecuteScoped(context.Background(), call, nil, scope)
+			if err != nil || second.Failure != tool.FailureGuidance ||
+				!strings.Contains(second.Content, map[bool]string{false: "No AGENTS.md currently exists", true: "root rules"}[rootRules]) || strings.Contains(second.Content, "a-only rules") {
+				t.Fatalf("empty sibling not explicitly scoped: %+v %v", second, err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "b", "out.txt")); !os.IsNotExist(err) {
+				t.Fatal("mutation before scope observation")
+			}
+			scope.MarkObserved()
+			call.ID = "b2"
+			final, err := e.ExecuteScoped(context.Background(), call, nil, scope)
+			if err != nil || final.Status != tool.StatusSucceeded {
+				t.Fatalf("observed empty scope rejected: %+v %v", final, err)
+			}
+		})
+	}
+}
+
+func TestPreviouslyImplicitSiblingRequiresExplicitGuidanceAfterNestedScope(t *testing.T) {
 	root := t.TempDir()
 	for _, dir := range []string{"a", "b"} {
 		if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(root, "a", "AGENTS.md"), []byte("a-only rules"), 0600); err != nil {
-		t.Fatal(err)
+	for path, content := range map[string]string{"AGENTS.md": "root rules", "a/AGENTS.md": "a-only rules"} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	r, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
+	reg, err := tool.NewNativeRegistry(root, tool.ShellConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := tool.NewExecutor(r, tool.ModeFullAccess, nil)
+	e, err := tool.NewExecutor(reg, tool.ModeFullAccess, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	scope := e.NewScope()
-	first, err := e.ExecuteScoped(context.Background(), provider.ToolCall{ID: "a", Name: "write", ArgumentsJSON: `{"path":"a/out.txt","content":"ok"}`}, nil, scope)
-	if err != nil || first.Failure != tool.FailureGuidance {
-		t.Fatalf("expected initial scoped evidence: %+v %v", first, err)
+	initial, err := tool.LoadInstructions("", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope.SetInitial(initial)
+	run := func(id, args string) tool.Outcome {
+		t.Helper()
+		out, err := e.ExecuteScoped(context.Background(), provider.ToolCall{ID: id, Name: "list", ArgumentsJSON: args}, nil, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := run("b1", `{"path":"b"}`); out.Status != tool.StatusSucceeded {
+		t.Fatalf("initial base-only scope: %+v", out)
+	}
+	if out := run("a", `{"path":"a"}`); out.Failure != tool.FailureGuidance {
+		t.Fatalf("nested scope: %+v", out)
 	}
 	scope.MarkObserved()
-	call := provider.ToolCall{ID: "b", Name: "write", ArgumentsJSON: `{"path":"b/out.txt","content":"ok"}`}
-	second, err := e.ExecuteScoped(context.Background(), call, nil, scope)
-	if err != nil || second.Failure != tool.FailureGuidance ||
-		!strings.Contains(second.Content, "No AGENTS.md currently exists") || strings.Contains(second.Content, "a-only rules") {
-		t.Fatalf("empty sibling not explicitly scoped: %+v %v", second, err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "b", "out.txt")); !os.IsNotExist(err) {
-		t.Fatal("mutation before scope observation")
+	if out := run("b2", `{"path":"b"}`); out.Failure != tool.FailureGuidance || !strings.Contains(out.Content, "root rules") || strings.Contains(out.Content, "a-only rules") {
+		t.Fatalf("implicit sibling reused: %+v", out)
 	}
 	scope.MarkObserved()
-	call.ID = "b2"
-	final, err := e.ExecuteScoped(context.Background(), call, nil, scope)
-	if err != nil || final.Status != tool.StatusSucceeded {
-		t.Fatalf("observed empty scope rejected: %+v %v", final, err)
+	if out := run("b3", `{"path":"b"}`); out.Status != tool.StatusSucceeded {
+		t.Fatalf("observed sibling: %+v", out)
 	}
 }

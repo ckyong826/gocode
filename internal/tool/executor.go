@@ -178,9 +178,6 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 	}
 	switch permission {
 	case ask:
-		if e.approve == nil {
-			return failure(StatusDenied, FailurePermission, "permission denied: approval required")
-		}
 		approvalCtx := context.WithValue(ctx, approvalScopeKey{}, guidance.version+":"+precondition.fingerprint)
 		approved, err := e.approve(approvalCtx, call)
 		if err := ctx.Err(); err != nil {
@@ -199,22 +196,22 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 	if err := ctx.Err(); err != nil {
 		return cancelled(err)
 	}
-	// Re-resolve all applicable sources, including previously absent ones,
-	// immediately after approval and before the operation can have effects.
-	latest, err := scope.inspect(ctx, call.Name, entry.capability, args)
-	if err != nil {
-		if ctx.Err() != nil {
-			return cancelled(ctx.Err())
-		}
-		return failure(StatusFailed, FailureGuidance, "applicable AGENTS.md unavailable after approval; operation deferred")
-	}
-	if message, changed := scope.deferIfUnseen(latest); changed {
-		return failure(StatusFailed, FailureGuidance, message)
-	}
-	if latest.version != guidance.version || latest.key != guidance.key {
-		return failure(StatusFailed, FailureGuidance, "applicable guidance changed during approval; obtain fresh authorization")
-	}
 	if permission == ask {
+		// Re-resolve all applicable sources, including previously absent ones,
+		// immediately after approval and before the operation can have effects.
+		latest, err := scope.inspect(ctx, call.Name, entry.capability, args)
+		if err != nil {
+			if ctx.Err() != nil {
+				return cancelled(ctx.Err())
+			}
+			return failure(StatusFailed, FailureGuidance, "applicable AGENTS.md unavailable after approval; operation deferred")
+		}
+		if message, changed := scope.deferIfUnseen(latest); changed {
+			return failure(StatusFailed, FailureGuidance, message)
+		}
+		if latest.version != guidance.version || latest.key != guidance.key {
+			return failure(StatusFailed, FailureGuidance, "applicable guidance changed during approval; obtain fresh authorization")
+		}
 		current, err := e.mutationPrecondition(ctx, call.Name, args)
 		if err != nil || !current.matches(precondition) {
 			if ctx.Err() != nil {

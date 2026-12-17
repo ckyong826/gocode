@@ -42,6 +42,26 @@ func within(path, root string) bool {
 	return path == root || strings.HasPrefix(path, root+"/")
 }
 
+// The normalized protocol and durable session cannot depend on runtime
+// orchestration. Provider adapters may use protocol validation, but cannot
+// access session state, the agent, its context engine, or the tools.
+func violatesCoreLayering(pkg, imported string) bool {
+	root := module + "/internal/"
+	var forbidden []string
+	switch {
+	case within(pkg, root+"protocol"), within(pkg, root+"session"):
+		forbidden = []string{"agent", "contextengine", "tool"}
+	case within(pkg, root+"provider"):
+		forbidden = []string{"agent", "contextengine", "session", "tool"}
+	}
+	for _, name := range forbidden {
+		if within(imported, root+name) {
+			return true
+		}
+	}
+	return false
+}
+
 // Every edge into evaluator/fixture code must originate inside the evaluator
 // or fixture packages. Enforcing this for all production packages also blocks
 // transitive leakage through a newly introduced helper.
@@ -98,6 +118,9 @@ func TestProductionDoesNotImportTestSupport(t *testing.T) {
 			}
 			if violatesEvaluationBoundary(module+"/"+filepath.ToSlash(rel), importPath) {
 				t.Errorf("%s: forbidden evaluation dependency %s", path, importPath)
+			}
+			if violatesCoreLayering(module+"/"+filepath.ToSlash(rel), importPath) {
+				t.Errorf("%s: forbidden core dependency %s", path, importPath)
 			}
 			if coreImportsUI(module+"/"+filepath.ToSlash(rel), importPath) {
 				t.Errorf("%s: core source must not import UI dependency %s", path, importPath)
@@ -159,6 +182,28 @@ func TestEvaluationBoundaryClassification(t *testing.T) {
 		{"internal/evaluation", "cmd/eval", true},
 	} {
 		if violatesEvaluationBoundary(module+"/"+tc.from, module+"/"+tc.to) != tc.forbidden {
+			t.Fatalf("wrong boundary for %s -> %s", tc.from, tc.to)
+		}
+	}
+}
+
+func TestCoreLayeringClassification(t *testing.T) {
+	for _, tc := range []struct {
+		from, to  string
+		forbidden bool
+	}{
+		{"protocol", "agent", true},
+		{"protocol", "provider", false},
+		{"session", "contextengine", true},
+		{"session", "tool/native", true},
+		{"session", "protocol", false},
+		{"provider/openai", "session", true},
+		{"provider/openai", "tool", true},
+		{"provider/openai", "protocol", false},
+		{"contextengine", "provider", false},
+		{"agent", "session", false},
+	} {
+		if violatesCoreLayering(module+"/internal/"+tc.from, module+"/internal/"+tc.to) != tc.forbidden {
 			t.Fatalf("wrong boundary for %s -> %s", tc.from, tc.to)
 		}
 	}

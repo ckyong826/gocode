@@ -11,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/ckyong826/gocode/internal/provider/openai"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
@@ -152,7 +153,7 @@ func TestF008_WizardMasksAndCancels(t *testing.T) {
 
 func TestF009_ProviderSwitchStartsNewSession(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
-	s, err := createSession(filepath.Join(home, "sessions"), root)
+	s, err := sessionstore.Create(filepath.Join(home, "sessions"), root)
 	if err != nil {
 		t.Fatal(err)
 	}

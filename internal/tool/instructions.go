@@ -65,42 +65,21 @@ func loadBaseGuidance(home, root string) (baseGuidance, error) {
 	seen := make(map[string]bool)
 	for _, source := range sources {
 		path := filepath.Join(source.dir, "AGENTS.md")
-		info, err := os.Lstat(path)
-		if os.IsNotExist(err) {
+		file, err := readInstruction(path, false)
+		if err != nil {
+			return baseGuidance{}, fmt.Errorf("%s AGENTS.md: %w", source.label, err)
+		}
+		if !file.present {
 			fmt.Fprintf(hash, "%s:%q:absent\n", source.label, path)
 			continue
 		}
-		if err != nil || !info.Mode().IsRegular() {
-			return baseGuidance{}, fmt.Errorf("%s AGENTS.md must be a regular file", source.label)
-		}
-		canonical, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return baseGuidance{}, err
-		}
-		canonical, err = filepath.Abs(canonical)
-		if err != nil {
-			return baseGuidance{}, err
-		}
-		if seen[canonical] {
+		if seen[file.canonical] {
 			continue
 		}
 		present = true
-		seen[canonical] = true
-		f, err := os.Open(path)
-		if err != nil {
-			return baseGuidance{}, err
-		}
-		actual, statErr := f.Stat()
-		if statErr != nil || !actual.Mode().IsRegular() || !os.SameFile(info, actual) {
-			f.Close()
-			return baseGuidance{}, errors.New("AGENTS.md changed while opening")
-		}
-		data, err := io.ReadAll(io.LimitReader(f, maxInstructionBytes+1))
-		f.Close()
-		if err != nil || len(data) > maxInstructionBytes || !utf8.Valid(data) {
-			return baseGuidance{}, errors.New("AGENTS.md unreadable, oversized or not UTF-8")
-		}
-		fmt.Fprintf(hash, "%s:%q:%x\n", source.label, canonical, sha256.Sum256(data))
+		seen[file.canonical] = true
+		canonical, data := file.canonical, file.data
+		fmt.Fprintf(hash, "%s:%q:%x\n", source.label, canonical, file.digest)
 		if strings.TrimSpace(string(data)) != "" {
 			parts = append(parts, source.label+" AGENTS.md:\n"+string(data))
 		}
@@ -113,6 +92,52 @@ func loadBaseGuidance(home, root string) (baseGuidance, error) {
 		return baseGuidance{}, errors.New("combined AGENTS.md guidance exceeds limit")
 	}
 	return g, nil
+}
+
+// instructionFile is the shared, bounded read and identity check used by
+// both initial and refreshed scoped guidance. Missing sources are distinct
+// from unreadable sources so callers can fingerprint their absence.
+type instructionFile struct {
+	canonical string
+	data      []byte
+	digest    [sha256.Size]byte
+	present   bool
+}
+
+func readInstruction(path string, requireCanonical bool) (instructionFile, error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return instructionFile{}, nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return instructionFile{}, errors.New("must be a regular file")
+	}
+	canonical, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return instructionFile{}, err
+	}
+	canonical, err = filepath.Abs(canonical)
+	if err != nil {
+		return instructionFile{}, err
+	}
+	if requireCanonical && !samePath(canonical, path) {
+		return instructionFile{}, errWorkspace
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return instructionFile{}, err
+	}
+	actual, statErr := f.Stat()
+	if statErr != nil || !actual.Mode().IsRegular() || !os.SameFile(info, actual) {
+		f.Close()
+		return instructionFile{}, errors.New("AGENTS.md changed while opening")
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, maxInstructionBytes+1))
+	closeErr := f.Close()
+	if readErr != nil || closeErr != nil || len(data) > maxInstructionBytes || !utf8.Valid(data) {
+		return instructionFile{}, errors.New("AGENTS.md unreadable, oversized or not UTF-8")
+	}
+	return instructionFile{canonical: canonical, data: data, digest: sha256.Sum256(data), present: true}, nil
 }
 
 // repositoryRoot recognizes ordinary Git repositories and worktrees (.git

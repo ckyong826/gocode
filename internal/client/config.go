@@ -12,8 +12,10 @@ import (
 	"strings"
 
 	"github.com/ckyong826/gocode/internal/agent"
+	"github.com/ckyong826/gocode/internal/contextengine"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
@@ -182,13 +184,13 @@ func readConfigOptions(args []string, getenv func(string) string, diagnostics io
 	if *latest && *resume != "" {
 		return config{}, errors.New("--continue and --resume are mutually exclusive")
 	}
-	if *resume != "" && !validSessionID(*resume) {
+	if *resume != "" && !sessionstore.ValidID(*resume) {
 		return config{}, errors.New("invalid session ID")
 	}
 	if *contextBytes < 1 || *contextBytes > agent.DefaultContextBytes {
 		return config{}, errors.New("invalid context byte budget")
 	}
-	if *contextTokens < 0 || *contextTokens > agent.DefaultContextBytes || *generation < 0 || *modelWindow < 0 || *modelInput < 0 || *modelOutput < 0 {
+	if *contextTokens < 0 || *contextTokens > contextengine.MaxExplicitInputTokens || *generation < 0 || *modelWindow < 0 || *modelInput < 0 || *modelOutput < 0 {
 		return config{}, errors.New("invalid model or token budget")
 	}
 	cfg := config{dialect: openai.Dialect(*selected), model: *model, mode: tool.Mode(*mode), prompt: prompt,

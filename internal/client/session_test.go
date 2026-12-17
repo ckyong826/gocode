@@ -1,6 +1,7 @@
 package client
 
 import (
+	"github.com/ckyong826/gocode/internal/tool"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 )
 
 func completedTurn(prompt, response string) []provider.Message {
@@ -24,7 +26,7 @@ func TestC014_InstructionPrecedence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := loadInstructions(global, root)
+	got, err := tool.LoadInstructions(global, root)
 	if err != nil || !strings.Contains(got, "global guidance") || !strings.Contains(got, "project guidance") ||
 		strings.Index(got, "Global AGENTS.md:") >= strings.Index(got, "Workspace AGENTS.md:") {
 		t.Fatalf("instruction order: %q %v", got, err)
@@ -47,7 +49,7 @@ func TestC026_RepositoryRootInstructionDiscovery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := loadInstructions(home, workspace)
+	got, err := tool.LoadInstructions(home, workspace)
 	global, repository, local := strings.Index(got, "Global AGENTS.md:"), strings.Index(got, "Repository AGENTS.md:"), strings.Index(got, "Workspace AGENTS.md:")
 	if err != nil || global < 0 || repository <= global || local <= repository || !strings.Contains(got, "repo-rules") {
 		t.Fatalf("incorrect instruction discovery: %q %v", got, err)
@@ -58,7 +60,7 @@ func TestC026_RepositoryRootInstructionDiscovery(t *testing.T) {
 // whose history cannot be saved must be reported as a persistence failure.
 func TestC027_ClientReportsCompletionPersistenceFailure(t *testing.T) {
 	dir, root := filepath.Join(t.TempDir(), "sessions"), t.TempDir()
-	s, err := createSession(dir, root)
+	s, err := sessionstore.Create(dir, root)
 	if err != nil {
 		t.Fatal(err)
 	}

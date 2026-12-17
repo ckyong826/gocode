@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/ckyong826/gocode/internal/contextengine"
-	"github.com/ckyong826/gocode/internal/protocol"
 	"github.com/ckyong826/gocode/internal/provider"
 )
 
@@ -48,12 +47,6 @@ func (a *Agent) RunConversationWithEvents(ctx context.Context, input Conversatio
 	return result, err
 }
 
-// ValidateHistory is retained for callers of the original agent API.
-// Historical validation is shared with durable session storage.
-func ValidateHistory(messages []provider.Message) error {
-	return protocol.ValidateHistory(messages)
-}
-
 func (a *Agent) contextInput(input ConversationInput) contextengine.Input {
 	var tools []provider.ToolDefinition
 	if a.executor != nil {
@@ -61,11 +54,6 @@ func (a *Agent) contextInput(input ConversationInput) contextengine.Input {
 	}
 	return contextengine.Input{History: input.History, SessionID: input.SessionID, Instructions: input.Instructions, Prompt: input.Prompt, Tools: tools, MaxBytes: input.MaxContextBytes, TokenCap: input.MaxContextTokens, AllowRemoteCount: input.AllowRemoteCount}
 }
-
-// Keep existing parity benchmarks on the production sizing implementation.
-type requestSizer = contextengine.Sizer
-
-func measureRequest(req provider.CompletionRequest) (int, error) { return contextengine.Measure(req) }
 
 // MeasureConversation is diagnostic only; it never authorizes a dispatch.
 func (a *Agent) MeasureConversation(input ConversationInput) (int, error) {

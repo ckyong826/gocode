@@ -16,6 +16,7 @@ import (
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
 	"github.com/ckyong826/gocode/internal/provider/scripted"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
@@ -109,7 +110,7 @@ func TestC015_TUIApprovalStreamingAndResume(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("old"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := createSession(filepath.Join(home, "sessions"), root)
+	s, err := sessionstore.Create(filepath.Join(home, "sessions"), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +151,7 @@ func TestC015_TUIApprovalStreamingAndResume(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	restored, err := resumeSession(filepath.Join(home, "sessions"), root, id)
+	restored, err := sessionstore.Resume(filepath.Join(home, "sessions"), root, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +163,7 @@ func TestC015_TUIApprovalStreamingAndResume(t *testing.T) {
 
 func TestC016_TUIMultilineCommandsAndCancel(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
-	s, err := createSession(filepath.Join(home, "sessions"), root)
+	s, err := sessionstore.Create(filepath.Join(home, "sessions"), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +227,7 @@ func TestC017_OneShotResumeIncludesInstructions(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("project rules"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	instructions, err := loadInstructions(home, root)
+	instructions, err := tool.LoadInstructions(home, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +324,7 @@ func TestInteractiveWriteFixture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("old"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := createSession(filepath.Join(home, "sessions"), root)
+	s, err := sessionstore.Create(filepath.Join(home, "sessions"), root)
 	if err != nil {
 		t.Fatal(err)
 	}

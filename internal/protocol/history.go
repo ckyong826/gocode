@@ -31,18 +31,13 @@ func ValidateHistory(messages []provider.Message) error {
 			}
 			want = provider.RoleAssistant
 		case provider.RoleAssistant:
+			if err := ValidateAssistant(m, seen); err != nil {
+				return err
+			}
 			for _, b := range m.Content {
-				switch b.Kind {
-				case provider.ContentText, provider.ContentReasoning:
-				case provider.ContentToolCall:
-					if strings.TrimSpace(b.Call.ID) == "" || strings.TrimSpace(b.Call.Name) == "" || seen[b.Call.ID] ||
-						!strings.HasPrefix(strings.TrimSpace(b.Call.ArgumentsJSON), "{") || !json.Valid([]byte(b.Call.ArgumentsJSON)) {
-						return errors.New("invalid historical tool call")
-					}
+				if b.Kind == provider.ContentToolCall {
 					seen[b.Call.ID] = true
 					pending = append(pending, b.Call.ID)
-				default:
-					return errors.New("invalid historical assistant content")
 				}
 			}
 			want = provider.RoleUser

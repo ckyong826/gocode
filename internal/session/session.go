@@ -15,7 +15,6 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -141,15 +140,7 @@ func (s *Session) IsOpen() bool          { return s.file != nil }
 
 // History returns a detached snapshot of the last completed turns.
 func (s *Session) History() []provider.Message {
-	return cloneHistory(s.history)
-}
-
-func cloneHistory(messages []provider.Message) []provider.Message {
-	result := slices.Clone(messages)
-	for i := range result {
-		result[i].Content = slices.Clone(result[i].Content)
-	}
-	return result
+	return protocol.CloneMessages(s.history)
 }
 
 func (s *Session) append(r sessionRecord) error {
@@ -225,7 +216,7 @@ func (s *Session) Complete(messages []provider.Message, usage provider.Usage) er
 	if err := s.append(sessionRecord{Kind: "complete", Messages: delta, Usage: usage}); err != nil {
 		return err
 	}
-	s.history, s.usage, s.pending = cloneHistory(messages), usage, ""
+	s.history, s.usage, s.pending = protocol.CloneMessages(messages), usage, ""
 	s.interrupted = false
 	return nil
 }

@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"slices"
 
 	"github.com/ckyong826/gocode/internal/protocol"
@@ -14,7 +13,9 @@ import (
 )
 
 const DefaultBytes = 2 << 20
-const DefaultInputTokens = 128 << 10
+
+// MaxExplicitInputTokens bounds operator-supplied local token caps independently of byte limits.
+const MaxExplicitInputTokens = 2 << 20
 const UnknownModelInputTokens = 32 << 10
 const MaxWireBytes = 8 << 20
 
@@ -87,27 +88,27 @@ type UsageTotals struct {
 // Engine is a single-owner run-local projection. Legacy session persistence
 // remains authoritative for completed history; no in-turn replay is enabled.
 type Engine struct {
-	request                      provider.CompletionRequest
-	prefix, turnStart, byteLimit int
-	turn, revision               uint64
-	pending                      []string
-	closed                       bool
-	sizer                        Sizer
-	budget                       Budget
-	caps                         provider.Capabilities
-	backend                      provider.Provider
-	snapshot                     Snapshot
-	calibrated                   int64
-	calibrationBase              provider.Prepared
-	lastDispatched               provider.Prepared
-	usageObserved                bool
-	dispatchedRevision           uint64
-	allowRemoteCount             bool
-	countCalls                   int
-	runID                        string
-	events                       []protocol.EventIdentity
-	seenCalls                    map[string]bool
-	responsePending              bool
+	request                          provider.CompletionRequest
+	prefix, turnStart, byteLimit     int
+	turn, revision                   uint64
+	pending                          []string
+	closed                           bool
+	normalizedBytes, countedMessages int
+	budget                           Budget
+	caps                             provider.Capabilities
+	backend                          provider.Provider
+	snapshot                         Snapshot
+	calibrated                       int64
+	calibrationBase                  provider.Prepared
+	lastDispatched                   provider.Prepared
+	usageObserved                    bool
+	dispatchedRevision               uint64
+	allowRemoteCount                 bool
+	countCalls                       int
+	runID                            string
+	events                           []protocol.EventIdentity
+	seenCalls                        map[string]bool
+	responsePending                  bool
 }
 
 // New validates completed history before opening a real user turn. Internal
@@ -116,7 +117,7 @@ func New(input Input, p provider.Provider) (*Engine, error) {
 	if err := protocol.ValidateHistory(input.History); err != nil {
 		return nil, err
 	}
-	if input.MaxBytes < 0 || input.MaxBytes > DefaultBytes || input.TokenCap < 0 || input.TokenCap > DefaultBytes {
+	if input.MaxBytes < 0 || input.MaxBytes > DefaultBytes || input.TokenCap < 0 || input.TokenCap > MaxExplicitInputTokens {
 		return nil, errors.New("invalid context limits")
 	}
 	maxBytes := input.MaxBytes
@@ -124,12 +125,13 @@ func New(input Input, p provider.Provider) (*Engine, error) {
 		maxBytes = DefaultBytes
 	}
 	c := provider.Capabilities{}
-	cap := DefaultInputTokens
+	cap := UnknownModelInputTokens
 	if pp, ok := p.(provider.CapabilityProvider); ok {
 		c = pp.Capabilities()
 	}
-	if c.Window == 0 && c.Input == 0 {
-		cap = UnknownModelInputTokens
+	if c.Window > 0 || c.Input > 0 {
+		// NewBudget applies the smaller of input and window minus generation.
+		cap = max(c.Window, c.Input)
 	}
 	if input.TokenCap > 0 {
 		cap = input.TokenCap
@@ -178,19 +180,11 @@ func Build(input Input, includePrompt bool) provider.CompletionRequest {
 	if input.Instructions != "" {
 		req.Messages = append(req.Messages, provider.Message{Role: provider.RoleSystem, Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: input.Instructions}}})
 	}
-	req.Messages = append(req.Messages, CloneMessages(input.History)...)
+	req.Messages = append(req.Messages, protocol.CloneMessages(input.History)...)
 	if includePrompt {
 		req.Messages = append(req.Messages, provider.UserMessage(input.Prompt))
 	}
 	return req
-}
-
-func CloneMessages(messages []provider.Message) []provider.Message {
-	result := slices.Clone(messages)
-	for i := range result {
-		result[i].Content = slices.Clone(result[i].Content)
-	}
-	return result
 }
 
 func (e *Engine) AppendAssistant(m provider.Message, finish provider.FinishReason) error {
@@ -221,7 +215,7 @@ func (e *Engine) AppendAssistant(m provider.Message, finish provider.FinishReaso
 	if e.caps.RequiresToolReasoning && len(pending) > 0 && !reason {
 		return &provider.Failure{Kind: provider.FailureInvalid, Message: "thinking tool-call history lacks provider reasoning"}
 	}
-	e.request.Messages = append(e.request.Messages, CloneMessages([]provider.Message{m})...)
+	e.request.Messages = append(e.request.Messages, protocol.CloneMessages([]provider.Message{m})...)
 	e.record(protocol.OriginModel)
 	for _, id := range pending {
 		e.seenCalls[id] = true
@@ -258,11 +252,33 @@ func (e *Engine) Completed() ([]provider.Message, error) {
 	if !e.closed || len(e.pending) != 0 {
 		return nil, errors.New("incomplete logical turn")
 	}
-	return CloneMessages(e.request.Messages[e.prefix:]), nil
+	return protocol.CloneMessages(e.request.Messages[e.prefix:]), nil
 }
 
-func (e *Engine) Bytes() (int, error) { return e.sizer.Size(e.request) }
-func (e *Engine) Snapshot() Snapshot  { return e.snapshot }
+// Bytes measures only the newly appended suffix after the initial full
+// measurement. Engine exclusively owns the normalized request; its tools and
+// existing messages never change. Prepared candidates remain detached.
+func (e *Engine) Bytes() (int, error) {
+	if e.countedMessages == 0 {
+		total, err := Measure(e.request)
+		if err != nil {
+			return 0, err
+		}
+		e.normalizedBytes, e.countedMessages = total, len(e.request.Messages)
+		return total, nil
+	}
+	total := e.normalizedBytes
+	for _, msg := range e.request.Messages[e.countedMessages:] {
+		data, err := json.Marshal(msg)
+		if err != nil {
+			return 0, err
+		}
+		total += 1 + len(data)
+	}
+	e.normalizedBytes, e.countedMessages = total, len(e.request.Messages)
+	return total, nil
+}
+func (e *Engine) Snapshot() Snapshot { return e.snapshot }
 
 // Prepare is the only runtime admission path. Providers with a preparer
 // return an exact frozen wire candidate. Legacy scripted/custom adapters get
@@ -287,7 +303,7 @@ func (e *Engine) Prepare(ctx context.Context) (provider.Prepared, error) {
 	if e.backend == nil {
 		return nil, errors.New("agent has no provider")
 	}
-	req := provider.CompletionRequest{Messages: CloneMessages(e.request.Messages), Tools: slices.Clone(e.request.Tools)}
+	req := provider.CompletionRequest{Messages: protocol.CloneMessages(e.request.Messages), Tools: slices.Clone(e.request.Tools)}
 	var prepared provider.Prepared
 	if pp, ok := e.backend.(provider.PreparingProvider); ok {
 		prepared, err = pp.Prepare(req)
@@ -410,46 +426,4 @@ func (e *Engine) Observe(u provider.Usage) {
 func Measure(req provider.CompletionRequest) (int, error) {
 	data, err := json.Marshal(req)
 	return len(data), err
-}
-
-// Sizer reuses exact JSON sizes only for a verified unchanged prefix.
-// Keep an independent snapshot of the counted messages and tool definitions:
-// comparing slice identity or message count alone cannot detect replacement.
-type Sizer struct {
-	total    int
-	messages []provider.Message
-	tools    []provider.ToolDefinition
-}
-
-func (s *Sizer) Size(req provider.CompletionRequest) (int, error) {
-	n := len(req.Messages)
-	count := len(s.messages)
-	// A nonempty prefix has JSON array framing already. Empty and nil slices
-	// serialize differently, so use a full measurement in either empty case.
-	if count == 0 || n < count ||
-		!reflect.DeepEqual(s.messages, req.Messages[:count]) ||
-		!reflect.DeepEqual(s.tools, req.Tools) {
-		size, err := Measure(req)
-		if err != nil {
-			return 0, err
-		}
-		s.total = size
-		s.messages = CloneMessages(req.Messages)
-		s.tools = slices.Clone(req.Tools)
-		return size, nil
-	}
-
-	// Compute the increment before updating the snapshot. If measurement fails,
-	// the previously counted prefix remains authoritative.
-	total := s.total
-	for _, msg := range req.Messages[count:] {
-		msgBytes, err := json.Marshal(msg)
-		if err != nil {
-			return 0, err
-		}
-		total += 1 + len(msgBytes)
-	}
-	s.messages = append(s.messages, CloneMessages(req.Messages[count:])...)
-	s.total = total
-	return total, nil
 }

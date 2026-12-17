@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ckyong826/gocode/internal/tool"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
+	sessionstore "github.com/ckyong826/gocode/internal/session"
 	"github.com/mattn/go-runewidth"
 )
 
@@ -29,7 +31,7 @@ type terminalModel struct {
 	ctx            context.Context
 	cfg            config
 	p              provider.Provider
-	session        *session
+	session        *sessionstore.Session
 	run            *runHandle
 	approval       *approvalRequest
 	input          []rune
@@ -120,7 +122,7 @@ func drainEvents(events <-chan clientEvent, first clientEvent) (batch []clientEv
 	return batch, false
 }
 
-func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *session, out io.Writer) (runErr error) {
+func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *sessionstore.Session, out io.Writer) (runErr error) {
 	info, err := os.Stdin.Stat()
 	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
 		return errors.New("interactive mode requires a terminal; provide a prompt for one-shot mode")
@@ -341,7 +343,7 @@ func (m *terminalModel) submit() tea.Cmd {
 	m.started, m.frame, m.activity, m.scroll = time.Now(), 0, "Preparing session", 0
 	m.cancelling = false
 	return m.startIO(ioPrepare, func(ctx context.Context) localIOResult {
-		instructions, err := loadInstructions(cfg.home, cfg.cwd)
+		instructions, err := tool.LoadInstructions(cfg.home, cfg.cwd)
 		if err != nil {
 			return localIOResult{err: err}
 		}
@@ -381,7 +383,7 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			dir, root := filepath.Join(m.cfg.home, "sessions"), m.cfg.cwd
 			m.activity = "Finding sessions"
 			return m.startIO(ioList, func(ctx context.Context) localIOResult {
-				sessions, err := listSessions(ctx, dir, root)
+				sessions, err := sessionstore.List(ctx, dir, root, terminalText)
 				return localIOResult{sessions: sessions, err: err}
 			})
 		}
@@ -391,12 +393,12 @@ func (m *terminalModel) command(text string) tea.Cmd {
 		dir, cfg, previous, p := filepath.Join(m.cfg.home, "sessions"), m.cfg, m.session, m.p
 		m.activity = "Loading session"
 		return m.startIO(ioSwitch, func(ctx context.Context) localIOResult {
-			var next *session
+			var next *sessionstore.Session
 			var err error
 			if command == "/new" {
-				next, err = createSession(dir, cfg.cwd)
+				next, err = sessionstore.Create(dir, cfg.cwd)
 			} else {
-				next, err = resumeSession(dir, cfg.cwd, arg)
+				next, err = sessionstore.Resume(dir, cfg.cwd, arg)
 			}
 			if err != nil {
 				return localIOResult{err: err}
@@ -474,7 +476,7 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			if err := ctx.Err(); err != nil {
 				return localIOResult{err: err}
 			}
-			return localIOResult{err: saveSessionName(dir, id, arg)}
+			return localIOResult{err: sessionstore.SaveName(dir, id, arg)}
 		})
 	case slashStatus:
 		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nLocal request budget: %s\nLast reported usage: %s\nThinking: %s\nMode: %s\n", m.session.ID(), m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextStatus(), m.tokenStatus(), m.thinkingStatus(), m.cfg.mode))
@@ -1258,8 +1260,8 @@ func (m *terminalModel) scrollBy(delta int) {
 	}
 }
 
-func measureSessionContext(cfg config, p provider.Provider, s *session) int {
-	instructions, err := loadInstructions(cfg.home, cfg.cwd)
+func measureSessionContext(cfg config, p provider.Provider, s *sessionstore.Session) int {
+	instructions, err := tool.LoadInstructions(cfg.home, cfg.cwd)
 	if err != nil {
 		return -1
 	}
