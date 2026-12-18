@@ -5,6 +5,7 @@ import (
 
 	"github.com/ckyong826/gocode/internal/contextengine"
 	"github.com/ckyong826/gocode/internal/provider"
+	"github.com/ckyong826/gocode/internal/session/journal"
 )
 
 const DefaultContextBytes = contextengine.DefaultBytes
@@ -17,6 +18,10 @@ type ConversationInput struct {
 	MaxContextBytes  int
 	MaxContextTokens int  // Zero uses the conservative model profile.
 	AllowRemoteCount bool // Opt-in to a provider count endpoint.
+	TaskID           string
+	AgentID          string
+	BudgetJournal    *journal.Journal
+	AgentJournal     *journal.Journal
 }
 
 type ConversationResult struct {

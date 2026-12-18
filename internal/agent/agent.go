@@ -28,6 +28,7 @@ const (
 	LimitContextTokens  LimitReason = "context_tokens"
 	LimitProviderBytes  LimitReason = "provider_request_bytes"
 	LimitModelTurns     LimitReason = "model_turns"
+	LimitRunTokens      LimitReason = "run_tokens"
 	LimitToolCalls      LimitReason = "tool_calls"
 	LimitResponseBytes  LimitReason = "response_bytes"
 	LimitResponseEvents LimitReason = "response_events"

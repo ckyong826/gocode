@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 
 	"github.com/ckyong826/gocode/internal/protocol"
@@ -18,6 +19,7 @@ const DefaultBytes = 2 << 20
 const MaxExplicitInputTokens = 2 << 20
 const UnknownModelInputTokens = 32 << 10
 const MaxWireBytes = 8 << 20
+const inputTokenMargin = 256
 
 type Budget struct {
 	Drain, Pressure, Critical, Hard int
@@ -136,7 +138,7 @@ func New(input Input, p provider.Provider) (*Engine, error) {
 	if input.TokenCap > 0 {
 		cap = input.TokenCap
 	}
-	b, err := NewBudget(c, cap, 256)
+	b, err := NewBudget(c, cap, inputTokenMargin)
 	if err != nil {
 		return nil, err
 	}
@@ -354,6 +356,18 @@ func (e *Engine) Prepare(ctx context.Context) (provider.Prepared, error) {
 		return nil, &Limit{Kind: "tokens", Used: estimate, Bound: e.budget.Hard}
 	}
 	return &revisionPrepared{owner: e, revision: e.revision, inner: prepared}, nil
+}
+
+// ReservationTokens estimates an upper bound for the prepared model call.
+func (e *Engine) ReservationTokens(prepared provider.Prepared) (int64, error) {
+	if e.caps.Generation <= 0 {
+		return 0, errors.New("token budget requires a known generation allowance")
+	}
+	input := int64(max(e.snapshot.Tokens, prepared.WireBytes())) + inputTokenMargin
+	if int64(e.caps.Generation) > math.MaxInt64-input {
+		return 0, errors.New("model token reservation exceeds supported range")
+	}
+	return input + int64(e.caps.Generation), nil
 }
 
 type revisionPrepared struct {

@@ -14,6 +14,7 @@ import (
 	"github.com/ckyong826/gocode/internal/agent"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/scripted"
+	"github.com/ckyong826/gocode/internal/session/journal"
 	"github.com/ckyong826/gocode/internal/testutil"
 	"github.com/ckyong826/gocode/internal/tool"
 )
@@ -150,6 +151,47 @@ func TestL004_IncompleteCallNeverExecutes(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(got) != "old" {
 		t.Fatal("incomplete operation changed file")
+	}
+}
+
+func TestResponseJournalFailurePreventsToolExecution(t *testing.T) {
+	root := testutil.Workspace(t, map[string]string{"a.txt": "old"})
+	executor := nativeLoopExecutor(t, root, tool.ModeFullAccess, nil)
+	call := provider.ToolCall{ID: "w", Name: "write", ArgumentsJSON: `{"path":"a.txt","content":"new"}`}
+	p := scripted.NewSequence(scripted.Turn{
+		Want:   provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage("Write")}, Tools: executor.Definitions()},
+		Events: callEvents(call),
+	})
+	a, err := agent.NewWithTools(p, executor, agent.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := journal.Create(filepath.Join(t.TempDir(), "agent.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Append(journal.Record{
+		FormatVersion: 2, RecordID: "input1", SessionID: "s1", TaskID: "t1",
+		AgentID: "a1", Kind: journal.KindAcceptedInput, Input: &journal.Input{Text: "Write"},
+	}); err != nil {
+		j.Close()
+		t.Fatal(err)
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	requested := false
+	_, err = a.RunConversation(t.Context(), agent.ConversationInput{
+		SessionID: "s1", TaskID: "t1", AgentID: "a1", Prompt: "Write", AgentJournal: j,
+	}, func(event agent.AgentEvent) {
+		requested = requested || event.Type == agent.ToolRequested
+	})
+	if !errors.Is(err, os.ErrClosed) || !strings.Contains(err.Error(), "save completed response") ||
+		p.Verify() != nil || requested {
+		t.Fatalf("run error=%v, provider=%v, tool requested=%v", err, p.Verify(), requested)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "a.txt")); err != nil || string(got) != "old" {
+		t.Fatalf("unsaved response allowed a write: file=%q, error=%v", got, err)
 	}
 }
 

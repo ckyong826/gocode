@@ -2,13 +2,17 @@ package agent
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/ckyong826/gocode/internal/contextengine"
 	"github.com/ckyong826/gocode/internal/provider"
+	"github.com/ckyong826/gocode/internal/session/journal"
 	"github.com/ckyong826/gocode/internal/tool"
 	"github.com/ckyong826/gocode/internal/trace"
 )
@@ -111,6 +115,25 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 			}
 			return err
 		}
+		var budgetRecord journal.Record
+		if conversation.BudgetJournal != nil {
+			tokens, err := engine.ReservationTokens(prepared)
+			if err != nil {
+				return err
+			}
+			chargeID := rand.Text()
+			budgetRecord = journal.Record{
+				FormatVersion: 2, RecordID: chargeID + "-reserve", SessionID: conversation.SessionID,
+				TaskID: conversation.TaskID, AgentID: conversation.AgentID, Kind: journal.KindBudget,
+				Budget: &journal.Budget{ChargeID: chargeID, ReservedTokens: tokens},
+			}
+			if err := conversation.BudgetJournal.Append(budgetRecord); err != nil {
+				if errors.Is(err, journal.ErrBudgetLimitExceeded) {
+					return errors.Join(&LimitError{Reason: LimitRunTokens}, err)
+				}
+				return fmt.Errorf("save model token reservation: %w", err)
+			}
+		}
 		if err := recordTrace(recorder, trace.Event{Type: trace.ModelStarted, Turn: modelTurn}); err != nil {
 			return err
 		}
@@ -120,6 +143,31 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 		response, err := a.runModel(ctx, prepared, emit, recorder, modelTurn)
 		if err != nil {
 			return err
+		}
+		if conversation.BudgetJournal != nil && response.Usage.Known {
+			if response.Usage.OutputTokens > math.MaxInt64-response.Usage.InputTokens {
+				return errors.New("reported model token usage exceeds supported range")
+			}
+			used := response.Usage.InputTokens + response.Usage.OutputTokens
+			chargeID := budgetRecord.Budget.ChargeID
+			budgetRecord.RecordID = chargeID + "-usage"
+			budgetRecord.Budget = &journal.Budget{ChargeID: chargeID, UsedTokens: &used}
+			if err := conversation.BudgetJournal.Append(budgetRecord); err != nil {
+				return fmt.Errorf("save model token usage: %w", err)
+			}
+		}
+		if conversation.AgentJournal != nil {
+			saved := response.Message
+			saved.Content = slices.DeleteFunc(slices.Clone(saved.Content), func(block provider.ContentBlock) bool {
+				return block.Kind == provider.ContentReasoning
+			})
+			if err := conversation.AgentJournal.Append(journal.Record{
+				FormatVersion: 2, RecordID: "response-" + rand.Text(), SessionID: conversation.SessionID,
+				TaskID: conversation.TaskID, AgentID: conversation.AgentID, Kind: journal.KindCompletedResponse,
+				Response: &saved,
+			}); err != nil {
+				return fmt.Errorf("save completed response: %w", err)
+			}
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -193,7 +241,10 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 					sink(outputCtx, AgentEvent{Type: ToolOutputDelta, Output: delta})
 				}
 			}
-			result, err := a.executor.ExecuteScoped(ctx, call, output, scope)
+			result, err := a.executeTool(ctx, conversation, call, output, scope)
+			if errors.Is(err, errToolJournal) {
+				return err
+			}
 			traceErr := recordTrace(recorder, trace.Event{
 				Type: trace.ToolCompleted, Turn: modelTurn, CallID: traceID,
 				Status: trace.Status(result.Status), ExitCode: result.ExitCode,

@@ -109,6 +109,16 @@ func (e *Executor) ExecuteWithOutput(ctx context.Context, call provider.ToolCall
 // ExecuteScoped is the same permission pipeline with run-local guidance state.
 // The caller advances the observed state only after the next model response.
 func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, sink func(context.Context, OutputDelta), scope *Scope) (Outcome, error) {
+	return e.ExecuteScopedWithMutationJournal(ctx, call, sink, scope, nil)
+}
+
+// MutationJournalHooks persist authorized native file actions at the executor boundary.
+type MutationJournalHooks struct {
+	Intent func(target string) error
+	Start  func(target string) error
+}
+
+func (e *Executor) ExecuteScopedWithMutationJournal(ctx context.Context, call provider.ToolCall, sink func(context.Context, OutputDelta), scope *Scope, hooks *MutationJournalHooks) (Outcome, error) {
 	if scope == nil || scope.owner != e {
 		return Outcome{}, errors.New("invalid instruction scope owner")
 	}
@@ -196,6 +206,24 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 	if err := ctx.Err(); err != nil {
 		return cancelled(err)
 	}
+	nativeMutation := e.registry.workspace != nil && entry.capability == CapabilityWrite &&
+		(call.Name == "write" || call.Name == "edit")
+	var target string
+	if nativeMutation && hooks != nil {
+		if hooks.Intent == nil || hooks.Start == nil {
+			return Outcome{}, errors.New("mutation journal requires both intent and start hooks")
+		}
+		target, err = pathArg(args)
+		if err != nil {
+			return failure(StatusFailed, FailureArguments, err.Error())
+		}
+		if err := hooks.Intent(target); err != nil {
+			return Outcome{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return cancelled(err)
+		}
+	}
 	if permission == ask {
 		// Re-resolve all applicable sources, including previously absent ones,
 		// immediately after approval and before the operation can have effects.
@@ -247,6 +275,14 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 		ctx = context.WithValue(ctx, outputSinkKey{}, func(outputCtx context.Context, stream, text string) {
 			sink(outputCtx, OutputDelta{CallID: call.ID, Stream: stream, Text: text})
 		})
+	}
+	if nativeMutation && hooks != nil {
+		if err := hooks.Start(target); err != nil {
+			return Outcome{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return cancelled(err)
+		}
 	}
 	outcome, err := op(ctx)
 	if err := ctx.Err(); err != nil {

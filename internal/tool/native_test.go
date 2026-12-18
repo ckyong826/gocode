@@ -89,6 +89,31 @@ func TestN002_WriteEditAndDenial(t *testing.T) {
 	}
 }
 
+func TestNativeWriteStopsWhenJournalStartFails(t *testing.T) {
+	root := testutil.Workspace(t, map[string]string{"a.txt": "old"})
+	e := nativeExecutor(t, root, tool.ModeFullAccess, nil)
+	wantErr := errors.New("injected journal sync failure")
+	var written []string
+	_, err := e.ExecuteScopedWithMutationJournal(t.Context(), provider.ToolCall{
+		ID: "w", Name: "write", ArgumentsJSON: `{"path":"a.txt","content":"new"}`,
+	}, nil, e.NewScope(), &tool.MutationJournalHooks{
+		Intent: func(target string) error {
+			written = append(written, "intent:"+target)
+			return nil
+		},
+		Start: func(target string) error {
+			written = append(written, "start:"+target)
+			return wantErr
+		},
+	})
+	if !errors.Is(err, wantErr) || strings.Join(written, ",") != "intent:a.txt,start:a.txt" {
+		t.Fatalf("execution error=%v, journal calls=%v", err, written)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "a.txt")); err != nil || string(got) != "old" {
+		t.Fatalf("failed start allowed mutation: file=%q, error=%v", got, err)
+	}
+}
+
 func TestN003_ExactEditNoMutation(t *testing.T) {
 	root := testutil.Workspace(t, map[string]string{"a.txt": "aaa"})
 	e := nativeExecutor(t, root, tool.ModeFullAccess, nil)

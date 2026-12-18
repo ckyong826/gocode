@@ -3,6 +3,7 @@ package client
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
 	sessionstore "github.com/ckyong826/gocode/internal/session"
+	"github.com/ckyong826/gocode/internal/session/journal"
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
@@ -170,6 +172,9 @@ func runPromptResult(ctx context.Context, cfg config, p provider.Provider, out, 
 }
 
 func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) (runErr error) {
+	if cfg.runTokenBudget > 0 && (cfg.prompt == "" || cfg.resume != "" || cfg.latest) {
+		return errors.New("--run-token-budget requires a new one-shot prompt")
+	}
 	dir := filepath.Join(cfg.home, "sessions")
 	var s *sessionstore.Session
 	var err error
@@ -204,8 +209,62 @@ func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagno
 	if err := s.Begin(cfg.prompt); err != nil {
 		return err
 	}
+	var terminalStatus agent.EventType
+	if cfg.resume == "" {
+		cfg.taskID, cfg.agentID = rand.Text(), s.ID()+":main"
+		cfg.agentJournal, err = openOneShotJournal(dir, cfg)
+		if err != nil {
+			return errors.Join(fmt.Errorf("save accepted input: %w", err), s.Abort())
+		}
+		defer func() {
+			runErr = errors.Join(runErr, saveOneShotTerminal(cfg, terminalStatus, runErr), cfg.agentJournal.Close())
+		}()
+	}
+	if cfg.runTokenBudget > 0 {
+		cfg.budgetJournal, err = journal.CreateBudget(filepath.Join(dir, s.ID()+".budget.journal.jsonl"), cfg.runTokenBudget)
+		if err != nil {
+			return errors.Join(fmt.Errorf("open run token budget: %w", err), s.Abort())
+		}
+		defer func() { runErr = errors.Join(runErr, cfg.budgetJournal.Close()) }()
+	}
 	result := runPromptResult(ctx, cfg, p, out, diagnostics)
+	terminalStatus = result.Status
 	return finishSessionRun(s, result)
+}
+
+func openOneShotJournal(dir string, cfg config) (*journal.Journal, error) {
+	j, err := journal.Create(filepath.Join(dir, cfg.sessionID+".main.journal.jsonl"))
+	if err != nil {
+		return nil, err
+	}
+	if err := j.Append(journal.Record{
+		FormatVersion: 2, RecordID: "input-" + cfg.taskID, SessionID: cfg.sessionID,
+		TaskID: cfg.taskID, AgentID: cfg.agentID, Kind: journal.KindAcceptedInput,
+		Input: &journal.Input{Text: cfg.prompt},
+	}); err != nil {
+		return nil, errors.Join(err, j.Close())
+	}
+	return j, nil
+}
+
+func saveOneShotTerminal(cfg config, status agent.EventType, runErr error) error {
+	terminal := journal.Terminal{Status: journal.TerminalCompleted}
+	switch {
+	case status == agent.RunCancelled || errors.Is(runErr, context.Canceled):
+		terminal.Status = journal.TerminalCancelled
+	case status == agent.RunLimitReached:
+		terminal.Status, terminal.Reason = journal.TerminalFailed, "run limit reached"
+	case runErr != nil:
+		terminal.Status = journal.TerminalFailed
+	}
+	if err := cfg.agentJournal.Append(journal.Record{
+		FormatVersion: 2, RecordID: "terminal-" + cfg.taskID, SessionID: cfg.sessionID,
+		TaskID: cfg.taskID, AgentID: cfg.agentID, Kind: journal.KindTerminal,
+		Terminal: &terminal,
+	}); err != nil {
+		return fmt.Errorf("save run terminal record: %w", err)
+	}
+	return nil
 }
 
 func finishSessionRun(s *sessionstore.Session, result runResult) error {
