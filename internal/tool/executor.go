@@ -178,7 +178,10 @@ func (e *Executor) ExecuteScopedWithMutationJournal(ctx context.Context, call pr
 		return failure(StatusFailed, FailureGuidance, message)
 	}
 	var precondition mutationSnapshot
-	if permission == ask {
+	nativeMutation := e.registry.workspace != nil && entry.capability == CapabilityWrite &&
+		(call.Name == "write" || call.Name == "edit")
+	checkTarget := permission == ask || (hooks != nil && nativeMutation)
+	if checkTarget {
 		precondition, err = e.mutationPrecondition(ctx, call.Name, args)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -207,8 +210,6 @@ func (e *Executor) ExecuteScopedWithMutationJournal(ctx context.Context, call pr
 	if err := ctx.Err(); err != nil {
 		return cancelled(err)
 	}
-	nativeMutation := e.registry.workspace != nil && entry.capability == CapabilityWrite &&
-		(call.Name == "write" || call.Name == "edit")
 	journalled := hooks != nil && (entry.capability == CapabilityWrite || entry.capability == CapabilityShell)
 	var target string
 	if journalled {
@@ -244,7 +245,7 @@ func (e *Executor) ExecuteScopedWithMutationJournal(ctx context.Context, call pr
 		if latest.version != guidance.version || latest.key != guidance.key {
 			return failure(StatusFailed, FailureGuidance, "applicable guidance changed during approval; obtain fresh authorization")
 		}
-		if permission == ask {
+		if checkTarget {
 			current, err := e.mutationPrecondition(ctx, call.Name, args)
 			if err != nil || !current.matches(precondition) {
 				if ctx.Err() != nil {
@@ -262,7 +263,8 @@ func (e *Executor) ExecuteScopedWithMutationJournal(ctx context.Context, call pr
 	}
 	// Keep the checked authority attached to native mutation until its
 	// final replacement boundary. This is not a filesystem transaction.
-	if e.registry.workspace != nil && (call.Name == "write" || call.Name == "edit") {
+	replacementAuthorized := false
+	if nativeMutation {
 		ctx = context.WithValue(ctx, mutationCommitKey{}, func(commitCtx context.Context) error {
 			fresh, err := scope.inspect(commitCtx, call.Name, entry.capability, args)
 			if err != nil {
@@ -274,16 +276,22 @@ func (e *Executor) ExecuteScopedWithMutationJournal(ctx context.Context, call pr
 			if fresh.key != guidance.key || fresh.version != guidance.version {
 				return &staleGuidanceError{message: "applicable guidance changed before mutation; obtain fresh authorization"}
 			}
-			if permission == ask {
+			if checkTarget {
 				current, err := e.mutationPrecondition(commitCtx, call.Name, args)
 				if err != nil || !current.matches(precondition) {
 					return &staleGuidanceError{message: "mutation target changed before replacement; obtain fresh authorization"}
 				}
 			}
-			return commitCtx.Err()
+			if err := commitCtx.Err(); err != nil {
+				return err
+			}
+			replacementAuthorized = true
+			return nil
 		})
 	}
-	if sink != nil && !journalled {
+	// Stream provisional output for display. The final correlated result is
+	// still withheld until the agent persists the outcome.
+	if sink != nil {
 		ctx = context.WithValue(ctx, outputSinkKey{}, func(outputCtx context.Context, stream, text string) {
 			sink(outputCtx, OutputDelta{CallID: call.ID, Stream: stream, Text: text})
 		})
@@ -329,7 +337,9 @@ func (e *Executor) ExecuteScopedWithMutationJournal(ctx context.Context, call pr
 		if errors.As(err, &stale) {
 			return failure(StatusFailed, FailureGuidance, stale.Error())
 		}
-		return failure(StatusFailed, FailureOperation, err.Error())
+		out, opErr := failure(StatusFailed, FailureOperation, err.Error())
+		out.RejectedBeforeReplace = nativeMutation && !replacementAuthorized
+		return out, opErr
 	}
 	if !outcome.validOperationResult(entry.capability) {
 		return Outcome{CallID: call.ID, Status: StatusFailed, Failure: FailureOperation}, errors.New("tool returned invalid outcome")

@@ -205,6 +205,57 @@ func TestProjectionCommitBaseRevisionConflictAndArtifactRetirement(t *testing.T)
 	if _, err := reopened.ReadPrivateArtifactByID(scope, bigID); !errors.Is(err, ErrArtifactExpired) {
 		t.Fatalf("expected ErrArtifactExpired after reopen, got %v", err)
 	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := Verify(path); err != nil {
+		t.Fatalf("cleanup broke subsequent reopen: %v", err)
+	}
+}
+
+func TestPublishStagedPreservesExistingDestination(t *testing.T) {
+	dir := t.TempDir()
+	source, target := filepath.Join(dir, "pending"), filepath.Join(dir, "live")
+	for path, value := range map[string]string{source: "new", target: "old"} {
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := PublishStaged(source, target); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("expected destination conflict, got %v", err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "old" {
+		t.Fatalf("destination changed: %q, %v", got, err)
+	}
+}
+
+func TestVerifyRequiresLiveProjectionDependencies(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.jsonl")
+	j, err := Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	id, _, err := j.StoreArtifact([]byte("pinned evidence"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = j.AppendProjectionCommit(Record{
+		FormatVersion: 2, RecordID: "c", SessionID: "s", TaskID: "t", AgentID: "a", Kind: KindProjectionCommit,
+		ProjectionCommit: &ProjectionCommit{Revision: 1, PinnedArtifacts: []string{id}},
+	}, []byte("snapshot"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(path+".artifacts", id)); err != nil {
+		t.Fatal(err)
+	}
+	if err := Verify(path); err == nil {
+		t.Fatal("accepted a snapshot with missing live evidence")
+	}
 }
 
 func TestManagedMemoryPoolLimits(t *testing.T) {

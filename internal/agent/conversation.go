@@ -13,6 +13,7 @@ const DefaultContextBytes = contextengine.DefaultBytes
 type ConversationInput struct {
 	History             []provider.Message
 	SessionID           string
+	SummaryTaskID       string
 	Instructions        string
 	Prompt              string
 	MaxContextBytes     int
@@ -67,6 +68,7 @@ func (a *Agent) contextInput(input ConversationInput) contextengine.Input {
 	return contextengine.Input{
 		History:             input.History,
 		SessionID:           input.SessionID,
+		SummaryTaskID:       input.SummaryTaskID,
 		TaskID:              input.TaskID,
 		AgentID:             input.AgentID,
 		Instructions:        input.Instructions,
@@ -93,10 +95,9 @@ func (a *Agent) MeasureConversation(input ConversationInput) (int, error) {
 // InspectContext returns current context budget, floor, headroom, and durable
 // reduction diagnostics for /context without dispatching a model request.
 func (a *Agent) InspectContext(input ConversationInput) (contextengine.ReductionDiagnostics, error) {
-	if input.Prompt == "" {
-		input.Prompt = "(inspect)"
-	}
-	eng, err := contextengine.New(a.contextInput(input), a.provider)
+	in := a.contextInput(input)
+	in.HistoryOnly = input.Prompt == ""
+	eng, err := contextengine.New(in, a.provider)
 	if err != nil {
 		return contextengine.ReductionDiagnostics{}, err
 	}
@@ -106,10 +107,9 @@ func (a *Agent) InspectContext(input ConversationInput) (contextengine.Reduction
 // Compact executes one manual L2 compaction episode with optional focus text
 // and returns the durable outcome and updated reduction diagnostics.
 func (a *Agent) Compact(ctx context.Context, input ConversationInput, focus string) (contextengine.CompactionOutcome, contextengine.ReductionDiagnostics, error) {
-	if input.Prompt == "" {
-		input.Prompt = "(manual compact)"
-	}
-	eng, err := contextengine.New(a.contextInput(input), a.provider)
+	in := a.contextInput(input)
+	in.HistoryOnly = input.Prompt == ""
+	eng, err := contextengine.New(in, a.provider)
 	if err != nil {
 		return contextengine.CompactionOutcome{}, contextengine.ReductionDiagnostics{}, err
 	}

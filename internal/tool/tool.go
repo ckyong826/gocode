@@ -66,12 +66,15 @@ type Outcome struct {
 	Status   Status
 	Failure  Failure
 	ExitCode *int
+	// RejectedBeforeReplace is set by the executor only when a native file
+	// operation failed before reaching the final replacement guard.
+	RejectedBeforeReplace bool
 }
 
 // Operations report execution only. The executor owns authorization,
 // cancellation, call correlation and contract-failure outcomes.
 func (o Outcome) validOperationResult(capability Capability) bool {
-	if o.CallID != "" || (capability != CapabilityShell && o.ExitCode != nil) {
+	if o.CallID != "" || o.RejectedBeforeReplace || (capability != CapabilityShell && o.ExitCode != nil) {
 		return false
 	}
 	switch o.Status {

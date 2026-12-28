@@ -30,10 +30,7 @@ func (e *Engine) ReconstructL3(ctx context.Context, reason string, scheduleIDs [
 
 	episodeID := "l3-" + rand.Text()
 	protectedID := ProtectedIdentity(e.items)
-	sourceCursor := e.sourceCursor
-	if e.agentJournal != nil && e.scope.Valid() {
-		sourceCursor = e.agentJournal.LastSequence()
-	}
+	sourceCursor := e.reductionCursor()
 	_, beforeTokens, err := measureRequestEstimate(e.request, e.backend)
 	if err != nil {
 		return CompactionOutcome{}, err
@@ -57,7 +54,6 @@ func (e *Engine) ReconstructL3(ctx context.Context, reason string, scheduleIDs [
 
 	// Tier 2: Deterministic task status & unknowns.
 	var statusLines []string
-	fmt.Fprintf(&strings.Builder{}, "")
 	statusLines = append(statusLines, fmt.Sprintf("Projection revision: %d, source cursor: %d", e.projectionRev, sourceCursor))
 	if e.agentJournal != nil {
 		if ops := e.agentJournal.UncertainOperations(); len(ops) > 0 {
@@ -84,9 +80,13 @@ func (e *Engine) ReconstructL3(ctx context.Context, reason string, scheduleIDs [
 		maxExcerpt = 160
 	}
 	var obsLines []string
+	artifacts := pinnedArtifactIDs(e.items)
 	seenKey := make(map[string]bool)
 	for i := len(e.items) - 1; i >= 0; i-- {
 		item := e.items[i]
+		if item.Kind == ItemObservation && !item.FailureEvidence {
+			obsLines = append(obsLines, boundedPreview(itemText(item.Message), maxExcerpt))
+		}
 		if item.ContentKey != "" && item.SupersededBy == "" && !seenKey[item.ContentKey] {
 			seenKey[item.ContentKey] = true
 			excerpt := boundedPreview(itemText(item.Message), maxExcerpt)
@@ -97,14 +97,15 @@ func (e *Engine) ReconstructL3(ctx context.Context, reason string, scheduleIDs [
 	var tier3Obs *ContextItem
 	if len(obsLines) > 0 {
 		item := ContextItem{
-			ID:         "l3-obs-" + episodeID,
-			Origin:     protocol.OriginLocal,
-			Scope:      e.scopeString(),
-			Version:    1,
-			Protection: ProtectionSoft,
-			Kind:       ItemObservation,
-			Message:    provider.UserMessage("[L3 Fresh Authorized Observations]\n" + strings.Join(obsLines, "\n")),
-			SourceSeq:  sourceCursor,
+			ID:           "l3-obs-" + episodeID,
+			ArtifactRefs: artifacts,
+			Origin:       protocol.OriginLocal,
+			Scope:        e.scopeString(),
+			Version:      1,
+			Protection:   ProtectionSoft,
+			Kind:         ItemObservation,
+			Message:      provider.UserMessage("[L3 Fresh Authorized Observations]\n" + strings.Join(obsLines, "\n")),
+			SourceSeq:    sourceCursor,
 		}
 		tier3Obs = &item
 	}
@@ -120,14 +121,16 @@ func (e *Engine) ReconstructL3(ctx context.Context, reason string, scheduleIDs [
 	var tier4Evidence *ContextItem
 	if len(failLines) > 0 {
 		item := ContextItem{
-			ID:         "l3-evidence-" + episodeID,
-			Origin:     protocol.OriginLocal,
-			Scope:      e.scopeString(),
-			Version:    1,
-			Protection: ProtectionSoft,
-			Kind:       ItemObservation,
-			Message:    provider.UserMessage("[L3 Failure Evidence]\n" + strings.Join(failLines, "\n")),
-			SourceSeq:  sourceCursor,
+			ID:              "l3-evidence-" + episodeID,
+			FailureEvidence: true,
+			ArtifactRefs:    artifacts,
+			Origin:          protocol.OriginLocal,
+			Scope:           e.scopeString(),
+			Version:         1,
+			Protection:      ProtectionSoft,
+			Kind:            ItemObservation,
+			Message:         provider.UserMessage("[L3 Failure Evidence]\n" + strings.Join(failLines, "\n")),
+			SourceSeq:       sourceCursor,
 		}
 		tier4Evidence = &item
 	}
@@ -143,10 +146,19 @@ func (e *Engine) ReconstructL3(ctx context.Context, reason string, scheduleIDs [
 		ref := item.RecoveryRef
 		if item.ArtifactID != "" {
 			ref = item.ArtifactID
+		} else if ref != "" && e.agentJournal != nil {
+			if _, ok := e.agentJournal.Lookup(e.scope, ref); !ok {
+				continue
+			}
 		}
 		if ref != "" && !refSeen[ref] {
 			refSeen[ref] = true
 			refs = append(refs, ref)
+		}
+	}
+	for _, id := range artifacts {
+		if !refSeen[id] {
+			refs = append(refs, id)
 		}
 	}
 	var tier5Earlier *ContextItem
@@ -162,14 +174,15 @@ func (e *Engine) ReconstructL3(ctx context.Context, reason string, scheduleIDs [
 			body.WriteString(strings.Join(refs, ", "))
 		}
 		item := ContextItem{
-			ID:         "l3-refs-" + episodeID,
-			Origin:     protocol.OriginLocal,
-			Scope:      e.scopeString(),
-			Version:    1,
-			Protection: ProtectionOrdinary,
-			Kind:       ItemSummary,
-			Message:    provider.UserMessage(body.String()),
-			SourceSeq:  sourceCursor,
+			ID:           "l3-refs-" + episodeID,
+			ArtifactRefs: artifacts,
+			Origin:       protocol.OriginLocal,
+			Scope:        e.scopeString(),
+			Version:      1,
+			Protection:   ProtectionOrdinary,
+			Kind:         ItemSummary,
+			Message:      provider.UserMessage(body.String()),
+			SourceSeq:    sourceCursor,
 		}
 		tier5Earlier = &item
 	}
@@ -258,7 +271,7 @@ func (e *Engine) ReconstructL3(ctx context.Context, reason string, scheduleIDs [
 		L3Exhausted:       false,
 		ProviderModel:     e.providerModel(),
 	}
-	if err := e.activateProjection(bestCandidate, scheduleIDs, "L3", journal.CompactionCompleted, outcome.Reason, &ep); err != nil {
+	if err := e.activateProjection(bestCandidate, sourceCursor, scheduleIDs, "L3", journal.CompactionCompleted, outcome.Reason, &ep); err != nil {
 		return outcome, err
 	}
 	outcome.NewRevision = e.projectionRev

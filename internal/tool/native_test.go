@@ -90,6 +90,32 @@ func TestN002_WriteEditAndDenial(t *testing.T) {
 	}
 }
 
+func TestJournalledWriteRejectsConcurrentTargetChange(t *testing.T) {
+	for _, stage := range []string{"intent", "start"} {
+		t.Run(stage, func(t *testing.T) {
+			root := testutil.Workspace(t, map[string]string{"a.txt": "old"})
+			e := nativeExecutor(t, root, tool.ModeFullAccess, nil)
+			started := false
+			replace := func(at string) error {
+				if at == stage {
+					return os.WriteFile(filepath.Join(root, "a.txt"), []byte("concurrent"), 0600)
+				}
+				return nil
+			}
+			out, err := e.ExecuteScopedWithMutationJournal(t.Context(), provider.ToolCall{ID: "w", Name: "write", ArgumentsJSON: `{"path":"a.txt","content":"new"}`}, nil, e.NewScope(), &tool.MutationJournalHooks{
+				Intent: func(string) error { return replace("intent") },
+				Start:  func(string) error { started = true; return replace("start") },
+			})
+			if err != nil || out.Failure != tool.FailureGuidance || started != (stage == "start") {
+				t.Fatalf("outcome=%+v started=%v err=%v", out, started, err)
+			}
+			if got, err := os.ReadFile(filepath.Join(root, "a.txt")); err != nil || string(got) != "concurrent" {
+				t.Fatalf("concurrent edit overwritten: %q, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestNativeWriteStopsWhenJournalStartFails(t *testing.T) {
 	root := testutil.Workspace(t, map[string]string{"a.txt": "old"})
 	e := nativeExecutor(t, root, tool.ModeFullAccess, nil)

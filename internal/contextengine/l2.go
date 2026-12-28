@@ -3,6 +3,7 @@ package contextengine
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -71,6 +72,9 @@ func ValidateModelToolBatch(calls []provider.ToolCall) (isCompact bool, compactC
 func (e *Engine) ScheduleCompaction(req CompactionRequest) (scheduleID string, coalesced []string, err error) {
 	e.compactionMu.Lock()
 	defer e.compactionMu.Unlock()
+	if e.agentJournal == nil || !e.scope.Valid() {
+		return "", nil, errors.New("compaction requires a scoped durable journal")
+	}
 	if e.frozen {
 		return "", nil, ErrProjectionFrozen
 	}
@@ -171,10 +175,7 @@ func (e *Engine) Compact(ctx context.Context, req CompactionRequest) (Compaction
 	}
 	episodeID := "ep-" + rand.Text()
 	protectedID := ProtectedIdentity(e.items)
-	sourceCursor := e.sourceCursor
-	if e.agentJournal != nil && e.scope.Valid() {
-		sourceCursor = e.agentJournal.LastSequence()
-	}
+	sourceCursor := e.reductionCursor()
 	_, beforeTokens, err := measureRequestEstimate(e.request, e.backend)
 	if err != nil {
 		return CompactionOutcome{}, err
@@ -230,16 +231,29 @@ func (e *Engine) Compact(ctx context.Context, req CompactionRequest) (Compaction
 	// Collect authorized recovery refs from compactable groups.
 	var refs []string
 	refSeen := make(map[string]bool)
+	var artifacts []string
 	for _, g := range groups {
+		artifacts = append(artifacts, pinnedArtifactIDs(g)...)
 		for _, item := range g {
 			r := item.RecoveryRef
 			if item.ArtifactID != "" {
 				r = item.ArtifactID
+			} else if r != "" && e.agentJournal != nil {
+				if _, ok := e.agentJournal.Lookup(e.scope, r); !ok {
+					continue
+				}
 			}
 			if r != "" && !refSeen[r] {
 				refSeen[r] = true
 				refs = append(refs, r)
 			}
+		}
+	}
+	slices.Sort(artifacts)
+	artifacts = slices.Compact(artifacts)
+	for _, id := range artifacts {
+		if !refSeen[id] {
+			refs = append(refs, id)
 		}
 	}
 
@@ -264,15 +278,16 @@ func (e *Engine) Compact(ctx context.Context, req CompactionRequest) (Compaction
 	// Build candidate projection preserving ALL policy + ALL hard-protected user texts verbatim!
 	summaryBody := formatSummaryBlock(summaryText, len(groups), refs, focus)
 	summaryItem := ContextItem{
-		ID:          fmt.Sprintf("summary-%s", episodeID),
-		Origin:      protocol.OriginLocal,
-		Scope:       e.scopeString(),
-		RecoveryRef: episodeID,
-		Version:     1,
-		Protection:  ProtectionSoft,
-		Kind:        ItemSummary,
-		Message:     provider.UserMessage(summaryBody),
-		SourceSeq:   sourceCursor,
+		ID:           fmt.Sprintf("summary-%s", episodeID),
+		Origin:       protocol.OriginLocal,
+		Scope:        e.scopeString(),
+		RecoveryRef:  "episode-" + episodeID,
+		ArtifactRefs: artifacts,
+		Version:      1,
+		Protection:   ProtectionSoft,
+		Kind:         ItemSummary,
+		Message:      provider.UserMessage(summaryBody),
+		SourceSeq:    sourceCursor,
 	}
 
 	candidate := make([]ContextItem, 0, len(policy)+len(hardUsers)+1+len(activeTail))
@@ -342,7 +357,7 @@ func (e *Engine) Compact(ctx context.Context, req CompactionRequest) (Compaction
 		L3Exhausted:         e.l3Exhausted,
 		ProviderModel:       e.providerModel(),
 	}
-	if err := e.activateProjection(candidate, scheduleIDs, level, journal.CompactionCompleted, ep.Reason, &ep); err != nil {
+	if err := e.activateProjection(candidate, sourceCursor, scheduleIDs, level, journal.CompactionCompleted, ep.Reason, &ep); err != nil {
 		return outcome, err
 	}
 	outcome.Level = level
@@ -411,7 +426,14 @@ func (e *Engine) runNativeCompaction(ctx context.Context, nc provider.NativeComp
 			Focus:           focus,
 			MaxOutputTokens: maxOut,
 		}
-		reserveTokens := estimateAuxiliaryTokens(msgs, maxOut)
+		payload, err := json.Marshal(req)
+		if err != nil {
+			return "", err
+		}
+		reserveTokens, err := e.auxiliaryReservation(len(payload), len(payload), maxOut)
+		if err != nil {
+			return "", err
+		}
 		chargeID, err := e.reserveBudget(category, reserveTokens)
 		if err != nil {
 			return "", err
@@ -446,13 +468,7 @@ func (e *Engine) runGenericCompaction(ctx context.Context, groups [][]ContextIte
 	chunks := chunkCompleteGroups(groups, chunkBudget)
 	// Enforce max 3 semantic generations total per episode.
 	if len(chunks) > MaxSemanticGenerations {
-		// Merge tail chunks deterministically so chunk count stays <= MaxSemanticGenerations.
-		merged := make([][][]ContextItem, MaxSemanticGenerations)
-		for i, c := range chunks {
-			bucket := i * MaxSemanticGenerations / len(chunks)
-			merged[bucket] = append(merged[bucket], c...)
-		}
-		chunks = merged
+		return "", errors.New("summary requires more chunks than the semantic generation limit")
 	}
 
 	var anchored string
@@ -489,7 +505,7 @@ func (e *Engine) runSemanticVerification(ctx context.Context, summary string, ha
 		return false, err
 	}
 	upper := strings.ToUpper(strings.TrimSpace(reply))
-	return !strings.HasPrefix(upper, "REJECT"), nil
+	return upper == "PASS", nil
 }
 
 func (e *Engine) runBoundedAuxiliaryCall(ctx context.Context, promptText string, maxOut int, category journal.BudgetCategory, out *CompactionOutcome, countAsSemantic bool) (string, error) {
@@ -506,7 +522,10 @@ func (e *Engine) runBoundedAuxiliaryCall(ctx context.Context, promptText string,
 		if attempt > 0 {
 			chargeCategory = journal.BudgetRetry
 		}
-		reserveTokens := estimateAuxiliaryTokens(req.Messages, maxOut)
+		prepared, reserveTokens, err := e.prepareAuxiliary(req)
+		if err != nil {
+			return "", err
+		}
 		chargeID, err := e.reserveBudget(chargeCategory, reserveTokens)
 		if err != nil {
 			return "", err
@@ -514,7 +533,7 @@ func (e *Engine) runBoundedAuxiliaryCall(ctx context.Context, promptText string,
 		if countAsSemantic {
 			out.SemanticGenerations++
 		}
-		text, finish, usage, err := streamBoundedText(ctx, e.backend, req)
+		text, finish, usage, err := streamBoundedText(ctx, prepared)
 		if err == nil {
 			if sErr := e.settleBudget(chargeID, chargeCategory, usage); sErr != nil {
 				return "", sErr
@@ -543,21 +562,39 @@ func (e *Engine) runBoundedAuxiliaryCall(ctx context.Context, promptText string,
 	}
 }
 
-func streamBoundedText(ctx context.Context, p provider.Provider, req provider.CompletionRequest) (string, provider.FinishReason, provider.Usage, error) {
-	if p == nil {
-		return "", "", provider.Usage{}, errors.New("provider unavailable")
+func (e *Engine) auxiliaryReservation(normalized, wire, maxOut int) (int64, error) {
+	if normalized > e.byteLimit || wire <= 0 || wire > MaxWireBytes || wire > e.budget.Hard {
+		return 0, errors.New("auxiliary request exceeds input limits")
 	}
-	var stream provider.Stream
-	var err error
-	if pp, ok := p.(provider.PreparingProvider); ok {
-		prepared, prepErr := pp.Prepare(req)
-		if prepErr != nil {
-			return "", "", provider.Usage{}, prepErr
+	return int64(wire) + InputTokenMargin + int64(maxOut), nil
+}
+
+// Measure and reserve the exact payload that will be sent, including the
+// anchor, focus, recovery references, escaping and adapter framing.
+func (e *Engine) prepareAuxiliary(req provider.CompletionRequest) (provider.Prepared, int64, error) {
+	if e.backend == nil {
+		return nil, 0, errors.New("provider unavailable")
+	}
+	size, err := Measure(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	var prepared provider.Prepared = &legacyPrepared{backend: e.backend, request: req, bytes: size}
+	if pp, ok := e.backend.(provider.PreparingProvider); ok {
+		prepared, err = pp.Prepare(req)
+		if err != nil {
+			return nil, 0, err
 		}
-		stream, err = prepared.Send(ctx)
-	} else {
-		stream, err = p.Stream(ctx, req)
+		if prepared == nil {
+			return nil, 0, errors.New("invalid prepared auxiliary request")
+		}
 	}
+	tokens, err := e.auxiliaryReservation(size, prepared.WireBytes(), req.MaxOutputTokens)
+	return prepared, tokens, err
+}
+
+func streamBoundedText(ctx context.Context, prepared provider.Prepared) (string, provider.FinishReason, provider.Usage, error) {
+	stream, err := prepared.Send(ctx)
 	if err != nil {
 		return "", "", provider.Usage{}, err
 	}
@@ -571,9 +608,15 @@ func streamBoundedText(ctx context.Context, p provider.Provider, req provider.Co
 	var usage provider.Usage
 	completed := false
 	for stream.Next() {
+		if completed {
+			return "", "", provider.Usage{}, errors.New("unexpected event after auxiliary response completion")
+		}
 		ev := stream.Event()
 		switch ev.Type {
 		case provider.EventTextDelta:
+			if len(ev.Text) > DefaultBytes-text.Len() {
+				return "", "", provider.Usage{}, errors.New("auxiliary output exceeds byte limit")
+			}
 			text.WriteString(ev.Text)
 		case provider.EventToolCallStart, provider.EventToolArgumentsDelta, provider.EventToolCallEnd:
 			return "", "", provider.Usage{}, errors.New("malformed candidate: tool call emitted in tool-disabled request")
@@ -651,14 +694,6 @@ func clampOutputTokens(capLimit int, caps provider.Capabilities) int {
 		return capLimit
 	}
 	return out
-}
-
-func estimateAuxiliaryTokens(msgs []provider.Message, maxOut int) int64 {
-	n, err := Measure(provider.CompletionRequest{Messages: msgs})
-	if err != nil {
-		n = 4096
-	}
-	return int64(n) + int64(maxOut) + InputTokenMargin
 }
 
 // stripReasoning removes private ContentReasoning before sending history to a

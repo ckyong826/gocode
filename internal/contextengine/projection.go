@@ -54,6 +54,7 @@ type ContextItem struct {
 	Scope           string           `json:"scope,omitempty"`
 	RecoveryRef     string           `json:"recovery_ref,omitempty"`
 	ArtifactID      string           `json:"artifact_id,omitempty"`
+	ArtifactRefs    []string         `json:"artifact_refs,omitempty"`
 	ArtifactBytes   int64            `json:"artifact_bytes,omitempty"`
 	Version         uint64           `json:"version"`
 	Protection      Protection       `json:"protection"`
@@ -76,6 +77,8 @@ type ContextItem struct {
 // ProjectionSnapshot is the durable, reconstructible projection payload stored
 // in a private artifact and referenced atomically by KindProjectionCommit.
 type ProjectionSnapshot struct {
+	HistoryCount         int           `json:"history_count,omitempty"`
+	HistoryDigest        string        `json:"history_digest,omitempty"`
 	FormatVersion        int           `json:"format_version"`
 	BaseRevision         uint64        `json:"base_revision"`
 	Revision             uint64        `json:"revision"`
@@ -129,6 +132,7 @@ func cloneContextItems(items []ContextItem) []ContextItem {
 	out := make([]ContextItem, len(items))
 	for i, item := range items {
 		item.Message = protocol.CloneMessages([]provider.Message{item.Message})[0]
+		item.ArtifactRefs = slices.Clone(item.ArtifactRefs)
 		out[i] = item
 	}
 	return out
@@ -153,6 +157,12 @@ func pinnedArtifactIDs(items []ContextItem) []string {
 	seen := make(map[string]bool)
 	var ids []string
 	for _, item := range items {
+		for _, id := range item.ArtifactRefs {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
 		if item.ArtifactID != "" && !seen[item.ArtifactID] {
 			seen[item.ArtifactID] = true
 			ids = append(ids, item.ArtifactID)

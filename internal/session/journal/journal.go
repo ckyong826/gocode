@@ -61,6 +61,7 @@ type indexedRecord struct {
 	id    string
 	seq   int64
 	scope RecordScope
+	kind  RecordKind
 }
 
 type operationState struct {
@@ -82,7 +83,7 @@ func (j *Journal) indexRecord(r Record, offset int64) {
 	j.recordOffsets[r.RecordID] = offset
 	j.lastSequence = r.Sequence
 	scope := RecordScope{r.SessionID, r.TaskID, r.AgentID}
-	j.recordOrder = append(j.recordOrder, indexedRecord{id: r.RecordID, seq: r.Sequence, scope: scope})
+	j.recordOrder = append(j.recordOrder, indexedRecord{id: r.RecordID, seq: r.Sequence, scope: scope, kind: r.Kind})
 	if scope.valid() && len(r.RecordID) <= maxPortableID && r.Kind != KindLegacy {
 		j.portablePositions[r.RecordID] = scopedPosition{scope, len(j.portableRecords[scope])}
 		j.portableRecords[scope] = append(j.portableRecords[scope], portable(r))
@@ -257,6 +258,13 @@ func open(path string, repair bool) (*Journal, error) {
 		}
 		base += size
 	}
+	// A superseded snapshot may already have been retired. Only the final
+	// revision per scope and its dependencies must still exist on disk.
+	for _, commit := range j.latestCommit {
+		if err := j.verifyProjection(commit); err != nil {
+			return nil, errors.Join(err, j.Close())
+		}
+	}
 	if !repair {
 		return j, nil
 	}
@@ -371,6 +379,11 @@ func (j *Journal) appendLocked(r Record) error {
 	if err := j.validateNextRecord(r); err != nil {
 		return err
 	}
+	if r.Kind == KindProjectionCommit && r.ProjectionCommit != nil {
+		if err := j.verifyProjection(*r.ProjectionCommit); err != nil {
+			return err
+		}
+	}
 	limit := maxJournalBytes - cleanupReserve - j.pendingStarts*outcomeRecordReserve
 	switch r.Kind {
 	case KindStart:
@@ -474,11 +487,6 @@ func (j *Journal) validateNextRecord(r Record) error {
 		if r.ProjectionCommit.SourceCursor < current.SourceCursor {
 			return fmt.Errorf("projection commit source cursor %d regressed below %d", r.ProjectionCommit.SourceCursor, current.SourceCursor)
 		}
-		if _, expired := j.expiredArtifacts[r.ProjectionCommit.ArtifactID]; !expired {
-			if err := j.verifyArtifactByID(r.ProjectionCommit.ArtifactID, r.ProjectionCommit.ArtifactBytes); err != nil {
-				return err
-			}
-		}
 		return nil
 	case KindBudget:
 		if r.Budget != nil {
@@ -573,6 +581,20 @@ func (j *Journal) WithOrderLock(fn func() error) error {
 func (j *Journal) LastSequence() int64 {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	return j.lastSequence
+}
+
+// ProjectionCursor stops before any accepted input absent from the source.
+// This also covers inputs that arrived during a previous reduction.
+func (j *Journal) ProjectionCursor(scope RecordScope, after int64, included map[string]bool) int64 {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	start := sort.Search(len(j.recordOrder), func(i int) bool { return j.recordOrder[i].seq > after })
+	for _, entry := range j.recordOrder[start:] {
+		if entry.kind == KindAcceptedInput && entry.scope == scope && !included[entry.id] {
+			return entry.seq - 1
+		}
+	}
 	return j.lastSequence
 }
 

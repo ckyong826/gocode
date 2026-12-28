@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +13,67 @@ import (
 	"github.com/ckyong826/gocode/internal/session/journal"
 	"github.com/ckyong826/gocode/internal/tool"
 )
+
+type captureSessionRequest struct {
+	scripted.Provider
+	request provider.CompletionRequest
+}
+
+func (p *captureSessionRequest) Stream(ctx context.Context, req provider.CompletionRequest) (provider.Stream, error) {
+	p.request = req
+	return p.Provider.Stream(ctx, req)
+}
+
+func TestCompactSurvivesResumeAndPreservesTranscript(t *testing.T) {
+	cfg := config{home: t.TempDir(), cwd: t.TempDir(), mode: tool.ModeReadOnly}
+	dir := filepath.Join(cfg.home, "sessions")
+	s, err := sessionstore.Create(dir, cfg.cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	cfg.resume = s.ID()
+	raw := strings.Repeat("long response ", 100)
+	if err := s.Begin("first"); err != nil {
+		t.Fatal(err)
+	}
+	history := []provider.Message{provider.UserMessage("first"), {Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: raw}}}}
+	if err := s.Complete(history, provider.Usage{}); err != nil {
+		t.Fatal(err)
+	}
+	p := &captureSessionRequest{}
+	p.Events = []provider.StreamEvent{{Type: provider.EventTextDelta, Text: "short summary"}, {Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop}}
+	_, compact, err := runManualCompact(t.Context(), cfg, p, s, "")
+	if err != nil || compact.Stats.Completed != 1 {
+		t.Fatalf("compact: %+v %v", compact, err)
+	}
+	_, diag, err := inspectSessionContext(cfg, p, s)
+	if err != nil || diag.Tokens != compact.Tokens || diag.ProtectedCount != 1 {
+		t.Fatalf("restored: %+v, compact: %+v, %v", diag, compact, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p.Events[0].Text = "next response"
+	for i, prompt := range []string{"second", "third"} {
+		cfg.prompt = prompt
+		if err := runClient(t.Context(), cfg, p, io.Discard, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		msgs := p.request.Messages
+		if len(msgs) != 3+2*i || !strings.Contains(msgs[0].Content[0].Text, "short summary") || msgs[1].Content[0].Text != "first" || msgs[len(msgs)-1].Content[0].Text != prompt {
+			t.Fatalf("turn %d lost compacted history or suffix: %+v", i, msgs)
+		}
+	}
+	saved, err := sessionstore.Resume(dir, cfg.cwd, cfg.resume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer saved.Close()
+	if got := saved.History(); len(got) != 6 || got[1].Content[0].Text != raw {
+		t.Fatal("compaction modified the original transcript")
+	}
+}
 
 func TestSlashCompactAndContextDiagnostics(t *testing.T) {
 	home := t.TempDir()

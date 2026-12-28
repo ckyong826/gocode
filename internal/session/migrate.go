@@ -142,7 +142,7 @@ func MigrateV1(dir, root, id string) (path string, err error) {
 	if err := errors.Join(err, mapFile.Close()); err != nil {
 		return "", err
 	}
-	if err := os.Link(mapFile.Name(), mapping); err != nil {
+	if err := journal.PublishStaged(mapFile.Name(), mapping); err != nil {
 		return "", err
 	}
 	return destination, journal.SyncDirectory(dir)
@@ -202,7 +202,7 @@ func copyMigrationFile(w io.Writer, path string, limit int64) (int64, error) {
 }
 
 func publishMigrationFile(source, target string) error {
-	if err := os.Link(source, target); !errors.Is(err, os.ErrExist) {
+	if err := journal.PublishStaged(source, target); !errors.Is(err, os.ErrExist) {
 		return err
 	}
 	a, b := sha256.New(), sha256.New()

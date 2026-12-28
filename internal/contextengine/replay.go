@@ -2,6 +2,7 @@ package contextengine
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,25 +32,35 @@ func (e *Engine) verifyRecoveryRefs(items []ContextItem) error {
 	if e.agentJournal == nil || !e.scope.Valid() {
 		return nil
 	}
-	for _, item := range items {
-		if item.ArtifactID == "" {
-			continue
-		}
+	for _, id := range pinnedArtifactIDs(items) {
 		// Verify artifact exists and is readable in this scope (or at least valid on disk).
 		// Note: an artifact written via StoreArtifact before commit may not yet be in
 		// scopeArtifacts until commit indexes PinnedArtifacts, so verify either authorized
 		// read or valid pin existence if it matches one of the engine's own created artifacts.
-		if _, err := e.agentJournal.ReadPrivateArtifactByID(e.scope, item.ArtifactID); err == nil {
+		if _, err := e.agentJournal.ReadPrivateArtifactByID(e.scope, id); err == nil {
 			continue
 		} else if errors.Is(err, journal.ErrArtifactExpired) {
-			return fmt.Errorf("emitted reference %s is expired", item.ArtifactID)
+			return fmt.Errorf("emitted reference %s is expired", id)
 		}
-		if e.ownedArtifacts[item.ArtifactID] {
+		if e.ownedArtifacts[id] {
 			continue
 		}
-		return fmt.Errorf("emitted artifact reference %s is not authorized for recovery", item.ArtifactID)
+		return fmt.Errorf("emitted artifact reference %s is not authorized for recovery", id)
 	}
 	return nil
+}
+
+func (e *Engine) reductionCursor() int64 {
+	if e.agentJournal == nil || !e.scope.Valid() {
+		return e.sourceCursor
+	}
+	inputs := make(map[string]bool)
+	for _, item := range e.items {
+		if item.Kind == ItemUserInput {
+			inputs[item.RecoveryRef] = true
+		}
+	}
+	return e.agentJournal.ProjectionCursor(e.scope, e.sourceCursor, inputs)
 }
 
 // activateProjection validates all structural gates, durably persists the
@@ -58,6 +69,7 @@ func (e *Engine) verifyRecoveryRefs(items []ContextItem) error {
 // If sync durability is uncertain, the engine freezes until reopen.
 func (e *Engine) activateProjection(
 	candidate []ContextItem,
+	cursor int64,
 	satisfiedSchedules []string,
 	level string,
 	status journal.CompactionStatus,
@@ -82,13 +94,6 @@ func (e *Engine) activateProjection(
 	}
 
 	nextRev := e.projectionRev + 1
-	cursor := e.sourceCursor
-	if e.agentJournal != nil && e.scope.Valid() {
-		cursor = e.agentJournal.LastSequence()
-		if cursor < e.sourceCursor {
-			cursor = e.sourceCursor
-		}
-	}
 	pins := pinnedArtifactIDs(candidate)
 	protIDs := protectedIDs(candidate)
 	snap := ProjectionSnapshot{
@@ -109,6 +114,11 @@ func (e *Engine) activateProjection(
 		ProviderModel:        e.providerModel(),
 	}
 
+	if e.historyOnly {
+		history := e.v1Messages[e.prefix:]
+		snap.HistoryCount = len(history)
+		snap.HistoryDigest = transcriptDigest(history)
+	}
 	if e.agentJournal != nil && e.scope.Valid() {
 		data, err := json.Marshal(snap)
 		if err != nil {
@@ -174,9 +184,6 @@ func (e *Engine) activateProjection(
 	e.lastEpisodeLevel = level
 	e.lastEpisodeStatus = status
 	e.lastEpisodeReason = reason
-	if status == journal.CompactionCompleted && level != "L1" {
-		e.stats.Completed++
-	}
 	e.clearSatisfiedPendingSchedules(satisfiedSchedules)
 	return nil
 }
@@ -213,6 +220,60 @@ func (e *Engine) persistEpisode(ep journal.CompactionEpisode) error {
 		return errors.Join(ErrProjectionFrozen, err)
 	}
 	return err
+}
+
+func transcriptDigest(messages []provider.Message) string {
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	for _, msg := range messages {
+		// Provider messages contain only strings, booleans and slices.
+		_ = enc.Encode(msg)
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+// restoreSessionSummary replaces only the covered prefix of the active request.
+// The append-only transcript, current policy, new turns and task scope stay intact.
+func (e *Engine) restoreSessionSummary(input Input) error {
+	scope := e.scope
+	scope.TaskID = input.SummaryTaskID
+	if _, ok := e.agentJournal.LatestProjectionCommit(scope); !ok {
+		return nil
+	}
+	replayed, err := ReplayFromJournal(e.agentJournal, scope, "")
+	if err != nil {
+		return err
+	}
+	snap := replayed.Snapshot
+	n := snap.HistoryCount
+	if n <= 0 || n > len(input.History) || transcriptDigest(input.History[:n]) != snap.HistoryDigest {
+		// Unbound older snapshots and divergent histories cannot be reused.
+		return nil
+	}
+	body := make([]ContextItem, 0, len(snap.Items))
+	for _, item := range snap.Items {
+		switch item.Kind {
+		case ItemPolicy:
+			continue
+		case ItemSummary, ItemUserInput:
+			if item.Message.Role != provider.RoleUser || item.ArtifactID != "" || len(item.ArtifactRefs) != 0 {
+				return errors.New("invalid session summary item")
+			}
+		default:
+			return errors.New("session summary cannot resume task execution")
+		}
+		if scope != e.scope {
+			item.Scope = e.scopeString()
+			item.RecoveryRef = ""
+		}
+		body = append(body, item)
+	}
+	if err := verifyHardProtection(e.items[e.prefix:e.prefix+n], body); err != nil {
+		return err
+	}
+	e.items = slices.Replace(e.items, e.prefix, e.prefix+n, body...)
+	e.request.Messages = buildMessages(e.items)
+	return protocol.ValidateRequestMessages(e.request.Messages)
 }
 
 // ReplayedProjection holds the reconstructed active projection plus any

@@ -49,7 +49,7 @@ func acquireSessionLock(path string) (_ *os.File, err error) {
 	if err := errors.Join(err, staged.Close()); err != nil {
 		return nil, err
 	}
-	if err := os.Link(staged.Name(), path); err != nil {
+	if err := journal.PublishStaged(staged.Name(), path); err != nil {
 		return nil, err
 	}
 	return owner, nil

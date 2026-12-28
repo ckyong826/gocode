@@ -82,8 +82,12 @@ func (a *Agent) executeTool(ctx context.Context, input ConversationInput, call p
 		if call.Name == "write" || call.Name == "edit" {
 			effect = journal.EffectChanged
 		}
-	} else if err == nil && result.Failure == tool.FailureGuidance && (call.Name == "write" || call.Name == "edit") {
-		// The native commit guard rejected stale guidance/target strictly before rename.
+	} else if err == nil && call.Name == "shell" && result.Failure == tool.FailureExit && result.ExitCode != nil && *result.ExitCode > 0 {
+		// A nonzero process exit is a confirmed, unsuccessful execution.
+		// It says nothing about whether the command changed the workspace.
+		effect = journal.EffectCompleted
+	} else if err == nil && (result.RejectedBeforeReplace || result.Failure == tool.FailureGuidance) && (call.Name == "write" || call.Name == "edit") {
+		// The native operation stopped strictly before rename.
 		effect = journal.EffectNoChange
 	}
 	base.RecordID, base.Kind = operationID+"-outcome", journal.KindOutcome

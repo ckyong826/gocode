@@ -18,6 +18,77 @@ import (
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
+func TestJournalledEditNoMatchIsRecoverable(t *testing.T) {
+	root := testutil.Workspace(t, map[string]string{"a.txt": "original"})
+	executor := nativeLoopExecutor(t, root, tool.ModeFullAccess, nil)
+	j, err := journal.Create(filepath.Join(t.TempDir(), "agent.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	call := provider.ToolCall{ID: "e", Name: "edit", ArgumentsJSON: `{"path":"a.txt","old_text":"missing","new_text":"updated"}`}
+	user := provider.UserMessage("Edit")
+	p := scripted.NewSequence(
+		scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{user}, Tools: executor.Definitions()}, Events: callEvents(call)},
+		scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{user, assistantCall(call), resultMessage("e", "old_text must match exactly once", true)}, Tools: executor.Definitions()}, Events: []provider.StreamEvent{{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop}}},
+	)
+	a, err := agent.NewWithTools(p, executor, agent.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = a.RunConversation(t.Context(), agent.ConversationInput{SessionID: "s", TaskID: "t", AgentID: "a", AgentJournal: j, Prompt: "Edit"}, nil)
+	if err != nil || p.Verify() != nil || len(j.UncertainOperations()) != 0 {
+		t.Fatalf("no-match edit stopped the session: %v, %v, %v", err, p.Verify(), j.UncertainOperations())
+	}
+}
+
+func TestJournalledShellNonzeroExitContinues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.jsonl")
+	j, err := journal.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	reg, err := tool.NewNativeRegistry(t.TempDir(), tool.ShellConfig{
+		Run: func(_ context.Context, _ string, stdout, _ io.Writer) (int, error) {
+			_, err := io.WriteString(stdout, "test failed")
+			return 1, err
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	executor, err := tool.NewExecutor(reg, tool.ModeFullAccess, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var received bool
+	p := funcProvider(func(ctx context.Context, req provider.CompletionRequest) (provider.Stream, error) {
+		if len(req.Messages) == 1 {
+			return (&scripted.Provider{Events: callEvents(provider.ToolCall{ID: "test", Name: "shell", ArgumentsJSON: `{"command":"go test"}`})}).Stream(ctx, req)
+		}
+		result := req.Messages[len(req.Messages)-1].Content[0].Result
+		received = result.IsError && result.CallID == "test" && strings.Contains(result.Content, "test failed")
+		return (&scripted.Provider{Events: []provider.StreamEvent{{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop}}}).Stream(ctx, req)
+	})
+	a, err := agent.NewWithTools(p, executor, agent.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var streamed bool
+	_, err = a.RunConversation(t.Context(), agent.ConversationInput{SessionID: "s", TaskID: "t", AgentID: "a", Prompt: "Run", AgentJournal: j}, func(event agent.AgentEvent) {
+		if event.Type == agent.ToolOutputDelta && event.Output.CallID == "test" && event.Output.Text == "test failed" {
+			streamed = true
+		}
+	})
+	if !streamed {
+		t.Error("missing provisional shell output")
+	}
+	if err != nil || !received || len(j.UncertainOperations()) != 0 {
+		t.Fatalf("confirmed exit must be delivered as a failed tool result: received=%v uncertain=%v err=%v", received, j.UncertainOperations(), err)
+	}
+}
+
 func TestFailedOutcomeSaveLeavesOperationUncertain(t *testing.T) {
 	root := testutil.Workspace(t, map[string]string{"a.txt": "old"})
 	path := filepath.Join(t.TempDir(), "agent.jsonl")

@@ -103,7 +103,7 @@ func saveRepairIntent(path string, r repairIntent) error {
 	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	if err := os.Link(f.Name(), path); err != nil {
+	if err := PublishStaged(f.Name(), path); err != nil {
 		return err
 	}
 	return SyncDirectory(filepath.Dir(path))

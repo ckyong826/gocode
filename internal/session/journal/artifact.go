@@ -171,7 +171,11 @@ func (j *Journal) writeArtifact(data []byte, reservation string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	if int64(len(data)) > maxArtifactTotal-total {
+	reserved := j.pendingStarts * reservedOutcomeArtifactBytes
+	if reservation != "" {
+		reserved -= reservedOutcomeArtifactBytes
+	}
+	if int64(len(data)) > maxArtifactTotal-total-reserved {
 		return "", errors.New("journal artifact quota exceeded")
 	}
 	remaining, err := j.storageRemaining(false, reservation)
@@ -193,7 +197,7 @@ func (j *Journal) writeArtifact(data []byte, reservation string) (string, error)
 	if err := errors.Join(err, f.Close()); err != nil {
 		return "", err
 	}
-	if err := os.Link(f.Name(), path); err != nil {
+	if err := PublishStaged(f.Name(), path); err != nil {
 		return "", err
 	}
 	return id, SyncDirectory(dir)
@@ -245,6 +249,31 @@ func (j *Journal) verifyArtifact(out Outcome) error {
 		return nil
 	}
 	return j.verifyArtifactByID(out.ArtifactID, out.ArtifactBytes)
+}
+
+func (j *Journal) verifyProjection(c ProjectionCommit) error {
+	if _, expired := j.expiredArtifacts[c.ArtifactID]; expired {
+		return ErrArtifactExpired
+	}
+	if err := j.verifyArtifactByID(c.ArtifactID, c.ArtifactBytes); err != nil {
+		return err
+	}
+	for _, id := range c.PinnedArtifacts {
+		if err := validateArtifactID(id); err != nil {
+			return err
+		}
+		if _, expired := j.expiredArtifacts[id]; expired {
+			return ErrArtifactExpired
+		}
+		info, err := os.Lstat(filepath.Join(j.path+".artifacts", id))
+		if err != nil {
+			return err
+		}
+		if err := j.verifyArtifactByID(id, info.Size()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (j *Journal) verifyArtifactByID(artifactID string, expectedBytes int64) error {

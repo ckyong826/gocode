@@ -67,8 +67,12 @@ type Limit struct {
 func (e *Limit) Error() string { return "context admission limit: " + e.Kind }
 
 type Input struct {
-	History             []provider.Message
-	SessionID           string
+	History   []provider.Message
+	SessionID string
+	// SummaryTaskID authorizes reuse of the client's manual summary
+	// for a matching completed transcript in this session and agent.
+	SummaryTaskID       string
+	HistoryOnly         bool // /context and /compact have no new user turn.
 	TaskID              string
 	AgentID             string
 	Instructions        string
@@ -151,6 +155,7 @@ type Engine struct {
 	currentGroupID      string
 	projectionRev       uint64
 	sourceCursor        int64
+	historyOnly         bool
 	appliedDeliveries   []string
 	ownedArtifacts      map[string]bool
 	offloadThreshold    int
@@ -202,7 +207,7 @@ func New(input Input, p provider.Provider) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	req := Build(input, true)
+	req := Build(input, !input.HistoryOnly)
 	scope := journal.RecordScope{
 		SessionID: input.SessionID,
 		TaskID:    input.TaskID,
@@ -297,30 +302,37 @@ func New(input Input, p provider.Provider) (*Engine, error) {
 			GroupID:    group,
 		})
 	}
-	if len(input.History) > 0 {
-		e.turn++
+	e.historyOnly = input.HistoryOnly
+	if !e.historyOnly {
+		if len(input.History) > 0 {
+			e.turn++
+		}
+		e.record(protocol.OriginUser)
+		promptID := fmt.Sprintf("user-%d", e.nextItemSeq())
+		if input.TaskID != "" {
+			promptID = "input:" + input.TaskID
+		}
+		e.items = append(e.items, ContextItem{
+			ID:          promptID,
+			Origin:      protocol.OriginUser,
+			Scope:       e.scopeString(),
+			RecoveryRef: "input-" + input.TaskID,
+			Version:     1,
+			Protection:  ProtectionHard,
+			Kind:        ItemUserInput,
+			Message:     provider.UserMessage(input.Prompt),
+		})
 	}
-	e.record(protocol.OriginUser)
-	promptID := fmt.Sprintf("user-%d", e.nextItemSeq())
-	if input.TaskID != "" {
-		promptID = "input:" + input.TaskID
-	}
-	e.items = append(e.items, ContextItem{
-		ID:          promptID,
-		Origin:      protocol.OriginUser,
-		Scope:       e.scopeString(),
-		RecoveryRef: "input-" + input.TaskID,
-		Version:     1,
-		Protection:  ProtectionHard, // Protect accepted original user text verbatim immediately.
-		Kind:        ItemUserInput,
-		Message:     provider.UserMessage(input.Prompt),
-	})
-	e.turnStart = len(e.request.Messages) - 1
+	e.turnStart = e.prefix + len(input.History)
 
 	// Restore durable episode/anti-thrash/schedule state if an agent journal is attached.
 	if e.agentJournal != nil && e.scope.Valid() {
 		if e.agentJournal.IsBlocked() {
 			e.frozen = true
+		} else if input.SummaryTaskID != "" {
+			if err := e.restoreSessionSummary(input); err != nil {
+				return nil, err
+			}
 		}
 		if commit, ok := e.agentJournal.LatestProjectionCommit(e.scope); ok {
 			e.projectionRev = commit.Revision

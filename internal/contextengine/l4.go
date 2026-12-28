@@ -55,11 +55,19 @@ func (e *Engine) BuildRecoverableStop(ctx context.Context, failedChecks, pending
 	}
 
 	evSet := make(map[string]bool)
-	var evidenceIDs []string
+	evidenceIDs := pinnedArtifactIDs(e.items)
+	for _, id := range evidenceIDs {
+		evSet[id] = true
+	}
 	for _, item := range e.items {
 		id := item.ArtifactID
 		if id == "" {
 			id = item.RecoveryRef
+			if e.agentJournal != nil {
+				if _, ok := e.agentJournal.Lookup(e.scope, id); !ok {
+					continue
+				}
+			}
 		}
 		if id != "" && !evSet[id] {
 			evSet[id] = true

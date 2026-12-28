@@ -21,6 +21,7 @@ func (e *Engine) ReclaimL1() (reclaimed bool, beforeTokens, afterTokens int, err
 	if e.lastL1Ineffective && e.lastL1Revision == e.revision {
 		return false, e.snapshot.Tokens, e.snapshot.Tokens, nil
 	}
+	sourceCursor := e.reductionCursor()
 	_, beforeTokens, err = measureRequestEstimate(e.request, e.backend)
 	if err != nil {
 		return false, 0, 0, err
@@ -118,7 +119,7 @@ done:
 		e.lastL1Ineffective = true
 		return false, beforeTokens, afterTokens, nil
 	}
-	if err := e.activateProjection(candidate, nil, "L1", journal.CompactionCompleted, "deterministic reclamation toward drain", nil); err != nil {
+	if err := e.activateProjection(candidate, sourceCursor, nil, "L1", journal.CompactionCompleted, "deterministic reclamation toward drain", nil); err != nil {
 		return false, beforeTokens, afterTokens, err
 	}
 	e.lastL1Revision = e.revision

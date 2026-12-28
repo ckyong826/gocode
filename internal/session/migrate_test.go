@@ -12,7 +12,7 @@ import (
 )
 
 func TestMigrateV1PreservesSourceAndRetries(t *testing.T) {
-	dir, root := t.TempDir(), t.TempDir()
+	dir, root := filepath.Join(t.TempDir(), "sessions"), t.TempDir()
 	s, err := Create(dir, root)
 	if err != nil {
 		t.Fatal(err)

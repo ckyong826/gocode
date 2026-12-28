@@ -16,6 +16,139 @@ import (
 	"github.com/ckyong826/gocode/internal/session/journal"
 )
 
+func TestCompactionRequiresScopedJournal(t *testing.T) {
+	p := &genericSummaryProvider{}
+	e, err := contextengine.New(contextengine.Input{Prompt: "test"}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Compact(t.Context(), contextengine.CompactionRequest{}); err == nil || len(p.reqs) != 0 || len(e.PendingSchedules()) != 0 {
+		t.Fatalf("compaction without a journal: %v", err)
+	}
+}
+
+func TestCompactionPreservesOffloadedEvidenceAcrossRevisions(t *testing.T) {
+	j, path := openTestJournal(t)
+	scope := journal.RecordScope{SessionID: "s", TaskID: "t", AgentID: "a"}
+	e, err := contextengine.New(contextengine.Input{
+		SessionID: "s", TaskID: "t", AgentID: "a", Prompt: "inspect", AgentJournal: j,
+		OffloadThreshold: 500, OffloadPreviewBytes: 256,
+	}, &genericSummaryProvider{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := strings.Repeat("original details ", 300)
+	var id string
+	for i, body := range []string{output, strings.Repeat("second ", 300), "latest"} {
+		call := provider.ToolCall{ID: fmt.Sprintf("c%d", i), Name: "shell", ArgumentsJSON: `{"command":"echo ok"}`}
+		dispatchOne(t, e, call)
+		if err := e.AppendToolWithMeta(provider.ToolResult{CallID: call.ID, Content: body}, contextengine.ToolResultMeta{ToolName: "shell", SideEffecting: true}); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			items := e.Items()
+			id = items[len(items)-1].ArtifactID
+			continue
+		}
+		out, err := e.Compact(t.Context(), contextengine.CompactionRequest{})
+		if err != nil || out.Status != journal.CompactionCompleted {
+			t.Fatalf("compact %d: %+v, %v", i, out, err)
+		}
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := journal.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	data, err := reopened.ReadPrivateArtifactByID(scope, id)
+	if err != nil || string(data) != output {
+		t.Fatalf("lost original artifact %q: %v", id, err)
+	}
+	scope.TaskID = "unrelated"
+	if _, err := reopened.ReadPrivateArtifactByID(scope, id); err == nil {
+		t.Fatal("artifact exposed across tasks")
+	}
+}
+
+func TestCompactionPreflightsAdapterWireSize(t *testing.T) {
+	j, _ := openTestJournal(t)
+	// The normalized summary prompt fits, but this adapter prepares 2,000 bytes.
+	e, err := contextengine.New(contextengine.Input{SessionID: "s", TaskID: "t", AgentID: "a", Prompt: "test", AgentJournal: j, TokenCap: 1800,
+		History: []provider.Message{provider.UserMessage("first"), {Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: "short"}}}}}, &countAdapter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.Compact(t.Context(), contextengine.CompactionRequest{})
+	if err != nil || out.Status != journal.CompactionFailed || out.SemanticGenerations != 0 || !strings.Contains(out.Reason, "input limits") {
+		t.Fatalf("wire preflight: %+v, %v", out, err)
+	}
+}
+
+func TestCompactReplaysInputAcceptedDuringSummary(t *testing.T) {
+	j, path := openTestJournal(t)
+	scope := journal.RecordScope{SessionID: "s", TaskID: "t", AgentID: "a"}
+	p := &genericSummaryProvider{responses: []func(provider.CompletionRequest) ([]provider.StreamEvent, error){
+		func(provider.CompletionRequest) ([]provider.StreamEvent, error) {
+			err := j.Append(journal.Record{FormatVersion: 2, RecordID: "later", SessionID: "s", TaskID: "t", AgentID: "a",
+				Kind: journal.KindAcceptedInput, Input: &journal.Input{Text: "  also check tests  "}})
+			return []provider.StreamEvent{{Type: provider.EventTextDelta, Text: "summary"},
+				{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop}}, err
+		},
+	}}
+	e, err := contextengine.New(contextengine.Input{SessionID: "s", TaskID: "t", AgentID: "a", AgentJournal: j, Prompt: "now",
+		History: []provider.Message{provider.UserMessage("first"), {Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: strings.Repeat("x", 2000)}}}}}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.Compact(t.Context(), contextengine.CompactionRequest{})
+	if err != nil || out.Status != journal.CompactionCompleted {
+		t.Fatalf("compact: %+v %v", out, err)
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := journal.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	replay, err := contextengine.ReplayFromJournal(reopened, scope, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, item := range replay.Snapshot.Items {
+		if item.Kind == contextengine.ItemSummary {
+			if r, ok := reopened.Lookup(scope, item.RecoveryRef); !ok || r.Kind != journal.KindCompactionEpisode {
+				t.Fatalf("summary recovery ref does not resolve: %q", item.RecoveryRef)
+			}
+		}
+		if item.RecoveryRef == "later" && item.Protection == contextengine.ProtectionHard && item.Message.Content[0].Text == "  also check tests  " {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("expected one protected concurrent input, got %d", n)
+	}
+}
+
+func TestCompactRejectsOversizedGroupBeforeDispatch(t *testing.T) {
+	j, _ := openTestJournal(t)
+	p := &genericSummaryProvider{}
+	e, err := contextengine.New(contextengine.Input{SessionID: "s", TaskID: "t", AgentID: "a", AgentJournal: j, Prompt: "now", TokenCap: 2048,
+		History: []provider.Message{provider.UserMessage("first"), {Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: strings.Repeat("x", 4000)}}}}}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.Compact(t.Context(), contextengine.CompactionRequest{})
+	if err != nil || out.Status != journal.CompactionFailed || len(p.reqs) != 0 || out.SemanticGenerations != 0 {
+		t.Fatalf("oversized summary sent: requests=%d outcome=%+v err=%v", len(p.reqs), out, err)
+	}
+}
+
 func openTestJournal(t *testing.T) (*journal.Journal, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "agent.jsonl")
@@ -746,7 +879,9 @@ func TestR16_AntiThrashPersistenceAndUnsupportedMigrationRejection(t *testing.T)
 	}
 	e, err := contextengine.New(contextengine.Input{
 		SessionID: scope.SessionID, TaskID: scope.TaskID, AgentID: scope.AgentID,
-		Prompt: "Continue.", History: hist, AgentJournal: j, TokenCap: 1500,
+		// Allow the full framed summary request so both bloated responses
+		// exercise no-benefit accounting before the tighter restart below.
+		Prompt: "Continue.", History: hist, AgentJournal: j, TokenCap: 2500,
 	}, bloated)
 	if err != nil {
 		t.Fatal(err)
@@ -757,7 +892,10 @@ func TestR16_AntiThrashPersistenceAndUnsupportedMigrationRejection(t *testing.T)
 			t.Fatalf("cycle %d: expected no_benefit, got out=%+v err=%v", i+1, out, err)
 		}
 	}
-	// Close and reopen with a DIFFERENT provider/model to verify anti-thrash persists across restart & provider switch!
+	if len(bloated.reqs) != 2 {
+		t.Fatalf("expected two summary calls; got %d", len(bloated.reqs))
+	}
+	// Reopen with a different provider and tighter cap to check anti-thrash state.
 	if err := j.Close(); err != nil {
 		t.Fatal(err)
 	}
