@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -19,6 +20,7 @@ import (
 
 const maxResponseEvents = 100000
 const maxResponseBytes = 4 << 20
+const DefaultModelTurnLimit = 32
 
 // Limits are run-local budgets, not provider token limits. Zero selects the
 // default; negative values are invalid. Tool batches are not partially run
@@ -30,7 +32,7 @@ type Limits struct {
 }
 
 func defaultLimits() Limits {
-	return Limits{MaxModelTurns: 32, MaxToolCalls: 64, MaxRuntime: 5 * time.Minute}
+	return Limits{MaxModelTurns: DefaultModelTurnLimit, MaxToolCalls: 64, MaxRuntime: 5 * time.Minute}
 }
 
 func NewWithTools(p provider.Provider, executor *tool.Executor, limits Limits) (*Agent, error) {
@@ -81,6 +83,25 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 	if err != nil {
 		return err
 	}
+	if input != nil && result != nil {
+		defer func() {
+			result.Diagnostics = engine.Diagnostics()
+		}()
+	}
+	// Resume any pending compaction schedules persisted before a restart.
+	if conversation.AgentJournal != nil && len(engine.PendingSchedules()) > 0 {
+		out, cErr := engine.Compact(ctx, contextengine.CompactionRequest{
+			Origin:         journal.CompactionMandatory,
+			VerifySemantic: conversation.VerifyCompaction,
+		})
+		if cErr != nil {
+			return cErr
+		}
+		if out.Status == journal.CompactionCompleted {
+			emit(AgentEvent{Type: ContextReduced, Text: fmt.Sprintf("[%s] resumed pending compaction (%d -> %d tokens)", out.Level, out.BeforeTokens, out.AfterTokens)})
+		}
+	}
+
 	used := 0
 	var scope *tool.Scope
 	if a.executor != nil {
@@ -92,8 +113,14 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		prepared, err := engine.Prepare(ctx)
+		prepared, notice, err := engine.PrepareWithReduction(ctx)
 		snapshot := engine.Snapshot()
+		if notice.Reduced {
+			emit(AgentEvent{Type: ContextReduced, Text: fmt.Sprintf("[%s] %s (%d -> %d tokens)", notice.Level, notice.Reason, notice.BeforeTokens, notice.AfterTokens)})
+		}
+		if notice.FloorWarning || notice.Warning != "" {
+			emit(AgentEvent{Type: ContextWarning, Text: notice.Warning})
+		}
 		if input != nil {
 			result.ContextBytes = snapshot.Bytes
 			emit(AgentEvent{Type: ContextMeasured, ContextBytes: snapshot.Bytes, ContextTokens: snapshot.Tokens, ContextTokenLimit: snapshot.Budget.Hard})
@@ -142,6 +169,13 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 		}
 		response, err := a.runModel(ctx, prepared, emit, recorder, modelTurn)
 		if err != nil {
+			// On provider context overflow with a durable journal, mark the exact
+			// overflowing request so PrepareWithReduction reduces before retrying
+			// and never resends an unchanged overflowing request.
+			if conversation.AgentJournal != nil && provider.Classify(err) == provider.FailureContext && turn+1 < a.limits.MaxModelTurns {
+				engine.MarkProviderOverflow()
+				continue
+			}
 			return err
 		}
 		if conversation.BudgetJournal != nil && response.Usage.Known {
@@ -223,6 +257,79 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 		if err := engine.AppendAssistant(response.Message, response.FinishReason); err != nil {
 			return err
 		}
+
+		// L2 exclusive model compaction check: reject mixed compact+tool batches
+		// with one correlated error outcome per call; handle exclusive compact call
+		// with one durable scheduled receipt, closing the group, then compacting at boundary.
+		isCompact, compactCall, rejectedBatch := contextengine.ValidateModelToolBatch(calls)
+		if len(rejectedBatch) > 0 {
+			for i, call := range calls {
+				used++
+				res := rejectedBatch[i]
+				toolOut := tool.Outcome{CallID: call.ID, Status: tool.StatusFailed, Failure: tool.FailureOperation, Content: res.Content}
+				if conversation.AgentJournal != nil {
+					recID := "mixed-compact-reject-" + rand.Text()
+					if err := conversation.AgentJournal.AppendOutcome(journal.Record{
+						FormatVersion: 2, RecordID: recID, SessionID: conversation.SessionID,
+						TaskID: conversation.TaskID, AgentID: conversation.AgentID, Kind: journal.KindToolResult,
+						Outcome: &journal.Outcome{ToolCallID: call.ID, Effect: journal.EffectNoChange, Success: false, Message: "mixed_compaction_batch"},
+					}, []byte(res.Content)); err != nil {
+						return fmt.Errorf("%w: save rejected batch result: %w", errToolJournal, err)
+					}
+				}
+				emit(AgentEvent{Type: ToolRequested, Call: call})
+				emit(AgentEvent{Type: ToolCompleted, Result: toolOut})
+				if err := engine.AppendTool(res); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if isCompact {
+			used++
+			focus := parseCompactFocus(compactCall.ArgumentsJSON)
+			schedID, _, err := engine.ScheduleCompaction(contextengine.CompactionRequest{
+				Origin:         journal.CompactionModel,
+				Focus:          focus,
+				ToolCallID:     compactCall.ID,
+				VerifySemantic: conversation.VerifyCompaction,
+			})
+			if err != nil {
+				return err
+			}
+			receiptContent := fmt.Sprintf("compaction scheduled (schedule_id=%s); reduction will run at turn boundary", schedID)
+			toolOut := tool.Outcome{CallID: compactCall.ID, Status: tool.StatusSucceeded, Content: receiptContent}
+			if conversation.AgentJournal != nil {
+				recID := "compact-receipt-" + schedID
+				if err := conversation.AgentJournal.AppendOutcome(journal.Record{
+					FormatVersion: 2, RecordID: recID, SessionID: conversation.SessionID,
+					TaskID: conversation.TaskID, AgentID: conversation.AgentID, Kind: journal.KindToolResult,
+					Outcome: &journal.Outcome{ToolCallID: compactCall.ID, Effect: journal.EffectNoChange, Success: true},
+				}, []byte(receiptContent)); err != nil {
+					return fmt.Errorf("%w: save compaction receipt: %w", errToolJournal, err)
+				}
+			}
+			emit(AgentEvent{Type: ToolRequested, Call: compactCall})
+			emit(AgentEvent{Type: ToolCompleted, Result: toolOut})
+			if err := engine.AppendTool(toolOut.ModelResult()); err != nil {
+				return err
+			}
+			// Protocol group is now closed; run L2 compaction at the boundary.
+			out, cErr := engine.Compact(ctx, contextengine.CompactionRequest{
+				Origin:         journal.CompactionModel,
+				Focus:          focus,
+				ToolCallID:     compactCall.ID,
+				VerifySemantic: conversation.VerifyCompaction,
+			})
+			if cErr != nil {
+				return cErr
+			}
+			if out.Status == journal.CompactionCompleted {
+				emit(AgentEvent{Type: ContextReduced, Text: fmt.Sprintf("[%s] %s (%d -> %d tokens)", out.Level, out.Reason, out.BeforeTokens, out.AfterTokens)})
+			}
+			continue
+		}
+
 		for _, call := range calls {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -241,7 +348,7 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 					sink(outputCtx, AgentEvent{Type: ToolOutputDelta, Output: delta})
 				}
 			}
-			result, err := a.executeTool(ctx, conversation, call, output, scope)
+			result, meta, err := a.executeTool(ctx, conversation, call, output, scope)
 			if errors.Is(err, errToolJournal) {
 				return err
 			}
@@ -253,10 +360,20 @@ func (a *Agent) runLoop(ctx context.Context, prompt string, sink func(context.Co
 			if err != nil || traceErr != nil {
 				return errors.Join(err, traceErr)
 			}
-			if err := engine.AppendTool(result.ModelResult()); err != nil {
+			if err := engine.AppendToolWithMeta(result.ModelResult(), meta); err != nil {
 				return err
 			}
 		}
 	}
 	return &LimitError{Reason: LimitModelTurns, Used: a.limits.MaxModelTurns, Limit: a.limits.MaxModelTurns}
+}
+
+func parseCompactFocus(argsJSON string) string {
+	var args struct {
+		Focus string `json:"focus"`
+	}
+	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(args.Focus)
 }

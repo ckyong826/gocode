@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,6 +112,35 @@ func TestNativeWriteStopsWhenJournalStartFails(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(root, "a.txt")); err != nil || string(got) != "old" {
 		t.Fatalf("failed start allowed mutation: file=%q, error=%v", got, err)
+	}
+}
+
+func TestShellRunsAfterAuthorizedStartHook(t *testing.T) {
+	var intent, started bool
+	registry, err := tool.NewNativeRegistry(t.TempDir(), tool.ShellConfig{
+		Run: func(_ context.Context, _ string, stdout, _ io.Writer) (int, error) {
+			if !intent || !started {
+				t.Fatal("shell started before its journal hooks")
+			}
+			_, err := io.WriteString(stdout, "ok")
+			return 0, err
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := tool.NewExecutor(registry, tool.ModeFullAccess, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.ExecuteScopedWithMutationJournal(t.Context(), provider.ToolCall{
+		ID: "shell", Name: "shell", ArgumentsJSON: `{"command":"echo ok"}`,
+	}, nil, e.NewScope(), &tool.MutationJournalHooks{
+		Intent: func(string) error { intent = true; return nil },
+		Start:  func(string) error { started = true; return nil },
+	})
+	if err != nil || out.Status != tool.StatusSucceeded {
+		t.Fatalf("shell outcome = %+v, %v", out, err)
 	}
 }
 

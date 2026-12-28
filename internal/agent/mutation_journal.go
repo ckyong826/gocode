@@ -3,9 +3,11 @@ package agent
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 
+	"github.com/ckyong826/gocode/internal/contextengine"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/session/journal"
 	"github.com/ckyong826/gocode/internal/tool"
@@ -13,9 +15,14 @@ import (
 
 var errToolJournal = errors.New("tool journal persistence failed")
 
-func (a *Agent) executeTool(ctx context.Context, input ConversationInput, call provider.ToolCall, output func(context.Context, tool.OutputDelta), scope *tool.Scope) (tool.Outcome, error) {
+func (a *Agent) executeTool(ctx context.Context, input ConversationInput, call provider.ToolCall, output func(context.Context, tool.OutputDelta), scope *tool.Scope) (tool.Outcome, contextengine.ToolResultMeta, error) {
+	meta := contextengine.ToolResultMeta{
+		ToolName:      call.Name,
+		ArgumentsJSON: call.ArgumentsJSON,
+	}
 	if input.AgentJournal == nil {
-		return a.executor.ExecuteScoped(ctx, call, output, scope)
+		res, err := a.executor.ExecuteScoped(ctx, call, output, scope)
+		return res, meta, err
 	}
 	operationID := rand.Text()
 	base := journal.Record{
@@ -24,6 +31,7 @@ func (a *Agent) executeTool(ctx context.Context, input ConversationInput, call p
 	}
 	started := false
 	hooks := &tool.MutationJournalHooks{
+		WithOrderLock: input.AgentJournal.WithOrderLock,
 		Intent: func(target string) error {
 			record := base
 			record.RecordID, record.Kind = operationID+"-intent", journal.KindIntent
@@ -45,21 +53,53 @@ func (a *Agent) executeTool(ctx context.Context, input ConversationInput, call p
 		},
 	}
 	result, err := a.executor.ExecuteScopedWithMutationJournal(ctx, call, output, scope, hooks)
+	meta.SideEffecting = started
 	if !started {
-		return result, err
+		if !errors.Is(err, errToolJournal) && result.Status != "" {
+			base.OperationID = ""
+			base.RecordID, base.Kind = operationID+"-result", journal.KindToolResult
+			base.Outcome = &journal.Outcome{
+				ToolCallID: call.ID, Effect: journal.EffectNoChange, Success: result.Status == tool.StatusSucceeded,
+				Message: string(result.Failure),
+			}
+			contentBytes := []byte(result.Content)
+			if saveErr := input.AgentJournal.AppendOutcome(base, contentBytes); saveErr != nil {
+				return result, meta, errors.Join(err, fmt.Errorf("%w: save tool result: %w", errToolJournal, saveErr))
+			}
+			meta.RecordID = base.RecordID
+			meta.SourceSeq = input.AgentJournal.LastSequence()
+			if len(contentBytes) > 0 {
+				meta.ArtifactID = fmt.Sprintf("%x", sha256.Sum256(contentBytes))
+				meta.ArtifactBytes = int64(len(contentBytes))
+			}
+		}
+		return result, meta, err
 	}
 	effect := journal.EffectUnknown
 	success := err == nil && result.Status == tool.StatusSucceeded
 	if success {
-		effect = journal.EffectChanged
+		effect = journal.EffectCompleted
+		if call.Name == "write" || call.Name == "edit" {
+			effect = journal.EffectChanged
+		}
+	} else if err == nil && result.Failure == tool.FailureGuidance && (call.Name == "write" || call.Name == "edit") {
+		// The native commit guard rejected stale guidance/target strictly before rename.
+		effect = journal.EffectNoChange
 	}
 	base.RecordID, base.Kind = operationID+"-outcome", journal.KindOutcome
-	base.Outcome = &journal.Outcome{Effect: effect, Success: success, Message: string(result.Failure)}
-	if saveErr := input.AgentJournal.Append(base); saveErr != nil {
-		return result, errors.Join(err, fmt.Errorf("%w: save tool outcome for %s; effect uncertain: %w", errToolJournal, call.Name, saveErr))
+	base.Outcome = &journal.Outcome{Effect: effect, Success: success, Message: string(result.Failure), ToolCallID: call.ID}
+	contentBytes := []byte(result.Content)
+	if saveErr := input.AgentJournal.AppendOutcome(base, contentBytes); saveErr != nil {
+		return result, meta, errors.Join(err, fmt.Errorf("%w: save tool outcome for %s; effect uncertain: %w", errToolJournal, call.Name, saveErr))
+	}
+	meta.RecordID = base.RecordID
+	meta.SourceSeq = input.AgentJournal.LastSequence()
+	if len(contentBytes) > 0 {
+		meta.ArtifactID = fmt.Sprintf("%x", sha256.Sum256(contentBytes))
+		meta.ArtifactBytes = int64(len(contentBytes))
 	}
 	if effect == journal.EffectUnknown {
-		return result, errors.Join(err, fmt.Errorf("tool %s has an uncertain effect; inspect the workspace before continuing", call.Name))
+		return result, meta, errors.Join(err, fmt.Errorf("tool %s has an uncertain effect; inspect the workspace before continuing", call.Name))
 	}
-	return result, nil
+	return result, meta, nil
 }

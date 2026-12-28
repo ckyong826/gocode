@@ -7,6 +7,30 @@ import (
 	"testing"
 )
 
+func TestOpenCompletesPublishedRepairIntent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.jsonl")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	intent := repairIntent{ID: "repair-1", Recovery: Recovery{TruncatedBytes: 25}}
+	for range 2 {
+		// The first marker represents a crash after truncation. The second
+		// represents a crash after the outcome synced but before marker cleanup.
+		if err := saveRepairIntent(path+".repair", intent); err != nil {
+			t.Fatal(err)
+		}
+		j, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := j.lookupRecord(intent.ID)
+		closeErr := j.Close()
+		if err != nil || closeErr != nil || r.Recovery == nil || *r.Recovery != intent.Recovery || r.Sequence != 1 {
+			t.Fatalf("recovered record = %+v, lookup=%v close=%v", r, err, closeErr)
+		}
+	}
+}
+
 func TestOpenRecordsTailRepair(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

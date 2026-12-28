@@ -112,10 +112,11 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 	return e.ExecuteScopedWithMutationJournal(ctx, call, sink, scope, nil)
 }
 
-// MutationJournalHooks persist authorized native file actions at the executor boundary.
+// MutationJournalHooks persist authorized side-effecting tool actions.
 type MutationJournalHooks struct {
-	Intent func(target string) error
-	Start  func(target string) error
+	WithOrderLock func(func() error) error
+	Intent        func(target string) error
+	Start         func(target string) error
 }
 
 func (e *Executor) ExecuteScopedWithMutationJournal(ctx context.Context, call provider.ToolCall, sink func(context.Context, OutputDelta), scope *Scope, hooks *MutationJournalHooks) (Outcome, error) {
@@ -208,14 +209,17 @@ func (e *Executor) ExecuteScopedWithMutationJournal(ctx context.Context, call pr
 	}
 	nativeMutation := e.registry.workspace != nil && entry.capability == CapabilityWrite &&
 		(call.Name == "write" || call.Name == "edit")
+	journalled := hooks != nil && (entry.capability == CapabilityWrite || entry.capability == CapabilityShell)
 	var target string
-	if nativeMutation && hooks != nil {
+	if journalled {
 		if hooks.Intent == nil || hooks.Start == nil {
 			return Outcome{}, errors.New("mutation journal requires both intent and start hooks")
 		}
-		target, err = pathArg(args)
-		if err != nil {
-			return failure(StatusFailed, FailureArguments, err.Error())
+		if nativeMutation {
+			target, err = pathArg(args)
+			if err != nil {
+				return failure(StatusFailed, FailureArguments, err.Error())
+			}
 		}
 		if err := hooks.Intent(target); err != nil {
 			return Outcome{}, err
@@ -224,7 +228,7 @@ func (e *Executor) ExecuteScopedWithMutationJournal(ctx context.Context, call pr
 			return cancelled(err)
 		}
 	}
-	if permission == ask {
+	checkAuthorization := func() (Outcome, error) {
 		// Re-resolve all applicable sources, including previously absent ones,
 		// immediately after approval and before the operation can have effects.
 		latest, err := scope.inspect(ctx, call.Name, entry.capability, args)
@@ -240,12 +244,20 @@ func (e *Executor) ExecuteScopedWithMutationJournal(ctx context.Context, call pr
 		if latest.version != guidance.version || latest.key != guidance.key {
 			return failure(StatusFailed, FailureGuidance, "applicable guidance changed during approval; obtain fresh authorization")
 		}
-		current, err := e.mutationPrecondition(ctx, call.Name, args)
-		if err != nil || !current.matches(precondition) {
-			if ctx.Err() != nil {
-				return cancelled(ctx.Err())
+		if permission == ask {
+			current, err := e.mutationPrecondition(ctx, call.Name, args)
+			if err != nil || !current.matches(precondition) {
+				if ctx.Err() != nil {
+					return cancelled(ctx.Err())
+				}
+				return failure(StatusFailed, FailureGuidance, "mutation target changed during approval; obtain fresh authorization")
 			}
-			return failure(StatusFailed, FailureGuidance, "mutation target changed during approval; obtain fresh authorization")
+		}
+		return Outcome{}, nil
+	}
+	if permission == ask && !journalled {
+		if outcome, err := checkAuthorization(); err != nil || outcome.Status != "" {
+			return outcome, err
 		}
 	}
 	// Keep the checked authority attached to native mutation until its
@@ -271,14 +283,36 @@ func (e *Executor) ExecuteScopedWithMutationJournal(ctx context.Context, call pr
 			return commitCtx.Err()
 		})
 	}
-	if sink != nil {
+	if sink != nil && !journalled {
 		ctx = context.WithValue(ctx, outputSinkKey{}, func(outputCtx context.Context, stream, text string) {
 			sink(outputCtx, OutputDelta{CallID: call.ID, Stream: stream, Text: text})
 		})
 	}
-	if nativeMutation && hooks != nil {
-		if err := hooks.Start(target); err != nil {
-			return Outcome{}, err
+	if journalled {
+		var authOutcome Outcome
+		var authErr error
+		startAction := func() error {
+			if err := ctx.Err(); err != nil {
+				authOutcome, authErr = cancelled(err)
+				return nil
+			}
+			authOutcome, authErr = checkAuthorization()
+			if authErr != nil || authOutcome.Status != "" {
+				return nil
+			}
+			return hooks.Start(target)
+		}
+		var startErr error
+		if hooks.WithOrderLock != nil {
+			startErr = hooks.WithOrderLock(startAction)
+		} else {
+			startErr = startAction()
+		}
+		if startErr != nil {
+			return Outcome{}, startErr
+		}
+		if authErr != nil || authOutcome.Status != "" {
+			return authOutcome, authErr
 		}
 		if err := ctx.Err(); err != nil {
 			return cancelled(err)

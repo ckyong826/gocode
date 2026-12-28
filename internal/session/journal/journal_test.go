@@ -266,7 +266,7 @@ func TestUncertainOperations(t *testing.T) {
 		"no-change":      {kind: KindOutcome, effect: EffectNoChange},
 	}}
 	want := []string{"started", "unknown-effect"}
-	if got := j.uncertainOperations(); !slices.Equal(got, want) {
+	if got := j.UncertainOperations(); !slices.Equal(got, want) {
 		t.Fatalf("uncertainOperations() = %v, want %v", got, want)
 	}
 }

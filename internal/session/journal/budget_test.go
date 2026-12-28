@@ -79,6 +79,36 @@ func TestSharedBudgetJournal(t *testing.T) {
 	}
 }
 
+func TestBudgetCategoryCountSurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "budget.jsonl")
+	j, err := CreateBudgetWithLimits(path, 1000, map[BudgetCategory]int{BudgetSummary: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Record{FormatVersion: 2, RecordID: "reserve", SessionID: "s", TaskID: "t",
+		AgentID: "a", Kind: KindBudget, Budget: &Budget{ChargeID: "c", Category: BudgetSummary, ReservedTokens: 100}}
+	if err := j.Append(r); err != nil {
+		j.Close()
+		t.Fatal(err)
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenBudget(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	r.RecordID, r.Budget.ChargeID = "next", "next"
+	if err := reopened.Append(r); !errors.Is(err, ErrBudgetLimitExceeded) {
+		t.Fatalf("second summary reservation = %v, want category limit error", err)
+	}
+	r.Budget.Category = BudgetVerification
+	if err := reopened.Append(r); err != nil {
+		t.Fatalf("independent verification reservation: %v", err)
+	}
+}
+
 func TestJournalReopensBudgetRecords(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent.jsonl")
 	j, err := Create(path)

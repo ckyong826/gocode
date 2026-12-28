@@ -2,9 +2,12 @@ package agent_test
 
 import (
 	"bufio"
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ckyong826/gocode/internal/agent"
@@ -14,6 +17,66 @@ import (
 	"github.com/ckyong826/gocode/internal/testutil"
 	"github.com/ckyong826/gocode/internal/tool"
 )
+
+func TestFailedOutcomeSaveLeavesOperationUncertain(t *testing.T) {
+	root := testutil.Workspace(t, map[string]string{"a.txt": "old"})
+	path := filepath.Join(t.TempDir(), "agent.jsonl")
+	j, err := journal.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	executions := 0
+	registry, err := tool.NewNativeRegistry(root, tool.ShellConfig{
+		Run: func(_ context.Context, _ string, stdout, _ io.Writer) (int, error) {
+			executions++
+			if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("new"), 0600); err != nil {
+				return -1, err
+			}
+			if err := os.WriteFile(path+".artifacts", nil, 0600); err != nil {
+				return -1, err
+			}
+			_, err := io.WriteString(stdout, "tool output")
+			return 0, err
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	executor, err := tool.NewExecutor(registry, tool.ModeFullAccess, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := provider.ToolCall{ID: "c1", Name: "shell", ArgumentsJSON: `{"command":"echo ok"}`}
+	p := scripted.NewSequence(scripted.Turn{
+		Want:   provider.CompletionRequest{Messages: []provider.Message{provider.UserMessage("Run")}, Tools: executor.Definitions()},
+		Events: callEvents(call),
+	})
+	a, err := agent.NewWithTools(p, executor, agent.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := false
+	_, err = a.RunConversation(t.Context(), agent.ConversationInput{
+		SessionID: "s1", TaskID: "t1", AgentID: "a1", Prompt: "Run", AgentJournal: j,
+	}, func(event agent.AgentEvent) {
+		published = published || event.Type == agent.ToolCompleted
+	})
+	if err == nil || !strings.Contains(err.Error(), "effect uncertain") || p.Verify() != nil || published {
+		t.Fatalf("run error=%v provider=%v published=%v", err, p.Verify(), published)
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := journal.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if len(reopened.UncertainOperations()) != 1 || executions != 1 {
+		t.Fatalf("uncertain operations=%v executions=%d", reopened.UncertainOperations(), executions)
+	}
+}
 
 func TestNativeWriteJournal(t *testing.T) {
 	for _, tc := range []struct {
@@ -90,7 +153,7 @@ func TestNativeWriteJournal(t *testing.T) {
 			if err := scan.Err(); err != nil {
 				t.Fatal(err)
 			}
-			want := []journal.RecordKind{journal.KindCompletedResponse, journal.KindCompletedResponse}
+			want := []journal.RecordKind{journal.KindCompletedResponse, journal.KindToolResult, journal.KindCompletedResponse}
 			if !tc.denied {
 				want = []journal.RecordKind{journal.KindCompletedResponse, journal.KindIntent, journal.KindStart, journal.KindOutcome, journal.KindCompletedResponse}
 			}

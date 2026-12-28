@@ -16,10 +16,11 @@ const eventQueueCapacity = 16
 // cancellation can drop undelivered events. The terminal result is separate
 // from the event queue, so a cancelled worker can exit even if nobody drains it.
 type runHandle struct {
-	events chan clientEvent
-	done   chan struct{}
-	cancel context.CancelFunc
-	result runResult // written once, before closing done
+	events        chan clientEvent
+	done          chan struct{}
+	cancel        context.CancelFunc
+	result        runResult // written once, before closing done
+	finishJournal func(agent.EventType, error) error
 }
 
 type clientEvent struct {

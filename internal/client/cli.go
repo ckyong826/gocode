@@ -8,12 +8,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode"
 
 	"github.com/ckyong826/gocode/internal/agent"
+	"github.com/ckyong826/gocode/internal/contextengine"
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
 	sessionstore "github.com/ckyong826/gocode/internal/session"
@@ -163,6 +165,10 @@ func runPromptResult(ctx context.Context, cfg config, p provider.Provider, out, 
 			write(diagnostics, terminalText(e.Output.Text))
 		case agent.ToolCompleted:
 			write(diagnostics, fmt.Sprintf("[tool] %s\n", terminalText(string(e.Result.Status))))
+		case agent.ContextReduced:
+			write(diagnostics, fmt.Sprintf("[context] %s\n", terminalText(e.Text)))
+		case agent.ContextWarning:
+			write(diagnostics, fmt.Sprintf("[context warning] %s\n", terminalText(e.Text)))
 		}
 	}
 	result := run.Wait()
@@ -172,9 +178,6 @@ func runPromptResult(ctx context.Context, cfg config, p provider.Provider, out, 
 }
 
 func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagnostics io.Writer) (runErr error) {
-	if cfg.runTokenBudget > 0 && (cfg.prompt == "" || cfg.resume != "" || cfg.latest) {
-		return errors.New("--run-token-budget requires a new one-shot prompt")
-	}
 	dir := filepath.Join(cfg.home, "sessions")
 	var s *sessionstore.Session
 	var err error
@@ -185,7 +188,7 @@ func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagno
 		}
 	}
 	if cfg.resume != "" {
-		s, err = sessionstore.Resume(dir, cfg.cwd, cfg.resume)
+		s, err = resumeJournalSession(dir, cfg.cwd, cfg.resume)
 	} else {
 		s, err = sessionstore.Create(dir, cfg.cwd)
 	}
@@ -210,44 +213,217 @@ func runClient(ctx context.Context, cfg config, p provider.Provider, out, diagno
 		return err
 	}
 	var terminalStatus agent.EventType
-	if cfg.resume == "" {
-		cfg.taskID, cfg.agentID = rand.Text(), s.ID()+":main"
-		cfg.agentJournal, err = openOneShotJournal(dir, cfg)
-		if err != nil {
-			return errors.Join(fmt.Errorf("save accepted input: %w", err), s.Abort())
-		}
-		defer func() {
-			runErr = errors.Join(runErr, saveOneShotTerminal(cfg, terminalStatus, runErr), cfg.agentJournal.Close())
-		}()
+	if err := openRunJournal(dir, &cfg); err != nil {
+		return errors.Join(fmt.Errorf("save accepted input: %w", err), s.Abort())
 	}
-	if cfg.runTokenBudget > 0 {
-		cfg.budgetJournal, err = journal.CreateBudget(filepath.Join(dir, s.ID()+".budget.journal.jsonl"), cfg.runTokenBudget)
-		if err != nil {
-			return errors.Join(fmt.Errorf("open run token budget: %w", err), s.Abort())
-		}
-		defer func() { runErr = errors.Join(runErr, cfg.budgetJournal.Close()) }()
+	defer func() {
+		runErr = errors.Join(runErr, finishRunJournal(cfg, terminalStatus, runErr))
+	}()
+	if err := openRunBudget(dir, &cfg, p); err != nil {
+		return errors.Join(fmt.Errorf("open run token budget: %w", err), s.Abort())
 	}
 	result := runPromptResult(ctx, cfg, p, out, diagnostics)
 	terminalStatus = result.Status
 	return finishSessionRun(s, result)
 }
 
-func openOneShotJournal(dir string, cfg config) (*journal.Journal, error) {
-	j, err := journal.Create(filepath.Join(dir, cfg.sessionID+".main.journal.jsonl"))
-	if err != nil {
-		return nil, err
-	}
-	if err := j.Append(journal.Record{
-		FormatVersion: 2, RecordID: "input-" + cfg.taskID, SessionID: cfg.sessionID,
-		TaskID: cfg.taskID, AgentID: cfg.agentID, Kind: journal.KindAcceptedInput,
-		Input: &journal.Input{Text: cfg.prompt},
-	}); err != nil {
-		return nil, errors.Join(err, j.Close())
-	}
-	return j, nil
+func agentJournalPath(dir, sessionID string) string {
+	return filepath.Join(dir, sessionID+".main.journal.jsonl")
 }
 
-func saveOneShotTerminal(cfg config, status agent.EventType, runErr error) error {
+func resumeJournalSession(dir, root, id string) (*sessionstore.Session, error) {
+	if !sessionstore.ValidID(id) {
+		return nil, errors.New("invalid session ID")
+	}
+	if _, err := os.Lstat(agentJournalPath(dir, id)); errors.Is(err, os.ErrNotExist) {
+		if _, err := sessionstore.MigrateV1(dir, root, id); err != nil {
+			return nil, fmt.Errorf("migrate session: %w", err)
+		}
+		j, err := journal.Create(agentJournalPath(dir, id))
+		if err == nil {
+			if err := j.Close(); err != nil {
+				return nil, err
+			}
+		} else if !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	return sessionstore.Resume(dir, root, id)
+}
+
+func openRunJournal(dir string, cfg *config) error {
+	path := agentJournalPath(dir, cfg.sessionID)
+	j, err := journal.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		j, err = journal.Create(path)
+	}
+	if err != nil {
+		return err
+	}
+	if ops := j.UncertainOperations(); len(ops) > 0 {
+		return errors.Join(fmt.Errorf("%d tool operation(s) have uncertain effects; inspect the workspace before starting a new session", len(ops)), j.Close())
+	}
+	cfg.taskID, cfg.agentID = rand.Text(), cfg.sessionID+":main"
+	if err := j.WithOrderLock(func() error {
+		return j.Append(journal.Record{
+			FormatVersion: 2, RecordID: "input-" + cfg.taskID, SessionID: cfg.sessionID,
+			TaskID: cfg.taskID, AgentID: cfg.agentID, Kind: journal.KindAcceptedInput,
+			Input: &journal.Input{Text: cfg.prompt},
+		})
+	}); err != nil {
+		return errors.Join(err, j.Close())
+	}
+	cfg.agentJournal = j
+	return nil
+}
+
+func finishRunJournal(cfg config, status agent.EventType, runErr error) error {
+	var budgetErr error
+	if cfg.budgetJournal != nil {
+		budgetErr = cfg.budgetJournal.Close()
+	}
+	return errors.Join(budgetErr, saveRunTerminal(cfg, status, errors.Join(runErr, budgetErr)), cfg.agentJournal.Close())
+}
+
+func openRunBudget(dir string, cfg *config, p provider.Provider) error {
+	limit := cfg.runTokenBudget
+	if limit == 0 {
+		adapter, ok := p.(provider.CapabilityProvider)
+		if !ok {
+			return nil
+		}
+		caps := adapter.Capabilities()
+		if caps.Generation <= 0 {
+			return nil
+		}
+		input := int64(max(contextengine.MaxWireBytes, caps.Input, caps.Window))
+		output := int64(caps.Generation)
+		limit = math.MaxInt64
+		if input <= math.MaxInt64/agent.DefaultModelTurnLimit-output-contextengine.InputTokenMargin {
+			limit = (input + output + contextengine.InputTokenMargin) * agent.DefaultModelTurnLimit
+		}
+	}
+	budget, err := journal.CreateBudgetWithLimits(filepath.Join(dir, cfg.sessionID+"."+cfg.taskID+".budget.journal.jsonl"), limit,
+		map[journal.BudgetCategory]int{
+			journal.BudgetOrdinary:     agent.DefaultModelTurnLimit,
+			journal.BudgetNative:       contextengine.MaxSemanticGenerations * agent.DefaultModelTurnLimit,
+			journal.BudgetSummary:      contextengine.MaxSemanticGenerations * agent.DefaultModelTurnLimit,
+			journal.BudgetVerification: contextengine.MaxVerifications * agent.DefaultModelTurnLimit,
+			journal.BudgetRetry:        contextengine.MaxTransientRetries * agent.DefaultModelTurnLimit,
+			journal.BudgetHandover:     1,
+		})
+	cfg.budgetJournal = budget
+	return err
+}
+
+func formatContextDiagnostics(d contextengine.ReductionDiagnostics) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\nContext diagnostics:\n")
+	fmt.Fprintf(&b, "  Tokens: %d / %d hard (drain=%d, pressure=%d, critical=%d)\n",
+		d.Tokens, d.Budget.Hard, d.Budget.Drain, d.Budget.Pressure, d.Budget.Critical)
+	fmt.Fprintf(&b, "  Mandatory floor (F): %d | Reserve/headroom (H): %d | Bytes: %d\n",
+		d.Floor, d.Headroom, d.Bytes)
+	fmt.Fprintf(&b, "  Projection: revision=%d cursor=%d protected=%d pinned_artifacts=%d\n",
+		d.Revision, d.SourceCursor, d.ProtectedCount, d.PinnedArtifacts)
+	fmt.Fprintf(&b, "  Reductions: scheduled=%d completed=%d no_benefit=%d failed=%d cancelled=%d\n",
+		d.Stats.Scheduled, d.Stats.Completed, d.Stats.NoBenefit, d.Stats.Failed, d.Stats.Cancelled)
+	if d.LastStatus != "" {
+		fmt.Fprintf(&b, "  Last episode: level=%s status=%s reason=%s\n",
+			terminalText(d.LastLevel), d.LastStatus, terminalText(d.LastReason))
+	}
+	if d.NoProgressCycles > 0 || d.L3Exhausted || d.FloorWarning || d.Frozen {
+		fmt.Fprintf(&b, "  Flags: no_progress=%d l3_exhausted=%v floor_warning=%v frozen=%v\n",
+			d.NoProgressCycles, d.L3Exhausted, d.FloorWarning, d.Frozen)
+	}
+	return b.String()
+}
+
+func inspectSessionContext(cfg config, p provider.Provider, s *sessionstore.Session) (string, contextengine.ReductionDiagnostics, error) {
+	instructions, err := tool.LoadInstructions(cfg.home, cfg.cwd)
+	if err != nil {
+		return "", contextengine.ReductionDiagnostics{}, err
+	}
+	a, err := newAgent(cfg, p, nil, agent.Limits{})
+	if err != nil {
+		return "", contextengine.ReductionDiagnostics{}, err
+	}
+	path := agentJournalPath(s.Directory(), s.ID())
+	var j *journal.Journal
+	if opened, openErr := journal.Open(path); openErr == nil {
+		j = opened
+		defer j.Close()
+	} else if !errors.Is(openErr, os.ErrNotExist) {
+		return "", contextengine.ReductionDiagnostics{}, openErr
+	}
+	diag, err := a.InspectContext(agent.ConversationInput{
+		History:          s.History(),
+		SessionID:        s.ID(),
+		TaskID:           s.ID() + "-session",
+		AgentID:          s.ID() + ":main",
+		Instructions:     instructions,
+		MaxContextBytes:  cfg.contextBytes,
+		MaxContextTokens: cfg.contextTokens,
+		AgentJournal:     j,
+	})
+	if err != nil {
+		return "", contextengine.ReductionDiagnostics{}, err
+	}
+	return formatContextDiagnostics(diag), diag, nil
+}
+
+func runManualCompact(ctx context.Context, cfg config, p provider.Provider, s *sessionstore.Session, focus string) (string, contextengine.ReductionDiagnostics, error) {
+	instructions, err := tool.LoadInstructions(cfg.home, cfg.cwd)
+	if err != nil {
+		return "", contextengine.ReductionDiagnostics{}, err
+	}
+	a, err := newAgent(cfg, p, nil, agent.Limits{})
+	if err != nil {
+		return "", contextengine.ReductionDiagnostics{}, err
+	}
+	path := agentJournalPath(s.Directory(), s.ID())
+	j, err := journal.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		j, err = journal.Create(path)
+	}
+	if err != nil {
+		return "", contextengine.ReductionDiagnostics{}, err
+	}
+	defer j.Close()
+	if ops := j.UncertainOperations(); len(ops) > 0 {
+		return "", contextengine.ReductionDiagnostics{}, fmt.Errorf("%d tool operation(s) have uncertain effects; inspect the workspace before compacting", len(ops))
+	}
+	taskCfg := cfg
+	taskCfg.sessionID = s.ID()
+	taskCfg.taskID = "compact-" + rand.Text()
+	taskCfg.agentID = s.ID() + ":main"
+	if err := openRunBudget(s.Directory(), &taskCfg, p); err != nil {
+		return "", contextengine.ReductionDiagnostics{}, err
+	}
+	if taskCfg.budgetJournal != nil {
+		defer taskCfg.budgetJournal.Close()
+	}
+	outcome, diag, err := a.Compact(ctx, agent.ConversationInput{
+		History:          s.History(),
+		SessionID:        taskCfg.sessionID,
+		TaskID:           s.ID() + "-session",
+		AgentID:          taskCfg.agentID,
+		Instructions:     instructions,
+		MaxContextBytes:  cfg.contextBytes,
+		MaxContextTokens: cfg.contextTokens,
+		AgentJournal:     j,
+		BudgetJournal:    taskCfg.budgetJournal,
+	}, focus)
+	if err != nil {
+		return "", diag, err
+	}
+	summary := fmt.Sprintf("\nCompaction %s (%s): %d -> %d tokens (revision %d). %s\n",
+		outcome.Status, terminalText(outcome.Level), outcome.BeforeTokens, outcome.AfterTokens, outcome.NewRevision, terminalText(outcome.Reason))
+	return summary, diag, nil
+}
+
+func saveRunTerminal(cfg config, status agent.EventType, runErr error) error {
 	terminal := journal.Terminal{Status: journal.TerminalCompleted}
 	switch {
 	case status == agent.RunCancelled || errors.Is(runErr, context.Canceled):

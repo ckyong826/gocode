@@ -13,6 +13,7 @@ func TestDecodeRecord(t *testing.T) {
 	}{
 		{"valid with trailing whitespace", line + " \r\n", false},
 		{"unknown field", strings.Replace(line, `"sequence":1`, `"sequence":1,"sequnce":1`, 1), true},
+		{"duplicate case alias", strings.Replace(line, `"sequence":1`, `"sequence":1,"Sequence":2`, 1), true},
 		{"unknown payload field", strings.Replace(line, `"tool":"write"`, `"tool":"write","unexpected":true`, 1), true},
 		{"extra JSON value", line + " {}", true},
 		{"trailing junk", line + " junk", true},

@@ -17,6 +17,8 @@ const (
 	ioList
 	ioRename
 	ioConfigure
+	ioCompact
+	ioContext
 )
 
 // The task has exclusive session ownership until done closes. The update loop
@@ -29,16 +31,19 @@ type localIO struct {
 }
 
 type localIOResult struct {
-	run          *runHandle
-	cfg          *config
-	provider     provider.Provider
-	session      *sessionstore.Session
-	sessions     []sessionstore.Summary
-	prompt       string
-	runResult    runResult
-	contextBytes int
-	err          error
-	fatal        bool
+	run           *runHandle
+	cfg           *config
+	provider      provider.Provider
+	session       *sessionstore.Session
+	sessions      []sessionstore.Summary
+	prompt        string
+	runResult     runResult
+	contextBytes  int
+	contextTokens int
+	contextLimit  int
+	info          string
+	err           error
+	fatal         bool
 }
 
 type localIOFinished struct{ task *localIO }
@@ -117,6 +122,16 @@ func (m *terminalModel) finishIO(task *localIO) tea.Cmd {
 			m.session = result.session
 			m.restoreView()
 			m.contextBytes = result.contextBytes
+		}
+	case ioCompact, ioContext:
+		if result.contextBytes > 0 {
+			m.contextBytes = result.contextBytes
+		}
+		if result.contextLimit > 0 {
+			m.contextTokens, m.contextLimit = result.contextTokens, result.contextLimit
+		}
+		if result.info != "" {
+			m.appendLog(result.info)
 		}
 	}
 	if result.err != nil {

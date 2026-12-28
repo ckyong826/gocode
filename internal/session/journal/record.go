@@ -24,9 +24,12 @@ type Start struct {
 }
 
 type Outcome struct {
-	Effect  Effect `json:"effect"`
-	Success bool   `json:"success"`
-	Message string `json:"message,omitempty"`
+	Effect        Effect `json:"effect"`
+	Success       bool   `json:"success"`
+	Message       string `json:"message,omitempty"`
+	ArtifactID    string `json:"artifact_id,omitempty"`
+	ArtifactBytes int64  `json:"artifact_bytes,omitempty"`
+	ToolCallID    string `json:"tool_call_id,omitempty"`
 }
 
 type Input struct {
@@ -36,6 +39,16 @@ type Input struct {
 type Recovery struct {
 	TruncatedBytes  int64 `json:"truncated_bytes"`
 	LastValidOffset int64 `json:"last_valid_offset"`
+}
+
+// Legacy preserves validated migration evidence for private recovery.
+type Legacy struct {
+	SourceDigest   string `json:"source_digest,omitempty"`
+	UnknownEffects bool   `json:"unknown_effects,omitempty"`
+	TornBytes      int    `json:"torn_bytes,omitempty"`
+	Line           int    `json:"line,omitempty"`
+	Part           int    `json:"part,omitempty"`
+	Data           []byte `json:"data,omitempty"`
 }
 
 type TerminalStatus string
@@ -52,51 +65,127 @@ type Terminal struct {
 }
 
 type Budget struct {
-	ChargeID       string `json:"charge_id"`
-	ReservedTokens int64  `json:"reserved_tokens,omitempty"`
-	UsedTokens     *int64 `json:"used_tokens,omitempty"`
+	ChargeID       string         `json:"charge_id"`
+	Category       BudgetCategory `json:"category,omitempty"`
+	ReservedTokens int64          `json:"reserved_tokens,omitempty"`
+	UsedTokens     *int64         `json:"used_tokens,omitempty"`
+}
+
+type ProjectionCommit struct {
+	BaseRevision         uint64   `json:"base_revision"`
+	Revision             uint64   `json:"revision"`
+	SourceCursor         int64    `json:"source_cursor"`
+	ArtifactID           string   `json:"artifact_id"`
+	ArtifactBytes        int64    `json:"artifact_bytes"`
+	ProtectedIDs         []string `json:"protected_ids,omitempty"`
+	PendingIDs           []string `json:"pending_ids,omitempty"`
+	AppliedDeliveryIDs   []string `json:"applied_delivery_ids,omitempty"`
+	SatisfiedScheduleIDs []string `json:"satisfied_schedule_ids,omitempty"`
+	PinnedArtifacts      []string `json:"pinned_artifacts,omitempty"`
+	EpisodeID            string   `json:"episode_id,omitempty"`
+}
+
+type CompactionOrigin string
+
+const (
+	CompactionManual    CompactionOrigin = "manual"
+	CompactionModel     CompactionOrigin = "model"
+	CompactionMandatory CompactionOrigin = "mandatory"
+)
+
+type CompactionSchedule struct {
+	ScheduleID   string           `json:"schedule_id"`
+	Origin       CompactionOrigin `json:"origin"`
+	Focus        string           `json:"focus,omitempty"`
+	ToolCallID   string           `json:"tool_call_id,omitempty"`
+	CoalescedIDs []string         `json:"coalesced_ids,omitempty"`
+}
+
+type CompactionStatus string
+
+const (
+	CompactionCompleted CompactionStatus = "completed"
+	CompactionNoBenefit CompactionStatus = "no_benefit"
+	CompactionFailed    CompactionStatus = "failed"
+	CompactionCancelled CompactionStatus = "cancelled"
+)
+
+type CompactionEpisode struct {
+	EpisodeID           string           `json:"episode_id"`
+	ScheduleIDs         []string         `json:"schedule_ids,omitempty"`
+	Level               string           `json:"level"`
+	Status              CompactionStatus `json:"status"`
+	Reason              string           `json:"reason,omitempty"`
+	SourceCursor        int64            `json:"source_cursor"`
+	BaseRevision        uint64           `json:"base_revision"`
+	NewRevision         uint64           `json:"new_revision,omitempty"`
+	ProtectedIdentity   string           `json:"protected_identity,omitempty"`
+	SemanticGenerations int              `json:"semantic_generations,omitempty"`
+	Verifications       int              `json:"verifications,omitempty"`
+	Retries             int              `json:"retries,omitempty"`
+	NoProgressCycles    int              `json:"no_progress_cycles,omitempty"`
+	L3Exhausted         bool             `json:"l3_exhausted,omitempty"`
+	ProviderModel       string           `json:"provider_model,omitempty"`
+}
+
+type ArtifactExpire struct {
+	ArtifactIDs []string `json:"artifact_ids"`
+	Reason      string   `json:"reason,omitempty"`
 }
 
 type RecordKind string
 
 const (
-	KindAcceptedInput     RecordKind = "accepted_input"
-	KindCompletedResponse RecordKind = "completed_response"
-	KindIntent            RecordKind = "intent"
-	KindStart             RecordKind = "start"
-	KindOutcome           RecordKind = "outcome"
-	KindRecovery          RecordKind = "recovery"
-	KindTerminal          RecordKind = "terminal"
-	KindBudget            RecordKind = "budget"
-	KindBudgetLimit       RecordKind = "budget_limit"
+	KindAcceptedInput      RecordKind = "accepted_input"
+	KindCompletedResponse  RecordKind = "completed_response"
+	KindIntent             RecordKind = "intent"
+	KindStart              RecordKind = "start"
+	KindOutcome            RecordKind = "outcome"
+	KindRecovery           RecordKind = "recovery"
+	KindTerminal           RecordKind = "terminal"
+	KindBudget             RecordKind = "budget"
+	KindBudgetLimit        RecordKind = "budget_limit"
+	KindLegacy             RecordKind = "legacy"
+	KindToolResult         RecordKind = "tool_result"
+	KindProjectionCommit   RecordKind = "projection_commit"
+	KindCompactionSchedule RecordKind = "compaction_schedule"
+	KindCompactionEpisode  RecordKind = "compaction_episode"
+	KindArtifactExpire     RecordKind = "artifact_expire"
 )
 
 type Effect string
 
 const (
-	EffectNoChange Effect = "no_change"
-	EffectChanged  Effect = "changed"
-	EffectUnknown  Effect = "unknown"
+	EffectNoChange  Effect = "no_change"
+	EffectChanged   Effect = "changed"
+	EffectUnknown   Effect = "unknown"
+	EffectCompleted Effect = "completed"
 )
 
 type Record struct {
-	FormatVersion int               `json:"format_version"`
-	Sequence      int64             `json:"sequence"`
-	RecordID      string            `json:"record_id"`
-	SessionID     string            `json:"session_id,omitempty"`
-	TaskID        string            `json:"task_id,omitempty"`
-	AgentID       string            `json:"agent_id,omitempty"`
-	OperationID   string            `json:"operation_id,omitempty"`
-	Kind          RecordKind        `json:"kind"`
-	Intent        *Intent           `json:"intent,omitempty"`
-	Start         *Start            `json:"start,omitempty"`
-	Outcome       *Outcome          `json:"outcome,omitempty"`
-	Input         *Input            `json:"input,omitempty"`
-	Response      *provider.Message `json:"response,omitempty"`
-	Recovery      *Recovery         `json:"recovery,omitempty"`
-	Terminal      *Terminal         `json:"terminal,omitempty"`
-	Budget        *Budget           `json:"budget,omitempty"`
-	TokenLimit    int64             `json:"token_limit,omitempty"`
+	FormatVersion      int                    `json:"format_version"`
+	Sequence           int64                  `json:"sequence"`
+	RecordID           string                 `json:"record_id"`
+	SessionID          string                 `json:"session_id,omitempty"`
+	TaskID             string                 `json:"task_id,omitempty"`
+	AgentID            string                 `json:"agent_id,omitempty"`
+	OperationID        string                 `json:"operation_id,omitempty"`
+	Kind               RecordKind             `json:"kind"`
+	Intent             *Intent                `json:"intent,omitempty"`
+	Start              *Start                 `json:"start,omitempty"`
+	Outcome            *Outcome               `json:"outcome,omitempty"`
+	Input              *Input                 `json:"input,omitempty"`
+	Response           *provider.Message      `json:"response,omitempty"`
+	Recovery           *Recovery              `json:"recovery,omitempty"`
+	Terminal           *Terminal              `json:"terminal,omitempty"`
+	Budget             *Budget                `json:"budget,omitempty"`
+	TokenLimit         int64                  `json:"token_limit,omitempty"`
+	CallLimits         map[BudgetCategory]int `json:"call_limits,omitempty"`
+	Legacy             *Legacy                `json:"legacy,omitempty"`
+	ProjectionCommit   *ProjectionCommit      `json:"projection_commit,omitempty"`
+	CompactionSchedule *CompactionSchedule    `json:"compaction_schedule,omitempty"`
+	CompactionEpisode  *CompactionEpisode     `json:"compaction_episode,omitempty"`
+	ArtifactExpire     *ArtifactExpire        `json:"artifact_expire,omitempty"`
 }
 
 func ValidateRecord(r Record) error {
@@ -106,21 +195,117 @@ func ValidateRecord(r Record) error {
 	if r.Sequence < 1 {
 		return fmt.Errorf("invalid sequence: %d", r.Sequence)
 	}
+	if r.Kind != KindBudgetLimit && len(r.CallLimits) != 0 {
+		return fmt.Errorf("call limits require a budget limit record")
+	}
 	journalMetadata := r.Kind == KindRecovery || r.Kind == KindBudgetLimit
 	if r.RecordID == "" || (!journalMetadata && (r.SessionID == "" || r.TaskID == "" || r.AgentID == "")) {
 		return fmt.Errorf("missing required fields")
 	}
 	payloadCount := 0
-	for _, present := range [...]bool{r.Input != nil, r.Response != nil, r.Intent != nil, r.Start != nil, r.Outcome != nil, r.Recovery != nil, r.Terminal != nil, r.Budget != nil, r.TokenLimit != 0} {
+	for _, present := range [...]bool{
+		r.Input != nil, r.Response != nil, r.Intent != nil, r.Start != nil,
+		r.Outcome != nil, r.Recovery != nil, r.Terminal != nil, r.Budget != nil,
+		r.TokenLimit != 0, r.Legacy != nil, r.ProjectionCommit != nil,
+		r.CompactionSchedule != nil, r.CompactionEpisode != nil, r.ArtifactExpire != nil,
+	} {
 		if present {
 			payloadCount++
 		}
 	}
 	switch r.Kind {
+	case KindProjectionCommit:
+		if r.ProjectionCommit == nil || payloadCount != 1 || r.OperationID != "" {
+			return fmt.Errorf("projection commit requires only a projection commit payload and no operation ID")
+		}
+		c := r.ProjectionCommit
+		if c.Revision == 0 || c.Revision <= c.BaseRevision || c.SourceCursor < 0 {
+			return fmt.Errorf("invalid projection commit revision or cursor")
+		}
+		if err := validateArtifactIDAndSize(c.ArtifactID, c.ArtifactBytes); err != nil {
+			return err
+		}
+		for _, id := range c.PinnedArtifacts {
+			if err := validateArtifactID(id); err != nil {
+				return err
+			}
+		}
+		return nil
+	case KindCompactionSchedule:
+		if r.CompactionSchedule == nil || payloadCount != 1 || r.OperationID != "" {
+			return fmt.Errorf("compaction schedule requires only a schedule payload and no operation ID")
+		}
+		s := r.CompactionSchedule
+		if strings.TrimSpace(s.ScheduleID) == "" {
+			return fmt.Errorf("compaction schedule requires a schedule ID")
+		}
+		switch s.Origin {
+		case CompactionManual, CompactionModel, CompactionMandatory:
+		default:
+			return fmt.Errorf("invalid compaction origin: %q", s.Origin)
+		}
+		if s.Origin == CompactionModel && strings.TrimSpace(s.ToolCallID) == "" {
+			return fmt.Errorf("model compaction schedule requires a tool call ID")
+		}
+		if len(s.Focus) > 4096 || !utf8.ValidString(s.Focus) {
+			return fmt.Errorf("invalid compaction focus")
+		}
+		return nil
+	case KindCompactionEpisode:
+		if r.CompactionEpisode == nil || payloadCount != 1 || r.OperationID != "" {
+			return fmt.Errorf("compaction episode requires only an episode payload and no operation ID")
+		}
+		e := r.CompactionEpisode
+		if strings.TrimSpace(e.EpisodeID) == "" || strings.TrimSpace(e.Level) == "" || e.SourceCursor < 0 ||
+			e.SemanticGenerations < 0 || e.SemanticGenerations > 3 ||
+			e.Verifications < 0 || e.Verifications > 1 ||
+			e.Retries < 0 || e.Retries > 2 || e.NoProgressCycles < 0 {
+			return fmt.Errorf("invalid compaction episode metadata")
+		}
+		switch e.Status {
+		case CompactionCompleted, CompactionNoBenefit, CompactionFailed, CompactionCancelled:
+			return nil
+		default:
+			return fmt.Errorf("invalid compaction episode status: %q", e.Status)
+		}
+	case KindArtifactExpire:
+		if r.ArtifactExpire == nil || payloadCount != 1 || r.OperationID != "" || len(r.ArtifactExpire.ArtifactIDs) == 0 {
+			return fmt.Errorf("artifact expire requires artifact IDs and no operation ID")
+		}
+		for _, id := range r.ArtifactExpire.ArtifactIDs {
+			if err := validateArtifactID(id); err != nil {
+				return err
+			}
+		}
+		return nil
+	case KindToolResult:
+		if r.Outcome == nil || payloadCount != 1 || r.OperationID != "" ||
+			strings.TrimSpace(r.Outcome.ToolCallID) == "" || r.Outcome.Effect != EffectNoChange {
+			return fmt.Errorf("tool result requires a call ID and a no-change outcome without an operation ID")
+		}
+		return validateArtifactRef(*r.Outcome)
+	case KindLegacy:
+		if r.Legacy == nil || payloadCount != 1 || r.OperationID != "" {
+			return fmt.Errorf("legacy record requires only migration evidence and no operation ID")
+		}
+		l := r.Legacy
+		if l.SourceDigest != "" {
+			if len(l.SourceDigest) != 64 || l.Line != 0 || l.Part != 0 || len(l.Data) != 0 || l.TornBytes < 0 {
+				return fmt.Errorf("invalid legacy migration metadata")
+			}
+		} else if l.Line < 1 || l.Part < 1 || len(l.Data) == 0 || l.TornBytes != 0 || l.UnknownEffects {
+			return fmt.Errorf("invalid legacy migration data")
+		}
+		return nil
 	case KindBudgetLimit:
 		if r.TokenLimit <= 0 || payloadCount != 1 || r.OperationID != "" ||
 			r.SessionID != "" || r.TaskID != "" || r.AgentID != "" {
 			return fmt.Errorf("budget limit record requires only a positive token limit and no scope IDs")
+		}
+		for category, limit := range r.CallLimits {
+			if !category.valid() || limit <= 0 {
+				return fmt.Errorf("invalid budget call limit")
+			}
 		}
 		return nil
 	case KindBudget:
@@ -130,6 +315,9 @@ func ValidateRecord(r Record) error {
 		budget := r.Budget
 		if strings.TrimSpace(budget.ChargeID) == "" {
 			return fmt.Errorf("budget record requires a charge ID")
+		}
+		if budget.Category != "" && !budget.Category.valid() {
+			return fmt.Errorf("invalid budget category")
 		}
 		if budget.UsedTokens == nil {
 			if budget.ReservedTokens <= 0 {
@@ -199,8 +387,11 @@ func ValidateRecord(r Record) error {
 		if r.Outcome == nil || payloadCount != 1 {
 			return fmt.Errorf("outcome record requires only an outcome payload")
 		}
+		if err := validateArtifactRef(*r.Outcome); err != nil {
+			return err
+		}
 		switch r.Outcome.Effect {
-		case EffectNoChange, EffectChanged, EffectUnknown:
+		case EffectNoChange, EffectChanged, EffectUnknown, EffectCompleted:
 		default:
 			return fmt.Errorf("invalid outcome effect: %q", r.Outcome.Effect)
 		}
@@ -211,6 +402,12 @@ func ValidateRecord(r Record) error {
 }
 
 func DecodeRecord(line []byte) (Record, error) {
+	if !utf8.Valid(line) {
+		return Record{}, fmt.Errorf("invalid journal record UTF-8")
+	}
+	if err := protocol.ValidateUniqueJSONKeys(line); err != nil {
+		return Record{}, fmt.Errorf("invalid journal record format: %w", err)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(line))
 	decoder.DisallowUnknownFields()
 	var r Record

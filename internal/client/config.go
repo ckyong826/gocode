@@ -171,7 +171,7 @@ func readConfigOptions(args []string, getenv func(string) string, diagnostics io
 	contextBytes := flags.Int("context-bytes", budget, "normalized request byte limit")
 	contextTokens := flags.Int("context-tokens", 0, "local input token cap (0 uses model profile)")
 	generation := flags.Int("generation-tokens", 0, "generation allowance (0 uses provider default)")
-	runTokenBudget := flags.Int64("run-token-budget", 0, "total token budget for a new one-shot run (0 disables it)")
+	runTokenBudget := flags.Int64("run-token-budget", 0, "total token budget per run (0 uses the model allowance)")
 	modelWindow := flags.Int("model-window", 0, "verified model context window (0 unknown)")
 	modelInput := flags.Int("model-input-tokens", 0, "verified model input limit (0 unknown)")
 	modelOutput := flags.Int("model-output-tokens", 0, "verified model output limit (0 unknown)")
@@ -187,7 +187,10 @@ func readConfigOptions(args []string, getenv func(string) string, diagnostics io
 	if err := flags.Parse(args); err != nil {
 		return config{}, err
 	}
-	prompt := strings.TrimSpace(strings.Join(flags.Args(), " "))
+	prompt := strings.Join(flags.Args(), " ")
+	if strings.TrimSpace(prompt) == "" {
+		prompt = ""
+	}
 	if *latest && *resume != "" {
 		return config{}, errors.New("--continue and --resume are mutually exclusive")
 	}

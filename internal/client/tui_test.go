@@ -286,6 +286,10 @@ func TestC017_OneShotResumeIncludesInstructions(t *testing.T) {
 	if err := runClient(ctx, cfg, p, &out, &diagnostics); err != nil || p.Verify() != nil || !strings.Contains(out.String(), "continued") {
 		t.Fatalf("resume failed: %v %v", err, p.Verify())
 	}
+	afterResume, err := os.ReadFile(filepath.Join(dir, id+".main.journal.jsonl"))
+	if err != nil || !bytes.HasPrefix(afterResume, saved) || bytes.Count(afterResume, []byte{'\n'}) != 6 {
+		t.Fatalf("resume did not append a complete second turn: %v", err)
+	}
 }
 
 func TestC018_SettingsPrecedence(t *testing.T) {

@@ -50,6 +50,28 @@ type PreparingProvider interface {
 	Prepare(CompletionRequest) (Prepared, error)
 }
 
+// NativeCompactionRequest is sent only to adapters that explicitly advertise
+// Capabilities.CanCompact and implement NativeCompactor.
+type NativeCompactionRequest struct {
+	Messages        []Message
+	Focus           string
+	MaxOutputTokens int
+}
+
+// NativeCompactionResult holds the portable summary and optional provider-private
+// continuation state. OpaqueState must never be leaked to portable callers.
+type NativeCompactionResult struct {
+	Summary     string
+	Usage       Usage
+	OpaqueState string
+}
+
+// NativeCompactor is implemented only by provider adapters that natively support
+// server-side or adapter-native context compaction.
+type NativeCompactor interface {
+	Compact(ctx context.Context, req NativeCompactionRequest) (NativeCompactionResult, error)
+}
+
 type FailureKind string
 
 const (

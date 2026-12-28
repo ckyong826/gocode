@@ -154,7 +154,11 @@ func runInteractive(ctx context.Context, cfg config, p provider.Provider, s *ses
 		if m.run != nil {
 			m.run.Cancel()
 			m.run.Wait()
-			runErr = errors.Join(runErr, m.session.Abort())
+			abortErr := m.session.Abort()
+			if m.run.finishJournal != nil {
+				abortErr = errors.Join(abortErr, m.run.finishJournal(agent.RunCancelled, abortErr))
+			}
+			runErr = errors.Join(runErr, abortErr)
 		}
 	}()
 	_, err = tea.NewProgram(m, tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(os.Stdin), tea.WithOutput(out), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
@@ -193,6 +197,9 @@ func (m *terminalModel) finishRunIO() tea.Cmd {
 	return m.startIO(ioSave, func(_ context.Context) localIOResult {
 		result := run.Wait()
 		err := finishSessionRun(s, result)
+		if run.finishJournal != nil {
+			err = errors.Join(err, run.finishJournal(result.Status, err))
+		}
 		size := result.Conversation.ContextBytes
 		if err != nil {
 			size = measureSessionContext(cfg, p, s)
@@ -254,6 +261,10 @@ func (m *terminalModel) applyClientEvent(ev clientEvent) {
 	case agent.ContextMeasured:
 		m.contextBytes = e.ContextBytes
 		m.contextTokens, m.contextLimit = e.ContextTokens, e.ContextTokenLimit
+	case agent.ContextReduced:
+		m.appendLog("[context] " + terminalText(e.Text))
+	case agent.ContextWarning:
+		m.appendLog("[context warning] " + terminalText(e.Text))
 	case agent.ModelUsage:
 		m.usage = e.Usage
 	}
@@ -323,16 +334,17 @@ func (m *terminalModel) restoreView() {
 }
 
 func (m *terminalModel) submit() tea.Cmd {
-	prompt := strings.TrimSpace(string(m.input))
-	if prompt == "" {
+	prompt := string(m.input)
+	command := strings.TrimSpace(prompt)
+	if command == "" {
 		return nil
 	}
 	m.input, m.cursor = nil, 0
 	m.undo, m.redo = nil, nil
 	m.resetMenu()
 	m.historyDraft, m.historyCursor = "", 0
-	if strings.HasPrefix(prompt, "/") {
-		return m.command(prompt)
+	if strings.HasPrefix(command, "/") {
+		return m.command(command)
 	}
 	m.inputHistory = append(m.inputHistory, prompt)
 	m.historyIndex = len(m.inputHistory)
@@ -354,9 +366,18 @@ func (m *terminalModel) submit() tea.Cmd {
 		if err := s.Begin(prompt); err != nil {
 			return localIOResult{err: err}
 		}
+		if err := openRunJournal(s.Directory(), &cfg); err != nil {
+			return localIOResult{err: errors.Join(fmt.Errorf("save accepted input: %w", err), s.Abort())}
+		}
+		if err := openRunBudget(s.Directory(), &cfg, provider); err != nil {
+			return localIOResult{err: errors.Join(err, s.Abort(), finishRunJournal(cfg, agent.RunFailed, err))}
+		}
 		run, err := startRun(ctx, cfg, provider, true)
 		if err != nil {
-			return localIOResult{err: errors.Join(err, s.Abort())}
+			return localIOResult{err: errors.Join(err, s.Abort(), finishRunJournal(cfg, agent.RunFailed, err))}
+		}
+		run.finishJournal = func(status agent.EventType, err error) error {
+			return finishRunJournal(cfg, status, err)
 		}
 		return localIOResult{run: run, prompt: prompt}
 	})
@@ -398,7 +419,7 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			if command == "/new" {
 				next, err = sessionstore.Create(dir, cfg.cwd)
 			} else {
-				next, err = sessionstore.Resume(dir, cfg.cwd, arg)
+				next, err = resumeJournalSession(dir, cfg.cwd, arg)
 			}
 			if err != nil {
 				return localIOResult{err: err}
@@ -480,6 +501,23 @@ func (m *terminalModel) command(text string) tea.Cmd {
 		})
 	case slashStatus:
 		m.appendLog(fmt.Sprintf("\nSession: %s\nWorkspace: %s\nModel: %s / %s\nLocal request budget: %s\nLast reported usage: %s\nThinking: %s\nMode: %s\n", m.session.ID(), m.cfg.cwd, m.cfg.dialect, m.cfg.model, m.contextStatus(), m.tokenStatus(), m.thinkingStatus(), m.cfg.mode))
+	case slashContext:
+		cfg, p, s := m.cfg, m.p, m.session
+		m.activity = "Inspecting context"
+		return m.startIO(ioContext, func(ctx context.Context) localIOResult {
+			if err := ctx.Err(); err != nil {
+				return localIOResult{err: err}
+			}
+			info, diag, err := inspectSessionContext(cfg, p, s)
+			return localIOResult{info: info, contextBytes: diag.Bytes, contextTokens: diag.Tokens, contextLimit: diag.Budget.Hard, err: err}
+		})
+	case slashCompact:
+		cfg, p, s, focus := m.cfg, m.p, m.session, arg
+		m.activity = "Compacting context"
+		return m.startIO(ioCompact, func(ctx context.Context) localIOResult {
+			info, diag, err := runManualCompact(ctx, cfg, p, s, focus)
+			return localIOResult{info: info, contextBytes: diag.Bytes, contextTokens: diag.Tokens, contextLimit: diag.Budget.Hard, err: err}
+		})
 	case slashDetails:
 		m.reflow(m.width, m.height, !m.verbose)
 	case slashExit:
