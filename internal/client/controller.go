@@ -16,10 +16,11 @@ const eventQueueCapacity = 16
 // cancellation can drop undelivered events. The terminal result is separate
 // from the event queue, so a cancelled worker can exit even if nobody drains it.
 type runHandle struct {
-	events chan clientEvent
-	done   chan struct{}
-	cancel context.CancelFunc
-	result runResult // written once, before closing done
+	events        chan clientEvent
+	done          chan struct{}
+	cancel        context.CancelFunc
+	result        runResult // written once, before closing done
+	finishJournal func(agent.EventType, error) error
 }
 
 type clientEvent struct {
@@ -84,6 +85,8 @@ func startRunWithLimits(ctx context.Context, cfg config, p provider.Provider, in
 		defer cancel()
 		run.result.Conversation, run.result.Err = a.RunConversationWithEvents(runCtx, agent.ConversationInput{
 			History: cfg.history, SessionID: cfg.sessionID, Instructions: cfg.instructions, Prompt: cfg.prompt, MaxContextBytes: cfg.contextBytes, MaxContextTokens: cfg.contextTokens,
+			TaskID: cfg.taskID, AgentID: cfg.agentID, BudgetJournal: cfg.budgetJournal, AgentJournal: cfg.agentJournal,
+			SummaryTaskID: cfg.sessionID + "-session",
 		}, func(eventCtx context.Context, e agent.AgentEvent) {
 			switch e.Type {
 			case agent.RunCompleted, agent.RunFailed, agent.RunCancelled, agent.RunLimitReached:

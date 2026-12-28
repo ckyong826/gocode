@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,8 +16,144 @@ import (
 	"github.com/ckyong826/gocode/internal/provider"
 	"github.com/ckyong826/gocode/internal/provider/openai"
 	"github.com/ckyong826/gocode/internal/provider/scripted"
+	"github.com/ckyong826/gocode/internal/session/journal"
 	"github.com/ckyong826/gocode/internal/tool"
 )
+
+type cliBudgetProvider struct {
+	provider.Provider
+}
+
+func (cliBudgetProvider) Capabilities() provider.Capabilities {
+	return provider.Capabilities{Generation: 64}
+}
+
+func TestOneShotBudgetStopsBeforeProvider(t *testing.T) {
+	cfg := config{
+		home: t.TempDir(), cwd: t.TempDir(), mode: tool.ModeReadOnly,
+		prompt: "Hello", runTokenBudget: 1,
+	}
+	p := scripted.NewSequence()
+	err := runClient(t.Context(), cfg, cliBudgetProvider{p}, io.Discard, io.Discard)
+	if !errors.Is(err, journal.ErrBudgetLimitExceeded) {
+		t.Fatalf("runClient() = %v, want budget limit error", err)
+	}
+	if err := p.Verify(); err != nil {
+		t.Fatalf("provider called after reservation was denied: %v", err)
+	}
+}
+
+func TestOneShotBudgetPersistsReservationAndKnownUsage(t *testing.T) {
+	for _, known := range []bool{true, false} {
+		name := "unknown usage"
+		usage := provider.Usage{}
+		if known {
+			name = "known usage"
+			usage = provider.Usage{Known: true, InputTokens: 14, OutputTokens: 3}
+		}
+		t.Run(name, func(t *testing.T) {
+			cfg := config{
+				home: t.TempDir(), cwd: t.TempDir(), mode: tool.ModeReadOnly,
+				prompt: "Hello", runTokenBudget: 10000,
+			}
+			p := cliBudgetProvider{&scripted.Provider{Events: []provider.StreamEvent{
+				{Type: provider.EventTextDelta, Text: "Hello back"},
+				{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop, Usage: usage},
+			}}}
+			if err := runClient(t.Context(), cfg, p, io.Discard, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			paths, err := filepath.Glob(filepath.Join(cfg.home, "sessions", "*.budget.journal.jsonl"))
+			if err != nil || len(paths) != 1 {
+				t.Fatalf("budget journals = %v, %v, want one", paths, err)
+			}
+			data, err := os.ReadFile(paths[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := bytes.Split(bytes.TrimSuffix(data, []byte("\n")), []byte("\n"))
+			wantLines := 2
+			if known {
+				wantLines = 3
+			}
+			if len(lines) != wantLines {
+				t.Fatalf("got %d budget records, want %d", len(lines), wantLines)
+			}
+			reserved, err := journal.DecodeRecord(lines[1])
+			if err != nil || reserved.Budget == nil || reserved.Budget.UsedTokens != nil ||
+				reserved.Budget.ReservedTokens <= 64 {
+				t.Fatalf("reservation = %+v, %v, want input and generation reserved", reserved.Budget, err)
+			}
+			if known {
+				reported, err := journal.DecodeRecord(lines[2])
+				if err != nil || reported.Budget == nil || reported.Budget.ChargeID != reserved.Budget.ChargeID ||
+					reported.Budget.UsedTokens == nil || *reported.Budget.UsedTokens != 17 {
+					t.Fatalf("usage = %+v, %v, want 17 for the same charge", reported.Budget, err)
+				}
+			}
+		})
+	}
+}
+
+func TestOneShotStopsBeforeProviderWhenPromptJournalRejectsInput(t *testing.T) {
+	cfg := config{
+		home: t.TempDir(), cwd: t.TempDir(), mode: tool.ModeReadOnly,
+		prompt: "invalid UTF-8: \xff",
+	}
+	p := scripted.NewSequence()
+	var out, diagnostics bytes.Buffer
+	err := runClient(t.Context(), cfg, p, &out, &diagnostics)
+	if err == nil || !strings.Contains(err.Error(), "save accepted input") || !strings.Contains(err.Error(), "UTF-8") {
+		t.Fatalf("runClient() = %v, want prompt journal error", err)
+	}
+	if err := p.Verify(); err != nil {
+		t.Fatalf("provider called after journal failure: %v", err)
+	}
+}
+
+func TestOneShotSavesFailedAndCancelledTerminalRecords(t *testing.T) {
+	providerErr := errors.New("scripted provider failure")
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+		err    error
+		status journal.TerminalStatus
+	}{
+		{"provider failure", false, providerErr, journal.TerminalFailed},
+		{"cancelled", true, context.Canceled, journal.TerminalCancelled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config{home: t.TempDir(), cwd: t.TempDir(), mode: tool.ModeReadOnly, prompt: "Hello"}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancel {
+				cancel()
+			}
+			p := &scripted.Provider{OpenErr: providerErr}
+			if err := runClient(ctx, cfg, p, io.Discard, io.Discard); !errors.Is(err, tc.err) {
+				t.Fatalf("runClient() = %v, want %v", err, tc.err)
+			}
+			paths, err := filepath.Glob(filepath.Join(cfg.home, "sessions", "*.main.journal.jsonl"))
+			if err != nil || len(paths) != 1 {
+				t.Fatalf("agent journals = %v, %v, want one", paths, err)
+			}
+			data, err := os.ReadFile(paths[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			inputLine, terminalLine, _ := bytes.Cut(data, []byte{'\n'})
+			input, err := journal.DecodeRecord(inputLine)
+			if err != nil || input.Kind != journal.KindAcceptedInput {
+				t.Fatalf("first record = %+v, %v, want accepted input", input, err)
+			}
+			terminal, err := journal.DecodeRecord(terminalLine)
+			if err != nil || terminal.Kind != journal.KindTerminal || terminal.TaskID != input.TaskID ||
+				terminal.Terminal == nil || terminal.Terminal.Status != tc.status {
+				t.Fatalf("terminal record = %+v, %v, want %s", terminal, err, tc.status)
+			}
+		})
+	}
+}
 
 func TestC001_Config(t *testing.T) {
 	env := map[string]string{
@@ -25,11 +162,11 @@ func TestC001_Config(t *testing.T) {
 		"DEEPSEEK_API_KEY": "private-key",
 	}
 	root := t.TempDir()
-	cfg, err := parseConfig([]string{"--cwd", root, "--model", "flag-model", "--mode", "read-only", "fix", "this"}, func(key string) string { return env[key] }, &bytes.Buffer{})
+	cfg, err := parseConfig([]string{"--cwd", root, "--model", "flag-model", "--mode", "read-only", "--run-token-budget", "12000", "fix", "this"}, func(key string) string { return env[key] }, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.model != "flag-model" || cfg.dialect != openai.DialectDeepSeek || cfg.key != "private-key" || cfg.mode != tool.ModeReadOnly || cfg.prompt != "fix this" || cfg.cwd != root {
+	if cfg.model != "flag-model" || cfg.dialect != openai.DialectDeepSeek || cfg.key != "private-key" || cfg.mode != tool.ModeReadOnly || cfg.prompt != "fix this" || cfg.cwd != root || cfg.runTokenBudget != 12000 {
 		t.Fatal("incorrect configuration precedence")
 	}
 	for _, args := range [][]string{

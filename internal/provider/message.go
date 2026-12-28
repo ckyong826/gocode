@@ -3,9 +3,11 @@ package provider
 // CompletionRequest is the normalized input to one model interaction.
 // Messages and content blocks preserve conversation order. The caller owns
 // the input; providers must not mutate it or retain mutable aliases.
+// MaxOutputTokens optionally clamps generation output below the adapter default.
 type CompletionRequest struct {
-	Messages []Message
-	Tools    []ToolDefinition
+	Messages        []Message
+	Tools           []ToolDefinition
+	MaxOutputTokens int
 }
 
 type Role string

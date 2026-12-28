@@ -43,6 +43,7 @@ func NewNativeRegistryWithGuidance(root, home string, cfg ShellConfig) (*Registr
 	if err != nil {
 		return nil, err
 	}
+	// Tool definitions are static and do not depend on the provider or model.
 	r, err := NewRegistry(
 		nativeTool{provider.ToolDefinition{Name: "read", Description: "Read a UTF-8 file by inclusive, 1-based line range (default 200, maximum 500 lines).", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string","minLength":1},"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false}`}, CapabilityRead, w.prepareRead},
 		nativeTool{provider.ToolDefinition{Name: "list", Description: "List a workspace directory (use . for root). Read-only, no approval needed. Prefer over ls, dir or Get-ChildItem.", ParametersJSON: `{"type":"object","properties":{"path":{"type":"string","minLength":1}},"required":["path"],"additionalProperties":false}`}, CapabilityRead, w.prepareList},

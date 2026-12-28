@@ -5,24 +5,36 @@ import (
 
 	"github.com/ckyong826/gocode/internal/contextengine"
 	"github.com/ckyong826/gocode/internal/provider"
+	"github.com/ckyong826/gocode/internal/session/journal"
 )
 
 const DefaultContextBytes = contextengine.DefaultBytes
 
 type ConversationInput struct {
-	History          []provider.Message
-	SessionID        string
-	Instructions     string
-	Prompt           string
-	MaxContextBytes  int
-	MaxContextTokens int  // Zero uses the conservative model profile.
-	AllowRemoteCount bool // Opt-in to a provider count endpoint.
+	History             []provider.Message
+	SessionID           string
+	SummaryTaskID       string
+	Instructions        string
+	Prompt              string
+	MaxContextBytes     int
+	MaxContextTokens    int  // Zero uses the conservative model profile.
+	AllowRemoteCount    bool // Opt-in to a provider count endpoint.
+	TaskID              string
+	AgentID             string
+	BudgetJournal       *journal.Journal
+	AgentJournal        *journal.Journal
+	MemoryPool          *journal.MemoryPool
+	OffloadThreshold    int
+	OffloadPreviewBytes int
+	AllowHandover       bool
+	VerifyCompaction    bool
 }
 
 type ConversationResult struct {
 	Messages     []provider.Message
-	Usage        provider.Usage // Last reported model interaction; not cumulative.
-	ContextBytes int            // Last request size, or completed conversation size on success.
+	Usage        provider.Usage                     // Last reported model interaction; not cumulative.
+	ContextBytes int                                // Last request size, or completed conversation size on success.
+	Diagnostics  contextengine.ReductionDiagnostics // Latest context floor, headroom, and reduction diagnostics.
 }
 
 // RunConversation returns only coherent, completed history. On failure the
@@ -52,10 +64,59 @@ func (a *Agent) contextInput(input ConversationInput) contextengine.Input {
 	if a.executor != nil {
 		tools = a.executor.Definitions()
 	}
-	return contextengine.Input{History: input.History, SessionID: input.SessionID, Instructions: input.Instructions, Prompt: input.Prompt, Tools: tools, MaxBytes: input.MaxContextBytes, TokenCap: input.MaxContextTokens, AllowRemoteCount: input.AllowRemoteCount}
+	// Remote counting has no separate durable reservation yet.
+	return contextengine.Input{
+		History:             input.History,
+		SessionID:           input.SessionID,
+		SummaryTaskID:       input.SummaryTaskID,
+		TaskID:              input.TaskID,
+		AgentID:             input.AgentID,
+		Instructions:        input.Instructions,
+		Prompt:              input.Prompt,
+		Tools:               tools,
+		MaxBytes:            input.MaxContextBytes,
+		TokenCap:            input.MaxContextTokens,
+		AllowRemoteCount:    input.AllowRemoteCount && input.BudgetJournal == nil,
+		AgentJournal:        input.AgentJournal,
+		BudgetJournal:       input.BudgetJournal,
+		MemoryPool:          input.MemoryPool,
+		OffloadThreshold:    input.OffloadThreshold,
+		OffloadPreviewBytes: input.OffloadPreviewBytes,
+		AllowHandover:       input.AllowHandover,
+		VerifyCompaction:    input.VerifyCompaction,
+	}
 }
 
 // MeasureConversation is diagnostic only; it never authorizes a dispatch.
 func (a *Agent) MeasureConversation(input ConversationInput) (int, error) {
 	return contextengine.Measure(contextengine.Build(a.contextInput(input), input.Prompt != ""))
+}
+
+// InspectContext returns current context budget, floor, headroom, and durable
+// reduction diagnostics for /context without dispatching a model request.
+func (a *Agent) InspectContext(input ConversationInput) (contextengine.ReductionDiagnostics, error) {
+	in := a.contextInput(input)
+	in.HistoryOnly = input.Prompt == ""
+	eng, err := contextengine.New(in, a.provider)
+	if err != nil {
+		return contextengine.ReductionDiagnostics{}, err
+	}
+	return eng.Diagnostics(), nil
+}
+
+// Compact executes one manual L2 compaction episode with optional focus text
+// and returns the durable outcome and updated reduction diagnostics.
+func (a *Agent) Compact(ctx context.Context, input ConversationInput, focus string) (contextengine.CompactionOutcome, contextengine.ReductionDiagnostics, error) {
+	in := a.contextInput(input)
+	in.HistoryOnly = input.Prompt == ""
+	eng, err := contextengine.New(in, a.provider)
+	if err != nil {
+		return contextengine.CompactionOutcome{}, contextengine.ReductionDiagnostics{}, err
+	}
+	outcome, err := eng.Compact(ctx, contextengine.CompactionRequest{
+		Origin:         journal.CompactionManual,
+		Focus:          focus,
+		VerifySemantic: input.VerifyCompaction,
+	})
+	return outcome, eng.Diagnostics(), err
 }

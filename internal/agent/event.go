@@ -24,6 +24,8 @@ const (
 	ToolOutputDelta EventType = "tool.output_delta"
 	ModelUsage      EventType = "model.usage"
 	ContextMeasured EventType = "context.measured"
+	ContextReduced  EventType = "context.reduced"
+	ContextWarning  EventType = "context.warning"
 )
 
 // AgentEvent callbacks are serialized, including during shell pipe writes.

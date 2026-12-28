@@ -17,6 +17,7 @@ import (
 	"github.com/ckyong826/gocode/internal/provider/openai"
 	"github.com/ckyong826/gocode/internal/provider/scripted"
 	sessionstore "github.com/ckyong826/gocode/internal/session"
+	"github.com/ckyong826/gocode/internal/session/journal"
 	"github.com/ckyong826/gocode/internal/tool"
 )
 
@@ -238,10 +239,11 @@ func TestC017_OneShotResumeIncludesInstructions(t *testing.T) {
 	system := provider.Message{Role: provider.RoleSystem, Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: instructions}}}
 	p := scripted.NewSequence(
 		scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{system, provider.UserMessage("first")}, Tools: r.Definitions()}, Events: []provider.StreamEvent{
+			{Type: provider.EventReasoningDelta, Text: "provider reasoning"},
 			{Type: provider.EventTextDelta, Text: "answer"},
 			{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop},
 		}},
-		scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{system, provider.UserMessage("first"), {Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentText, Text: "answer"}}}, provider.UserMessage("second")}, Tools: r.Definitions()}, Events: []provider.StreamEvent{
+		scripted.Turn{Want: provider.CompletionRequest{Messages: []provider.Message{system, provider.UserMessage("first"), {Role: provider.RoleAssistant, Content: []provider.ContentBlock{{Kind: provider.ContentReasoning, Text: "provider reasoning"}, {Kind: provider.ContentText, Text: "answer"}}}, provider.UserMessage("second")}, Tools: r.Definitions()}, Events: []provider.StreamEvent{
 			{Type: provider.EventTextDelta, Text: "continued"},
 			{Type: provider.EventResponseCompleted, FinishReason: provider.FinishStop},
 		}},
@@ -253,9 +255,40 @@ func TestC017_OneShotResumeIncludesInstructions(t *testing.T) {
 	if err := runClient(ctx, cfg, p, &out, &diagnostics); err != nil {
 		t.Fatal(err)
 	}
+	dir := filepath.Join(home, "sessions")
+	id, err := sessionstore.Latest(dir, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(filepath.Join(dir, id+".main.journal.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	promptLine, afterPrompt, _ := bytes.Cut(saved, []byte{'\n'})
+	responseLine, terminalLine, _ := bytes.Cut(afterPrompt, []byte{'\n'})
+	record, err := journal.DecodeRecord(promptLine)
+	if err != nil || record.Kind != journal.KindAcceptedInput || record.SessionID != id ||
+		record.Input == nil || record.Input.Text != cfg.prompt {
+		t.Fatalf("accepted prompt record = %+v, %v", record, err)
+	}
+	response, err := journal.DecodeRecord(responseLine)
+	if err != nil || response.Kind != journal.KindCompletedResponse || response.TaskID != record.TaskID ||
+		response.Response == nil || len(response.Response.Content) != 1 ||
+		response.Response.Content[0] != (provider.ContentBlock{Kind: provider.ContentText, Text: "answer"}) {
+		t.Fatalf("completed response = %+v, %v, want assistant text without private reasoning", response.Response, err)
+	}
+	terminal, err := journal.DecodeRecord(terminalLine)
+	if err != nil || terminal.Kind != journal.KindTerminal || terminal.TaskID != record.TaskID ||
+		terminal.Terminal == nil || terminal.Terminal.Status != journal.TerminalCompleted {
+		t.Fatalf("terminal record = %+v, %v, want completed", terminal, err)
+	}
 	cfg.prompt, cfg.latest = "second", true
 	if err := runClient(ctx, cfg, p, &out, &diagnostics); err != nil || p.Verify() != nil || !strings.Contains(out.String(), "continued") {
 		t.Fatalf("resume failed: %v %v", err, p.Verify())
+	}
+	afterResume, err := os.ReadFile(filepath.Join(dir, id+".main.journal.jsonl"))
+	if err != nil || !bytes.HasPrefix(afterResume, saved) || bytes.Count(afterResume, []byte{'\n'}) != 6 {
+		t.Fatalf("resume did not append a complete second turn: %v", err)
 	}
 }
 

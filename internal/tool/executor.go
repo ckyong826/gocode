@@ -109,6 +109,17 @@ func (e *Executor) ExecuteWithOutput(ctx context.Context, call provider.ToolCall
 // ExecuteScoped is the same permission pipeline with run-local guidance state.
 // The caller advances the observed state only after the next model response.
 func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, sink func(context.Context, OutputDelta), scope *Scope) (Outcome, error) {
+	return e.ExecuteScopedWithMutationJournal(ctx, call, sink, scope, nil)
+}
+
+// MutationJournalHooks persist authorized side-effecting tool actions.
+type MutationJournalHooks struct {
+	WithOrderLock func(func() error) error
+	Intent        func(target string) error
+	Start         func(target string) error
+}
+
+func (e *Executor) ExecuteScopedWithMutationJournal(ctx context.Context, call provider.ToolCall, sink func(context.Context, OutputDelta), scope *Scope, hooks *MutationJournalHooks) (Outcome, error) {
 	if scope == nil || scope.owner != e {
 		return Outcome{}, errors.New("invalid instruction scope owner")
 	}
@@ -167,7 +178,10 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 		return failure(StatusFailed, FailureGuidance, message)
 	}
 	var precondition mutationSnapshot
-	if permission == ask {
+	nativeMutation := e.registry.workspace != nil && entry.capability == CapabilityWrite &&
+		(call.Name == "write" || call.Name == "edit")
+	checkTarget := permission == ask || (hooks != nil && nativeMutation)
+	if checkTarget {
 		precondition, err = e.mutationPrecondition(ctx, call.Name, args)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -196,7 +210,26 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 	if err := ctx.Err(); err != nil {
 		return cancelled(err)
 	}
-	if permission == ask {
+	journalled := hooks != nil && (entry.capability == CapabilityWrite || entry.capability == CapabilityShell)
+	var target string
+	if journalled {
+		if hooks.Intent == nil || hooks.Start == nil {
+			return Outcome{}, errors.New("mutation journal requires both intent and start hooks")
+		}
+		if nativeMutation {
+			target, err = pathArg(args)
+			if err != nil {
+				return failure(StatusFailed, FailureArguments, err.Error())
+			}
+		}
+		if err := hooks.Intent(target); err != nil {
+			return Outcome{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return cancelled(err)
+		}
+	}
+	checkAuthorization := func() (Outcome, error) {
 		// Re-resolve all applicable sources, including previously absent ones,
 		// immediately after approval and before the operation can have effects.
 		latest, err := scope.inspect(ctx, call.Name, entry.capability, args)
@@ -212,17 +245,26 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 		if latest.version != guidance.version || latest.key != guidance.key {
 			return failure(StatusFailed, FailureGuidance, "applicable guidance changed during approval; obtain fresh authorization")
 		}
-		current, err := e.mutationPrecondition(ctx, call.Name, args)
-		if err != nil || !current.matches(precondition) {
-			if ctx.Err() != nil {
-				return cancelled(ctx.Err())
+		if checkTarget {
+			current, err := e.mutationPrecondition(ctx, call.Name, args)
+			if err != nil || !current.matches(precondition) {
+				if ctx.Err() != nil {
+					return cancelled(ctx.Err())
+				}
+				return failure(StatusFailed, FailureGuidance, "mutation target changed during approval; obtain fresh authorization")
 			}
-			return failure(StatusFailed, FailureGuidance, "mutation target changed during approval; obtain fresh authorization")
+		}
+		return Outcome{}, nil
+	}
+	if permission == ask && !journalled {
+		if outcome, err := checkAuthorization(); err != nil || outcome.Status != "" {
+			return outcome, err
 		}
 	}
 	// Keep the checked authority attached to native mutation until its
 	// final replacement boundary. This is not a filesystem transaction.
-	if e.registry.workspace != nil && (call.Name == "write" || call.Name == "edit") {
+	replacementAuthorized := false
+	if nativeMutation {
 		ctx = context.WithValue(ctx, mutationCommitKey{}, func(commitCtx context.Context) error {
 			fresh, err := scope.inspect(commitCtx, call.Name, entry.capability, args)
 			if err != nil {
@@ -234,19 +276,55 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 			if fresh.key != guidance.key || fresh.version != guidance.version {
 				return &staleGuidanceError{message: "applicable guidance changed before mutation; obtain fresh authorization"}
 			}
-			if permission == ask {
+			if checkTarget {
 				current, err := e.mutationPrecondition(commitCtx, call.Name, args)
 				if err != nil || !current.matches(precondition) {
 					return &staleGuidanceError{message: "mutation target changed before replacement; obtain fresh authorization"}
 				}
 			}
-			return commitCtx.Err()
+			if err := commitCtx.Err(); err != nil {
+				return err
+			}
+			replacementAuthorized = true
+			return nil
 		})
 	}
+	// Stream provisional output for display. The final correlated result is
+	// still withheld until the agent persists the outcome.
 	if sink != nil {
 		ctx = context.WithValue(ctx, outputSinkKey{}, func(outputCtx context.Context, stream, text string) {
 			sink(outputCtx, OutputDelta{CallID: call.ID, Stream: stream, Text: text})
 		})
+	}
+	if journalled {
+		var authOutcome Outcome
+		var authErr error
+		startAction := func() error {
+			if err := ctx.Err(); err != nil {
+				authOutcome, authErr = cancelled(err)
+				return nil
+			}
+			authOutcome, authErr = checkAuthorization()
+			if authErr != nil || authOutcome.Status != "" {
+				return nil
+			}
+			return hooks.Start(target)
+		}
+		var startErr error
+		if hooks.WithOrderLock != nil {
+			startErr = hooks.WithOrderLock(startAction)
+		} else {
+			startErr = startAction()
+		}
+		if startErr != nil {
+			return Outcome{}, startErr
+		}
+		if authErr != nil || authOutcome.Status != "" {
+			return authOutcome, authErr
+		}
+		if err := ctx.Err(); err != nil {
+			return cancelled(err)
+		}
 	}
 	outcome, err := op(ctx)
 	if err := ctx.Err(); err != nil {
@@ -259,7 +337,9 @@ func (e *Executor) ExecuteScoped(ctx context.Context, call provider.ToolCall, si
 		if errors.As(err, &stale) {
 			return failure(StatusFailed, FailureGuidance, stale.Error())
 		}
-		return failure(StatusFailed, FailureOperation, err.Error())
+		out, opErr := failure(StatusFailed, FailureOperation, err.Error())
+		out.RejectedBeforeReplace = nativeMutation && !replacementAuthorized
+		return out, opErr
 	}
 	if !outcome.validOperationResult(entry.capability) {
 		return Outcome{CallID: call.ID, Status: StatusFailed, Failure: FailureOperation}, errors.New("tool returned invalid outcome")

@@ -53,8 +53,10 @@ type sessionFile interface {
 type Session struct {
 	id          string
 	root        string
+	directory   string
 	file        sessionFile
 	lock        string
+	lockOwner   *os.File
 	history     []provider.Message
 	usage       provider.Usage
 	pending     string
@@ -79,6 +81,22 @@ func Resume(dir, root, id string) (*Session, error) {
 func ValidID(id string) bool { return sessionID.MatchString(id) }
 
 func openSession(dir, root, id string, create bool) (*Session, error) {
+	s, err := openSessionFile(dir, root, id, create, false)
+	if err != nil {
+		return nil, err
+	}
+	if create {
+		err = s.append(sessionRecord{Kind: "header", Workspace: s.root, ID: id})
+	} else {
+		err = s.restore()
+	}
+	if err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
+	return s, nil
+}
+
+func openSessionFile(dir, root, id string, create, readOnly bool) (*Session, error) {
 	if !sessionID.MatchString(id) {
 		return nil, errors.New("invalid session ID")
 	}
@@ -95,12 +113,11 @@ func openSession(dir, root, id string, create bool) (*Session, error) {
 	}
 	path := filepath.Join(dir, id+".jsonl")
 	lock := path + ".lock"
-	l, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	owner, err := acquireSessionLock(lock)
 	if err != nil {
 		return nil, errors.New("session locked or unavailable; close other client or remove a confirmed stale lock")
 	}
-	l.Close()
-	s := &Session{id: id, root: root, lock: lock, provisional: create}
+	s := &Session{id: id, root: root, directory: dir, lock: lock, lockOwner: owner, provisional: create}
 	ok := false
 	defer func() {
 		if !ok {
@@ -108,6 +125,9 @@ func openSession(dir, root, id string, create bool) (*Session, error) {
 		}
 	}()
 	flags := os.O_RDWR
+	if readOnly {
+		flags = os.O_RDONLY
+	}
 	if create {
 		flags |= os.O_CREATE | os.O_EXCL
 	} else {
@@ -120,20 +140,13 @@ func openSession(dir, root, id string, create bool) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	if create {
-		err = s.append(sessionRecord{Kind: "header", Workspace: root, ID: id})
-	} else {
-		err = s.restore()
-	}
-	if err != nil {
-		return nil, err
-	}
 	ok = true
 	return s, nil
 }
 
 // ID, Usage and Interrupted expose the current durable session metadata.
 func (s *Session) ID() string            { return s.id }
+func (s *Session) Directory() string     { return s.directory }
 func (s *Session) Usage() provider.Usage { return s.usage }
 func (s *Session) Interrupted() bool     { return s.interrupted }
 func (s *Session) IsOpen() bool          { return s.file != nil }
@@ -254,26 +267,47 @@ func (s *Session) restore() error {
 	if err != nil || len(data) > maxSessionBytes {
 		return errors.New("session unreadable or too large")
 	}
+	end, err := s.replay(data, nil)
+	if err != nil {
+		return err
+	}
+	if end != len(data) {
+		if err := s.file.Truncate(int64(end)); err != nil {
+			return err
+		}
+		if err := s.file.Sync(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Session) replay(data []byte, visit func(int, sessionRecord, []byte) error) (int, error) {
 	end := bytes.LastIndexByte(data, '\n') + 1
 	if end == 0 {
-		return errors.New("corrupt session header")
+		return 0, errors.New("corrupt session header")
 	}
 	lines := bytes.Split(data[:end-1], []byte{'\n'})
 	for i, line := range lines {
 		r, err := decodeSessionRecord(line)
 		if err != nil {
-			return fmt.Errorf("corrupt session record %d", i+1)
+			return 0, fmt.Errorf("corrupt session record %d", i+1)
+		}
+		if visit != nil {
+			if err := visit(i+1, r, line); err != nil {
+				return 0, err
+			}
 		}
 		if i == 0 {
 			if r.Kind != "header" || r.Workspace != s.root || r.ID != s.id {
-				return errors.New("session belongs to a different workspace or has invalid header")
+				return 0, errors.New("session belongs to a different workspace or has invalid header")
 			}
 			continue
 		}
 		switch r.Kind {
 		case "begin":
 			if strings.TrimSpace(r.Prompt) == "" {
-				return errors.New("corrupt session prompt")
+				return 0, errors.New("corrupt session prompt")
 			}
 			if s.pending != "" {
 				s.interrupted = true
@@ -283,31 +317,21 @@ func (s *Session) restore() error {
 			history := append(s.history, r.Messages...)
 			if s.pending == "" || len(r.Messages) == 0 ||
 				!singleTurn(r.Messages, s.pending) || protocol.ValidateHistory(history) != nil {
-				return errors.New("corrupt session conversation")
+				return 0, errors.New("corrupt session conversation")
 			}
 			s.history, s.usage, s.pending = history, r.Usage, ""
 			s.interrupted = false
 		case "abort":
 			if s.pending == "" {
-				return errors.New("corrupt session abort")
+				return 0, errors.New("corrupt session abort")
 			}
 			s.pending, s.interrupted = "", true
 		default:
-			return errors.New("corrupt session record kind")
+			return 0, errors.New("corrupt session record kind")
 		}
 	}
-	// Only an unterminated final record can be discarded. Repair before append.
-	if end != len(data) {
-		if err := s.file.Truncate(int64(end)); err != nil {
-			return err
-		}
-		if err := s.file.Sync(); err != nil {
-			return err
-		}
-		s.interrupted = true
-	}
-	s.interrupted = s.interrupted || s.pending != ""
-	return nil
+	s.interrupted = s.interrupted || s.pending != "" || end != len(data)
+	return end, nil
 }
 
 func (s *Session) Close() error {
@@ -319,6 +343,10 @@ func (s *Session) Close() error {
 	if s.lock != "" {
 		err = errors.Join(err, os.Remove(s.lock))
 		s.lock = ""
+	}
+	if s.lockOwner != nil {
+		err = errors.Join(err, s.lockOwner.Close())
+		s.lockOwner = nil
 	}
 	return err
 }
@@ -446,8 +474,7 @@ func decodeSessionRecord(line []byte) (sessionRecord, error) {
 	}
 	// JSON permits repeated keys; the persisted record contract does not.
 	// Check nested objects too, including case aliases recognized by encoding/json.
-	keys := json.NewDecoder(bytes.NewReader(line))
-	if err := uniqueRecordValue(keys, 0); err != nil {
+	if err := protocol.ValidateUniqueJSONKeys(line); err != nil {
 		return r, err
 	}
 	d := json.NewDecoder(bytes.NewReader(line))
@@ -459,43 +486,6 @@ func decodeSessionRecord(line []byte) (sessionRecord, error) {
 		return r, errors.New("trailing session record data")
 	}
 	return r, nil
-}
-
-func uniqueRecordValue(d *json.Decoder, depth int) error {
-	if depth > 64 {
-		return errors.New("session record nesting limit")
-	}
-	token, err := d.Token()
-	if err != nil {
-		return err
-	}
-	switch token {
-	case json.Delim('{'):
-		seen := make(map[string]bool)
-		for d.More() {
-			key, err := d.Token()
-			if err != nil {
-				return err
-			}
-			name, ok := key.(string)
-			if !ok || seen[strings.ToLower(name)] {
-				return errors.New("duplicate session record field")
-			}
-			seen[strings.ToLower(name)] = true
-			if err := uniqueRecordValue(d, depth+1); err != nil {
-				return err
-			}
-		}
-		_, err = d.Token()
-	case json.Delim('['):
-		for d.More() {
-			if err := uniqueRecordValue(d, depth+1); err != nil {
-				return err
-			}
-		}
-		_, err = d.Token()
-	}
-	return err
 }
 
 // SaveName persists display metadata for the caller's owned session.

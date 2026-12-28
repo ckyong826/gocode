@@ -77,14 +77,18 @@ func encodeRequest(dialect Dialect, model string, maxCompletionTokens int, req p
 			IncludeUsage bool `json:"include_usage"`
 		} `json:"stream_options"`
 	}{Model: model, Stream: true}
+	effectiveMax := maxCompletionTokens
+	if req.MaxOutputTokens > 0 && (effectiveMax == 0 || req.MaxOutputTokens < effectiveMax) {
+		effectiveMax = req.MaxOutputTokens
+	}
 	if dialect == DialectDeepSeek {
-		wire.MaxTokens = maxCompletionTokens
+		wire.MaxTokens = effectiveMax
 		wire.Thinking = json.RawMessage(`{"type":"disabled"}`)
 		if thinking {
 			wire.Thinking = json.RawMessage(`{"type":"enabled"}`)
 		}
 	} else {
-		wire.MaxCompletionTokens = maxCompletionTokens
+		wire.MaxCompletionTokens = effectiveMax
 	}
 	wire.StreamOptions.IncludeUsage = true
 	lastUser := -1
