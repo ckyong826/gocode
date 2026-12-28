@@ -151,6 +151,8 @@ const (
 	KindCompactionSchedule RecordKind = "compaction_schedule"
 	KindCompactionEpisode  RecordKind = "compaction_episode"
 	KindArtifactExpire     RecordKind = "artifact_expire"
+	KindTaskUpdated        RecordKind = "task_updated"
+	KindBudgetAllowance    RecordKind = "budget_allowance"
 )
 
 type Effect string
@@ -186,6 +188,7 @@ type Record struct {
 	CompactionSchedule *CompactionSchedule    `json:"compaction_schedule,omitempty"`
 	CompactionEpisode  *CompactionEpisode     `json:"compaction_episode,omitempty"`
 	ArtifactExpire     *ArtifactExpire        `json:"artifact_expire,omitempty"`
+	TaskUpdate         *TaskUpdate            `json:"task_update,omitempty"`
 }
 
 func ValidateRecord(r Record) error {
@@ -195,10 +198,10 @@ func ValidateRecord(r Record) error {
 	if r.Sequence < 1 {
 		return fmt.Errorf("invalid sequence: %d", r.Sequence)
 	}
-	if r.Kind != KindBudgetLimit && len(r.CallLimits) != 0 {
-		return fmt.Errorf("call limits require a budget limit record")
+	if r.Kind != KindBudgetLimit && r.Kind != KindBudgetAllowance && len(r.CallLimits) != 0 {
+		return fmt.Errorf("call limits require a budget limit or allowance record")
 	}
-	journalMetadata := r.Kind == KindRecovery || r.Kind == KindBudgetLimit
+	journalMetadata := r.Kind == KindRecovery || r.Kind == KindBudgetLimit || r.Kind == KindBudgetAllowance
 	if r.RecordID == "" || (!journalMetadata && (r.SessionID == "" || r.TaskID == "" || r.AgentID == "")) {
 		return fmt.Errorf("missing required fields")
 	}
@@ -208,12 +211,29 @@ func ValidateRecord(r Record) error {
 		r.Outcome != nil, r.Recovery != nil, r.Terminal != nil, r.Budget != nil,
 		r.TokenLimit != 0, r.Legacy != nil, r.ProjectionCommit != nil,
 		r.CompactionSchedule != nil, r.CompactionEpisode != nil, r.ArtifactExpire != nil,
+		r.TaskUpdate != nil,
 	} {
 		if present {
 			payloadCount++
 		}
 	}
 	switch r.Kind {
+	case KindTaskUpdated:
+		if r.TaskUpdate == nil || payloadCount != 1 || r.OperationID != "" {
+			return fmt.Errorf("task_updated requires only a task_update payload and no operation ID")
+		}
+		return validateTaskUpdate(*r.TaskUpdate)
+	case KindBudgetAllowance:
+		if r.TokenLimit <= 0 || payloadCount != 1 || r.OperationID != "" ||
+			r.SessionID != "" || r.TaskID != "" || r.AgentID != "" {
+			return fmt.Errorf("budget allowance record requires only a positive token limit delta and no scope IDs")
+		}
+		for category, limit := range r.CallLimits {
+			if !category.valid() || limit <= 0 {
+				return fmt.Errorf("invalid budget allowance call limit")
+			}
+		}
+		return nil
 	case KindProjectionCommit:
 		if r.ProjectionCommit == nil || payloadCount != 1 || r.OperationID != "" {
 			return fmt.Errorf("projection commit requires only a projection commit payload and no operation ID")

@@ -430,7 +430,13 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			if err := previous.Close(); err != nil {
 				return localIOResult{err: errors.Join(err, next.Close()), fatal: true}
 			}
-			return localIOResult{session: next, contextBytes: measureSessionContext(cfg, p, next)}
+			var info string
+			if command == "/resume" {
+				if resume, rErr := loadSessionResumeDiagnostics(cfg, p, next); rErr == nil && resume != nil {
+					info = formatResumeDiagnostics(resume)
+				}
+			}
+			return localIOResult{session: next, contextBytes: measureSessionContext(cfg, p, next), info: info}
 		})
 	case slashProvider, slashLogin:
 		if m.run != nil || m.io != nil || m.approval != nil {
@@ -451,6 +457,10 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			m.appendLog("\nModel: " + m.cfg.model + "\n")
 			return nil
 		}
+		if m.run != nil || m.io != nil || m.approval != nil {
+			m.appendLog("\nCannot switch model during an active turn or approval; wait for a safe boundary.\n")
+			return nil
+		}
 		next := m.cfg
 		if next.model != arg {
 			next.clearModelProfile()
@@ -461,9 +471,20 @@ func (m *terminalModel) command(text string) tea.Cmd {
 			m.appendLog("\n" + err.Error() + "\n")
 			return nil
 		}
+		report, err := switchSessionModel(m.ctx, m.cfg, m.p, next, p, m.session)
+		if err != nil {
+			m.appendLog("\nModel switch rejected (previous valid state preserved): " + err.Error() + "\n")
+			return nil
+		}
 		m.cfg, m.p = next, p
 		m.contextTokens, m.contextLimit = 0, 0
-		m.appendLog("\nModel: " + arg + "\n")
+		if report != nil {
+			m.contextTokens, m.contextLimit = report.DestinationTokens, report.DestinationBudget.Hard
+			m.appendLog(fmt.Sprintf("\nModel: %s (migrated %d protected original(s), stripped %d opaque block(s), tokens %d/%d)\n",
+				arg, report.PreservedOriginals, report.StrippedOpaqueBlocks, report.DestinationTokens, report.DestinationBudget.Hard))
+		} else {
+			m.appendLog("\nModel: " + arg + "\n")
+		}
 	case slashThinking:
 		if arg == "" {
 			m.appendLog("Thinking: " + m.thinkingStatus())
@@ -517,6 +538,16 @@ func (m *terminalModel) command(text string) tea.Cmd {
 		return m.startIO(ioCompact, func(ctx context.Context) localIOResult {
 			info, diag, err := runManualCompact(ctx, cfg, p, s, focus)
 			return localIOResult{info: info, contextBytes: diag.Bytes, contextTokens: diag.Tokens, contextLimit: diag.Budget.Hard, err: err}
+		})
+	case slashTasks:
+		cfg, p, s, subArg := m.cfg, m.p, m.session, arg
+		m.activity = "Inspecting tasks"
+		return m.startIO(ioTasks, func(ctx context.Context) localIOResult {
+			if err := ctx.Err(); err != nil {
+				return localIOResult{err: err}
+			}
+			info, err := runTasksCommand(cfg, p, s, subArg)
+			return localIOResult{info: info, err: err}
 		})
 	case slashDetails:
 		m.reflow(m.width, m.height, !m.verbose)
