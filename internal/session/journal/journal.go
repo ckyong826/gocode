@@ -30,31 +30,36 @@ type CompactionStats struct {
 }
 
 type Journal struct {
-	orderMu           sync.Mutex
-	mu                sync.Mutex
-	file              *os.File
-	path              string
-	segments          []segment
-	segmentLimit      int64
-	lock              *os.File
-	blocked           bool
-	lastSequence      int64
-	recordOffsets     map[string]int64
-	recordOrder       []indexedRecord
-	operations        map[string]operationState
-	pendingStarts     int64
-	budget            budgetLedger
-	portableRecords   map[RecordScope][]PortableRecord
-	portablePositions map[string]scopedPosition
-	artifactPins      map[string]struct{}
-	projectionPins    map[RecordScope]map[string]struct{}
-	expiredArtifacts  map[string]struct{}
-	scopeArtifacts    map[RecordScope]map[string]int64
-	latestCommit      map[RecordScope]ProjectionCommit
-	pendingSchedules  map[RecordScope][]CompactionSchedule
-	lastEpisode       map[RecordScope]CompactionEpisode
-	compactionStats   map[RecordScope]CompactionStats
-	faultWrap         func(appendFile) appendFile
+	orderMu              sync.Mutex
+	mu                   sync.Mutex
+	file                 *os.File
+	path                 string
+	segments             []segment
+	segmentLimit         int64
+	lock                 *os.File
+	blocked              bool
+	lastSequence         int64
+	recordOffsets        map[string]int64
+	recordOrder          []indexedRecord
+	operations           map[string]operationState
+	pendingStarts        int64
+	budget               budgetLedger
+	portableRecords      map[RecordScope][]PortableRecord
+	portablePositions    map[string]scopedPosition
+	artifactPins         map[string]struct{}
+	projectionPins       map[RecordScope]map[string]struct{}
+	expiredArtifacts     map[string]struct{}
+	scopeArtifacts       map[RecordScope]map[string]int64
+	latestCommit         map[RecordScope]ProjectionCommit
+	pendingSchedules     map[RecordScope][]CompactionSchedule
+	lastEpisode          map[RecordScope]CompactionEpisode
+	compactionStats      map[RecordScope]CompactionStats
+	tasks                map[string]TaskState
+	taskUpdates          map[string]TaskUpdate
+	taskLastSeq          int64
+	legacyUnknownEffects bool
+	recoveryDamage       bool
+	faultWrap            func(appendFile) appendFile
 }
 
 type indexedRecord struct {
@@ -97,8 +102,26 @@ func (j *Journal) indexRecord(r Record, offset int64) {
 		j.budget.limit = r.TokenLimit
 		j.budget.callLimits = maps.Clone(r.CallLimits)
 		return
+	case KindBudgetAllowance:
+		j.budget.applyAllowance(r.TokenLimit, r.CallLimits)
+		return
 	case KindBudget:
 		j.budget.apply(*r.Budget, scope)
+		return
+	case KindLegacy:
+		if r.Legacy != nil && (r.Legacy.UnknownEffects || r.Legacy.TornBytes > 0) {
+			j.legacyUnknownEffects = true
+		}
+		return
+	case KindRecovery:
+		j.recoveryDamage = true
+		return
+	case KindTaskUpdated:
+		u := *r.TaskUpdate
+		u.Task = cloneTaskState(u.Task)
+		j.taskUpdates[u.UpdateID] = u
+		j.tasks[u.Task.ID] = cloneTaskState(u.Task)
+		j.taskLastSeq = r.Sequence
 		return
 	case KindProjectionCommit:
 		c := *r.ProjectionCommit
@@ -349,6 +372,8 @@ func openJournal(path string, flags int) (*Journal, error) {
 		pendingSchedules:  make(map[RecordScope][]CompactionSchedule),
 		lastEpisode:       make(map[RecordScope]CompactionEpisode),
 		compactionStats:   make(map[RecordScope]CompactionStats),
+		tasks:             make(map[string]TaskState),
+		taskUpdates:       make(map[string]TaskUpdate),
 	}, nil
 }
 
@@ -459,8 +484,8 @@ func (j *Journal) validateNextRecord(r Record) error {
 	if _, exists := j.recordOffsets[r.RecordID]; exists {
 		return fmt.Errorf("duplicate journal record ID %q", r.RecordID)
 	}
-	if j.budget.limit > 0 && r.Kind != KindBudget && r.Kind != KindRecovery {
-		return fmt.Errorf("shared budget journal accepts only budget and recovery records after its limit")
+	if j.budget.limit > 0 && r.Kind != KindBudget && r.Kind != KindRecovery && r.Kind != KindBudgetAllowance {
+		return fmt.Errorf("shared budget journal accepts only budget, allowance, and recovery records after its limit")
 	}
 	switch r.Kind {
 	case KindToolResult:
@@ -471,6 +496,16 @@ func (j *Journal) validateNextRecord(r Record) error {
 	case KindBudgetLimit:
 		if j.lastSequence != 0 {
 			return fmt.Errorf("budget limit must be the first journal record")
+		}
+		return nil
+	case KindBudgetAllowance:
+		if j.budget.limit == 0 {
+			return fmt.Errorf("budget allowance requires an existing budget limit")
+		}
+		return nil
+	case KindTaskUpdated:
+		if r.TaskUpdate != nil {
+			return j.validateTaskTransitionLocked(RecordScope{r.SessionID, r.TaskID, r.AgentID}, *r.TaskUpdate)
 		}
 		return nil
 	case KindAcceptedInput, KindCompletedResponse, KindRecovery, KindTerminal, KindLegacy, KindCompactionSchedule, KindCompactionEpisode, KindArtifactExpire:

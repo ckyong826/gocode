@@ -25,6 +25,7 @@ const (
 	slashStatus
 	slashContext
 	slashCompact
+	slashTasks
 	slashDetails
 	slashPermissions
 	slashExit
@@ -48,6 +49,7 @@ var slashCommands = []slashCommand{
 	{slashStatus, "/status", "/status", "Show workspace, model and context"},
 	{slashContext, "/context", "/context", "Show context budget, floor, headroom and reduction diagnostics"},
 	{slashCompact, "/compact", "/compact [focus]", "Compact active context with optional focus"},
+	{slashTasks, "/tasks", "/tasks [create|show|archive|reopen|close]", "Inspect or manage persistent tasks and resume diagnostics"},
 	{slashDetails, "/details", "/details", "Toggle expanded tool output"},
 	{slashPermissions, "/permissions", "/permissions [clear]", "Count or revoke session approvals"},
 	{slashExit, "/exit", "/exit", "Exit GoCode"},
@@ -102,7 +104,7 @@ func (m *terminalModel) suggestions() []completion {
 	for _, c := range slashCommands {
 		if strings.HasPrefix(c.name, name) {
 			full := c.name
-			if c.action == slashRename || c.action == slashResume || c.action == slashModel || c.action == slashThinking || c.action == slashCompact {
+			if c.action == slashRename || c.action == slashResume || c.action == slashModel || c.action == slashThinking || c.action == slashCompact || c.action == slashTasks {
 				full += " "
 			}
 			result = append(result, completion{c.usage, full, c.description})

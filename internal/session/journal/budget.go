@@ -122,6 +122,79 @@ func (l *budgetLedger) check(b Budget, scope RecordScope) error {
 	return nil
 }
 
+type BudgetSnapshot struct {
+	Limit          int64
+	Used           int64
+	Remaining      int64
+	UnsettledCount int
+	CallLimits     map[BudgetCategory]int
+	Counts         map[BudgetCategory]int
+}
+
+// BudgetSnapshot returns a detached view of the root budget ledger's durable counters.
+func (j *Journal) BudgetSnapshot() BudgetSnapshot {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	unsettled := 0
+	for _, ch := range j.budget.charges {
+		if !ch.settled {
+			unsettled++
+		}
+	}
+	rem := j.budget.limit - j.budget.total
+	if rem < 0 {
+		rem = 0
+	}
+	limits := make(map[BudgetCategory]int, len(j.budget.callLimits))
+	for k, v := range j.budget.callLimits {
+		limits[k] = v
+	}
+	counts := make(map[BudgetCategory]int, len(j.budget.counts))
+	for k, v := range j.budget.counts {
+		counts[k] = v
+	}
+	return BudgetSnapshot{
+		Limit:          j.budget.limit,
+		Used:           j.budget.total,
+		Remaining:      rem,
+		UnsettledCount: unsettled,
+		CallLimits:     limits,
+		Counts:         counts,
+	}
+}
+
+// AddBudgetAllowance grants explicit additional token/call allowance to an
+// existing root budget ledger WITHOUT resetting any existing usage, unsettled
+// charges, or unresolved episode counters.
+func (j *Journal) AddBudgetAllowance(recordID string, extraTokens int64, extraCalls map[BudgetCategory]int) error {
+	if extraTokens <= 0 {
+		return fmt.Errorf("extra token allowance must be positive")
+	}
+	return j.Append(Record{
+		FormatVersion: 2,
+		RecordID:      recordID,
+		Kind:          KindBudgetAllowance,
+		TokenLimit:    extraTokens,
+		CallLimits:    extraCalls,
+	})
+}
+
+func (l *budgetLedger) applyAllowance(extraTokens int64, extraCalls map[BudgetCategory]int) {
+	if extraTokens > math.MaxInt64-l.limit {
+		l.limit = math.MaxInt64
+	} else {
+		l.limit += extraTokens
+	}
+	if len(extraCalls) > 0 {
+		if l.callLimits == nil {
+			l.callLimits = make(map[BudgetCategory]int, len(extraCalls))
+		}
+		for cat, add := range extraCalls {
+			l.callLimits[cat] += add
+		}
+	}
+}
+
 func (l *budgetLedger) apply(b Budget, scope RecordScope) {
 	if b.UsedTokens == nil {
 		category := b.category()

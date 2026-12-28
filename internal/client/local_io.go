@@ -19,6 +19,7 @@ const (
 	ioConfigure
 	ioCompact
 	ioContext
+	ioTasks
 )
 
 // The task has exclusive session ownership until done closes. The update loop
@@ -122,8 +123,11 @@ func (m *terminalModel) finishIO(task *localIO) tea.Cmd {
 			m.session = result.session
 			m.restoreView()
 			m.contextBytes = result.contextBytes
+			if result.info != "" {
+				m.appendLog(result.info)
+			}
 		}
-	case ioCompact, ioContext:
+	case ioCompact, ioContext, ioTasks:
 		if result.contextBytes > 0 {
 			m.contextBytes = result.contextBytes
 		}

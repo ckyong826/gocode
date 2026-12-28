@@ -26,6 +26,8 @@ type PortableRecord struct {
 	Revision      uint64           `json:"revision,omitempty"`
 	EpisodeLevel  string           `json:"episode_level,omitempty"`
 	EpisodeStatus CompactionStatus `json:"episode_status,omitempty"`
+	TaskRef       string           `json:"task_ref,omitempty"`
+	TaskStatus    TaskStatus       `json:"task_status,omitempty"`
 }
 
 type PortableQuery struct {
@@ -68,6 +70,11 @@ func portable(r Record) PortableRecord {
 	if r.CompactionEpisode != nil {
 		p.EpisodeLevel = r.CompactionEpisode.Level
 		p.EpisodeStatus = r.CompactionEpisode.Status
+	}
+	if r.TaskUpdate != nil {
+		p.TaskRef = r.TaskUpdate.Task.ID
+		p.TaskStatus = r.TaskUpdate.Task.Status
+		p.Revision = r.TaskUpdate.Task.Revision
 	}
 	return p
 }

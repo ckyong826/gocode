@@ -93,6 +93,13 @@ type OutputDelta struct {
 
 type outputSinkKey struct{}
 type approvalScopeKey struct{}
+type forceApprovalKey struct{}
+
+// WithFreshApprovalRequired marks ctx so write/shell retries after uncertain
+// effects require explicit fresh approval even when running in ModeFullAccess.
+func WithFreshApprovalRequired(ctx context.Context) context.Context {
+	return context.WithValue(ctx, forceApprovalKey{}, true)
+}
 
 // ApprovalScope is a version identity, not an authorization decision.
 func ApprovalScope(ctx context.Context) string {
@@ -157,6 +164,10 @@ func (e *Executor) ExecuteScopedWithMutationJournal(ctx context.Context, call pr
 		return Outcome{CallID: call.ID, Status: StatusFailed, Failure: FailurePreparation}, errors.New("tool returned no operation")
 	}
 	permission := e.decision(entry.capability)
+	if force, _ := ctx.Value(forceApprovalKey{}).(bool); force && permission == allow &&
+		(entry.capability == CapabilityWrite || entry.capability == CapabilityShell) {
+		permission = ask
+	}
 	if permission == deny {
 		return failure(StatusDenied, FailurePermission, "permission denied")
 	}

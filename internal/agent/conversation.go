@@ -120,3 +120,34 @@ func (a *Agent) Compact(ctx context.Context, input ConversationInput, focus stri
 	})
 	return outcome, eng.Diagnostics(), err
 }
+
+// ValidateModelSwitch validates and performs portable provider/model migration
+// at a safe turn boundary, keeping old valid state on incompatibility.
+func (a *Agent) ValidateModelSwitch(ctx context.Context, input ConversationInput, target provider.Provider, targetTokenCap int) (*contextengine.SwitchReport, error) {
+	ci := a.contextInput(input)
+	ci.HistoryOnly = len(input.Prompt) == 0
+	eng, err := contextengine.New(ci, a.provider)
+	if err != nil {
+		return nil, err
+	}
+	var tools []provider.ToolDefinition
+	if a.executor != nil {
+		tools = a.executor.Definitions()
+	}
+	return eng.SwitchProviderModel(ctx, target, targetTokenCap, input.Instructions, tools, nil)
+}
+
+// ResumeDiagnostics restores explicit resume state, persistent tasks, classified
+// operations, and refreshed measurements without executing historical tools.
+func (a *Agent) ResumeDiagnostics(input ConversationInput, observer contextengine.ReconciliationObserver) (*contextengine.ResumeState, error) {
+	var tools []provider.ToolDefinition
+	if a.executor != nil {
+		tools = a.executor.Definitions()
+	}
+	scope := journal.RecordScope{
+		SessionID: input.SessionID,
+		TaskID:    input.TaskID,
+		AgentID:   input.AgentID,
+	}
+	return contextengine.ResumeSession(input.AgentJournal, input.BudgetJournal, scope, input.Instructions, tools, a.provider, observer)
+}

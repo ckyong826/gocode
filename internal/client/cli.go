@@ -371,7 +371,20 @@ func inspectSessionContext(cfg config, p provider.Provider, s *sessionstore.Sess
 	if err != nil {
 		return "", contextengine.ReductionDiagnostics{}, err
 	}
-	return formatContextDiagnostics(diag), diag, nil
+	out := formatContextDiagnostics(diag)
+	if j != nil {
+		scope := sessionScope(s.ID())
+		if resume, rErr := a.ResumeDiagnostics(agent.ConversationInput{
+			SessionID:    scope.SessionID,
+			TaskID:       scope.TaskID,
+			AgentID:      scope.AgentID,
+			Instructions: instructions,
+			AgentJournal: j,
+		}, nil); rErr == nil && resume != nil {
+			out += formatResumeDiagnostics(resume)
+		}
+	}
+	return out, diag, nil
 }
 
 func runManualCompact(ctx context.Context, cfg config, p provider.Provider, s *sessionstore.Session, focus string) (string, contextengine.ReductionDiagnostics, error) {
